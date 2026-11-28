@@ -40,9 +40,10 @@ async def execute_remote_tool(
     }
 
     logger.info(f"[ToolDispatcher] Sending {tool_name} to device {device_id} (corr_id={correlation_id})")
-    await connection_manager.send_to_device(device_id, payload)
-
     try:
+        # Register and send under one cleanup scope. A socket can close between the
+        # presence check and send; that must not leave an orphaned pending future.
+        await connection_manager.send_to_device(device_id, payload)
         response = await asyncio.wait_for(future, timeout=timeout_seconds)
         return response
     except asyncio.TimeoutError:

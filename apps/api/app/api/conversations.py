@@ -26,6 +26,7 @@ async def run_agent_workflow(
     user_id: str,
     prompt: str,
     project_id: str = None,
+    model_id: str = None,
 ):
     """Background task to run LangGraph cycle and stream back to database and client."""
     import uuid as _uuid
@@ -100,34 +101,42 @@ async def run_agent_workflow(
                 )
             )
             for p in prov_res.scalars().all():
-                if not p.encrypted_api_key:
-                    continue
                 db_type = str(getattr(p.provider_type, "value", p.provider_type)).upper()
                 reg_name = DB_TO_REGISTRY.get(db_type, db_type)
-                try:
-                    key = decrypt_api_key(p.encrypted_api_key)
-                except Exception:
-                    logger.warning("Could not decrypt key for provider %s", db_type)
-                    continue
-                configured_keys.setdefault(reg_name, []).append(key)  # multiple keys per provider → rotation
+                if db_type == "OLLAMA":
+                    # Local Ollama uses a keyless endpoint; it still needs discovery so
+                    # Local-Only tasks can pick a model that is actually installed.
+                    key = ""
+                else:
+                    if not p.encrypted_api_key:
+                        continue
+                    try:
+                        key = decrypt_api_key(p.encrypted_api_key)
+                    except Exception:
+                        logger.warning("Could not decrypt key for provider %s", db_type)
+                        continue
+                    configured_keys.setdefault(reg_name, []).append(key)  # multiple keys per provider → rotation
                 provider_metas.append((db_type, reg_name, key, getattr(p, "base_url", None)))
         except Exception as e:
             logger.warning("Could not load provider keys: %s", e)
 
-        # FORGE-as-router (Path B): ask each provider what models the key can actually
-        # call, then rank registry ∩ live-available first, plus free-friendly extras.
-        # Skipped entirely in Local-Only mode — discovery would contact cloud providers.
+        # Discover models available to this run. Local-Only mode queries only the
+        # keyless local Ollama endpoint; it never makes cloud discovery requests.
         model_candidates = []
-        if not local_only:
-          try:
+        try:
             from app.providers.discovery import discover_models
             from app.providers.router import assemble_candidates
+            discovery_metas = (
+                [meta for meta in provider_metas if meta[0] == "OLLAMA"]
+                if local_only
+                else provider_metas
+            )
             results = await asyncio.gather(
-                *[discover_models(dbt, key, burl) for (dbt, reg, key, burl) in provider_metas],
+                *[discover_models(dbt, key, burl) for (dbt, reg, key, burl) in discovery_metas],
                 return_exceptions=True,
             )
             avail, discovered_ok, all_discovered = {}, set(), []
-            for (dbt, reg, key, burl), res in zip(provider_metas, results):
+            for (dbt, reg, key, burl), res in zip(discovery_metas, results):
                 if isinstance(res, Exception) or not res:
                     continue
                 discovered_ok.add(reg)
@@ -135,9 +144,10 @@ async def run_agent_workflow(
                 for d in res:
                     avail[reg].add(d["model_id"])
                     all_discovered.append(d)
-            model_candidates = assemble_candidates(set(configured_keys.keys()), avail, discovered_ok, all_discovered)
+            configured_providers = {"OLLAMA"} if local_only else set(configured_keys.keys())
+            model_candidates = assemble_candidates(configured_providers, avail, discovered_ok, all_discovered)
             logger.info("Model candidates for task: %s", [c["litellm_id"] for c in model_candidates])
-          except Exception as e:
+        except Exception as e:
             logger.warning("Model discovery failed: %s", e)
 
         # Build a snapshot of the active workspace so the agent reasons about real code.
@@ -159,6 +169,7 @@ async def run_agent_workflow(
             "approval_policy": approval_policy,
             "repo_context": repo_context,
             "model_candidates": model_candidates,
+            "preferred_model": model_id,
             "description": prompt,
             "status": "PENDING",
             "plan": [],
@@ -203,6 +214,7 @@ async def run_agent_workflow(
                 "type": "agent_event",
                 "event_type": "completion",
                 "conversation_id": str(conversation_id),
+                "message_id": str(assistant_msg.id),
                 "content": reply_text,
                 "status": final_state.get("status"),
                 "cancelled": final_state.get("status") == "CANCELLED",
@@ -406,6 +418,7 @@ async def create_message(
             str(current_user.id),
             data.content,
             str(conversation.project_id) if conversation.project_id else None,
+            conversation.model_id,
         )
 
     return message

@@ -228,17 +228,69 @@ class AgentConfig(BaseSettings):
                 continue
         return False
 
-    def add_approved_workspace(self, path: str | Path) -> bool:
-        """Add a directory to the approved workspaces list.
+    def resolve_workspace_approval(self, path: str | Path) -> tuple[Path, bool]:
+        """Resolve an existing directory and reject broadening an existing grant."""
+        candidate = Path(path).expanduser()
+        if not candidate.is_absolute():
+            raise ValueError("Enter an absolute folder path on this device.")
+        try:
+            resolved = candidate.resolve(strict=True)
+        except (OSError, RuntimeError) as exc:
+            raise ValueError("That folder does not exist or cannot be resolved.") from exc
+        if not resolved.is_dir():
+            raise ValueError("The selected path is not a folder.")
+        if resolved == Path(resolved.anchor):
+            raise ValueError("A drive or filesystem root is too broad to approve.")
+        try:
+            if resolved == Path.home().resolve():
+                raise ValueError("Approving the entire home folder is too broad. Choose a project folder inside it.")
+        except (OSError, RuntimeError):
+            pass
+        for protected in filter(None, [
+            os.environ.get("SystemRoot"), os.environ.get("ProgramFiles"),
+            os.environ.get("ProgramFiles(x86)"), os.environ.get("WINDIR"),
+        ]):
+            try:
+                protected_path = Path(protected).resolve()
+                if resolved == protected_path or protected_path in resolved.parents:
+                    raise ValueError("Windows system and application folders cannot be approved.")
+            except (OSError, RuntimeError):
+                continue
+        for workspace in self.approved_workspaces:
+            try:
+                approved = Path(workspace).expanduser().resolve(strict=False)
+            except (OSError, RuntimeError):
+                continue
+            if resolved == approved or approved in resolved.parents:
+                return resolved, True
+            if resolved in approved.parents:
+                raise ValueError("This folder contains an already-approved folder. Choose the narrower project folder.")
+        return resolved, False
 
-        Args:
-            path: Workspace path to approve.
+    def add_approved_workspace(self, path: str | Path) -> tuple[str, bool]:
+        """Add one canonical project directory; return (path, changed)."""
+        resolved, covered = self.resolve_workspace_approval(path)
+        if covered:
+            return str(resolved), False
+        self.approved_workspaces.append(str(resolved))
+        return str(resolved), True
 
-        Returns:
-            True if added, False if already present or invalid.
-        """
-        resolved = str(Path(path).expanduser().resolve())
-        if resolved not in self.approved_workspaces:
-            self.approved_workspaces.append(resolved)
-            return True
-        return False
+    def remove_approved_workspace(self, path: str | Path) -> bool:
+        """Remove an exact approved root, even if it has since moved."""
+        try:
+            target = os.path.normcase(str(Path(path).expanduser().resolve(strict=False)))
+        except (OSError, RuntimeError, ValueError):
+            return False
+        kept = []
+        removed = False
+        for item in self.approved_workspaces:
+            try:
+                item_path = os.path.normcase(str(Path(item).expanduser().resolve(strict=False)))
+            except (OSError, RuntimeError, ValueError):
+                item_path = os.path.normcase(str(item))
+            if item_path == target:
+                removed = True
+            else:
+                kept.append(item)
+        self.approved_workspaces = kept
+        return removed

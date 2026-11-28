@@ -1,5 +1,7 @@
 """LangGraph stateful workflow for Autonomous Engineering (Plan -> Act -> Verify -> Self-Repair)."""
+import asyncio
 import logging
+import os
 from typing import Dict, Any, List
 from langgraph.graph import StateGraph, END
 from app.agents.state import AgentExecutionState
@@ -7,6 +9,35 @@ from app.agents.tool_dispatcher import execute_remote_tool
 from app.providers.router import model_router, RouterPolicy
 
 logger = logging.getLogger(__name__)
+
+
+_WORKSPACE_PATH_ARGUMENTS = {
+    "read_file": ("path",),
+    "list_directory": ("path",),
+    "search_text": ("root_path",),
+    "git_status": ("repo_path",),
+    "git_diff": ("repo_path",),
+    "git_commit": ("repo_path",),
+    "apply_edit": ("path",),
+    "execute_command": ("cwd",),
+}
+
+
+def resolve_workspace_tool_arguments(name: str, arguments: Dict[str, Any], workspace_path: str) -> Dict[str, Any]:
+    """Anchor relative tool paths to the selected workspace before agent-side validation.
+
+    The local agent deliberately resolves relative paths from its own process cwd, which
+    is not the user's project. Without this translation, valid workspace-relative model
+    tool calls are rejected as outside approved roots. Absolute paths still pass through
+    unchanged and are independently checked by the local agent's path validator.
+    """
+    resolved = dict(arguments)
+    for key in _WORKSPACE_PATH_ARGUMENTS.get(name, ()):
+        value = resolved.get(key)
+        if not isinstance(value, str) or not value.strip() or os.path.isabs(value):
+            continue
+        resolved[key] = os.path.join(workspace_path, value)
+    return resolved
 
 
 async def planner_node(state: AgentExecutionState) -> Dict[str, Any]:
@@ -68,14 +99,18 @@ async def coding_node(state: AgentExecutionState) -> Dict[str, Any]:
     # Local-Only privacy mode: use only local Ollama models and forbid cloud fallback.
     local_only = str(state.get("privacy_mode") or "CLOUD_ASSISTED").upper() == "LOCAL_ONLY"
 
+    # Discovery-ranked candidates include installed Ollama models (including IDs
+    # absent from the curated registry). Local-Only filters strictly to Ollama.
+    discovered_candidates = state.get("model_candidates") or []
     if local_only:
-        from app.providers.registry import MODEL_REGISTRY
-        candidates = [m for m in MODEL_REGISTRY.values() if m.provider == "OLLAMA"] or None
-    else:
-        # Discovery-ranked candidate models (registry ∩ live-available + free extras).
         candidates = [
             ModelCapability(model_id=c["model_id"], provider=c["provider"], litellm_id=c["litellm_id"], api_base=c.get("api_base"))
-            for c in (state.get("model_candidates") or [])
+            for c in discovered_candidates if c.get("provider") == "OLLAMA"
+        ]
+    else:
+        candidates = [
+            ModelCapability(model_id=c["model_id"], provider=c["provider"], litellm_id=c["litellm_id"], api_base=c.get("api_base"))
+            for c in discovered_candidates
         ] or None
     configured_keys = state.get("configured_keys") or {}
 
@@ -88,6 +123,7 @@ async def coding_node(state: AgentExecutionState) -> Dict[str, Any]:
             configured_keys=configured_keys,
             candidates=candidates,
             local_only=local_only,
+            preferred_model=state.get("preferred_model"),
         )
         if not res.get("success"):
             return {"success": False, "error": res.get("error")}
@@ -95,10 +131,40 @@ async def coding_node(state: AgentExecutionState) -> Dict[str, Any]:
             message = res["response"].choices[0].message
         except (KeyError, AttributeError, IndexError) as e:
             return {"success": False, "error": f"Malformed model response: {e}"}
-        return {"success": True, "message": message, "model_used": res.get("model_used")}
+        return {
+            "success": True,
+            "message": message,
+            "model_used": res.get("model_used"),
+            "provider": res.get("provider"),
+            "latency_ms": res.get("latency_ms"),
+            "fallback_attempts": res.get("fallback_attempts", 0),
+        }
 
     async def exec_tool(name, arguments):
-        return await execute_remote_tool(device_id, name, arguments, user_id=user_id)
+        resolved_arguments = resolve_workspace_tool_arguments(name, arguments, workspace_path)
+        read_only = name in {"read_file", "list_directory", "search_text", "git_status", "git_diff"}
+        attempts = 2 if read_only else 1
+        timeout_seconds = 30 if read_only else 120
+
+        for attempt in range(attempts):
+            try:
+                return await execute_remote_tool(
+                    device_id,
+                    name,
+                    resolved_arguments,
+                    user_id=user_id,
+                    timeout_seconds=timeout_seconds,
+                )
+            except (ConnectionError, TimeoutError, OSError) as exc:
+                if attempt + 1 >= attempts:
+                    return {"success": False, "error": f"Local agent tool failed: {exc}"}
+                # Reads are idempotent. Wait briefly for a reconnect and retry once;
+                # state-changing tools are never retried automatically.
+                for _ in range(8):
+                    if connection_manager.is_device_connected(device_id):
+                        break
+                    await asyncio.sleep(1)
+        return {"success": False, "error": "Local agent read failed after one reconnect retry."}
 
     async def request_approval(proposal):
         return await connection_manager.request_user_approval(user_id, conv_id, proposal)
@@ -132,6 +198,7 @@ async def coding_node(state: AgentExecutionState) -> Dict[str, Any]:
         device_connected=bool(device_id),
         should_cancel=lambda: connection_manager.is_cancelled(conv_id),
         policy=state.get("approval_policy"),
+        redact_for_cloud=not local_only,
     )
 
     cancelled = bool(result.get("cancelled"))
@@ -142,6 +209,7 @@ async def coding_node(state: AgentExecutionState) -> Dict[str, Any]:
         "modified_files": result.get("modified_files", []),
         "executed_commands": result.get("executed_commands", []),
         "undo_buffer": result.get("undo", []),
+        "model_used": result.get("model_used"),
     }
 
 

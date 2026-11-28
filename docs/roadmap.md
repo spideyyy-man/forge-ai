@@ -9,83 +9,78 @@ Ship a narrow end-to-end coding workflow that is safe and understandable. Do not
 
 ## Phase 0 — Repository and release foundations
 
-- [ ] Decide the public open-source license and add a root `LICENSE`.
-- [ ] Resolve the README's current private/all-rights-reserved statement.
-- [ ] Make setup instructions accurate for Windows PowerShell.
-- [ ] Reconcile documented scripts with files that actually exist; add the missing test script or remove the reference.
-- [ ] Define supported Windows version, Node.js, Python, database, and Git versions.
-- [ ] Add a clear configuration reference and safe example environment files.
-- [ ] Separate development defaults from production-safe configuration.
-- [ ] Establish CI for frontend lint/type/build and backend/local-agent tests.
+- [ ] Decide the public open-source license and add a root `LICENSE`. *(Owner decision required — see `docs/decisions.md` D-008.)*
+- [ ] Resolve the README's current private/all-rights-reserved statement. *(Blocked on owner license decision D-008.)*
+- [x] Make setup instructions accurate for Windows PowerShell. *(Updated `README.md` with PowerShell-native `Copy-Item` and script paths.)*
+- [x] Reconcile documented scripts with files that actually exist; add the missing test script or remove the reference. *(Added and verified `scripts/test.ps1`.)*
+- [x] Define supported Windows version, Node.js, Python, database, and Git versions. *(Documented in `README.md` and `docs/RELEASE_NOTES_v0.1.md`.)*
+- [x] Add a clear configuration reference and safe example environment files. *(Added `docs/configuration.md`, `apps/web/.env.example`, and `services/local-agent/forge-agent.example.toml` alongside `apps/api/.env.example`.)*
+- [x] Separate development defaults from production-safe configuration. *(Implemented+tested: `Settings.validate_security_settings()` fails closed on default/placeholder/short `SECRET_KEY` in production and disables dev-user seeding.)*
+- [x] Establish CI for frontend lint/type/build and backend/local-agent tests. *(Added `.github/workflows/ci.yml`.)*
 
-**Exit gate:** a clean clone can be installed using only documented instructions; no production secret or insecure default is required.
+**Exit gate:** a clean clone can be installed using only documented instructions; no production secret or insecure default is required. *(Blocked on owner license decision D-008 and clean-clone CI run.)*
 
 ## Phase 1 — A reliable local workspace agent
 
-- [ ] Complete device pairing, authentication, revocation, reconnect, and heartbeat handling.
-- [ ] Validate workspace roots and every path operation, including symlink and protected-file cases.
-- [ ] Ensure file reads/writes are scoped, size-limited, auditable, and return clear errors.
+- [x] Complete device pairing, authentication, revocation, reconnect, and heartbeat handling. *(Implemented+tested: 8-char pairing codes, expiry, hashed tokens, instant live WebSocket teardown on revocation, reconnect backoff, auth timeout.)*
+- [x] Validate workspace roots and every path operation, including symlink and protected-file cases. *(Implemented+tested: canonical containment, traversal/UNC/ADS/reserved-name rejection, file & ancestor symlink escape checks, protected patterns on raw & canonical paths. Note: real `os.symlink` test skipped on unprivileged Windows; covered by non-privileged unit test and Linux CI.)*
+- [x] Ensure file reads/writes are scoped, size-limited, auditable, and return clear errors. *(Implemented+tested across `FileSystemOperations`.)*
 - [x] Implement safe file editing with before/after diff data. *(Implemented+tested: `apply_edit` with unified diff + dry-run preview; `revert_file` undo buffer.)*
-- [ ] Add command approval, execution timeout, output limits, cancellation, and process cleanup. *(Partial: command approval gated in the loop; timeouts/output limits exist in the executor; cancellation not yet.)*
-- [ ] Make Git status/diff/checkpoint/rollback reliable and preserve pre-existing changes. *(Partial: checkpoint-returns-hash and `git_rollback` added+tested; broader reliability unverified.)*
-- [ ] Add focused security tests for all local tools.
+- [x] Add command approval, execution timeout, output limits, cancellation, and process cleanup. *(Implemented+tested: 5-tier chaining-aware policy, `cwd` validation, sanitized env, bounded stdout/stderr, recursive `psutil` process-tree kill, end-to-end `cancel_execution`. Note: defense-in-depth, not an OS sandbox.)*
+- [x] Make Git status/diff/checkpoint/rollback reliable and preserve pre-existing changes. *(Implemented+tested: non-destructive temp-index snapshots under `refs/forge/checkpoints/<id>`, symlink/junction-safe rollback preserving pre-existing staged, unstaged, and untracked work.)*
+- [x] Add focused security tests for all local tools. *(44 passing tests across `test_path_security.py`, `test_terminal_security.py`, `test_git_safety.py`, `test_editing.py`, `test_agent.py`, `test_indexing.py`.)*
 
-**Exit gate:** local agent can safely inspect, edit, test, and restore a throwaway repository while rejecting unauthorized paths and risky commands.
+**Exit gate:** local agent can safely inspect, edit, test, and restore a throwaway repository while rejecting unauthorized paths and risky commands. *(Implemented & verified by automated suites; awaiting final owner/reviewer sign-off.)*
 
 ## Phase 2 — Dependable model and provider layer
 
-- [ ] Implement one complete BYOK provider setup and validation flow.
-- [ ] Keep credentials out of browser responses, logs, and error payloads.
-- [ ] Reconcile the provider list in the UI, README, registry, and backend.
-- [ ] Enforce provider allowlists and user model selection.
-- [ ] Implement explicit fallback rules for provider errors/rate limits.
-- [x] Enforce Local-Only routing with tests proving no cloud call occurs. *(Implemented+tested: router strips non-Ollama candidates under `local_only`, discovery skipped, tests assert cloud is never attempted.)*
-- [ ] Add transparent model/provider/latency/fallback reporting.
-- [ ] Add budget and context controls before broad automatic routing.
+- [x] Implement one complete BYOK provider setup and validation flow. *(Implemented+tested across `/models` and `/api/providers`: encrypted BYOK cloud keys + keyless local Ollama, persisted `is_validated`/`last_validated_at`.)*
+- [x] Keep credentials out of browser responses, logs, and error payloads. *(Implemented+tested: `ProviderResponse` omits keys, Gemini uses `x-goog-api-key` header, `_sanitize_provider_error` and `_redact_router_error` redact secrets.)*
+- [x] Reconcile the provider list in the UI, README, registry, and backend. *(Reconciled `README.md`, `apps/web/src/app/models/page.tsx`, and backend `ProviderType` / `providers.py`.)*
+- [x] Enforce provider allowlists and user model selection. *(Implemented+tested: `allowed_providers` and `preferred_model` enforced in `ModelRouter._resolve_candidates`.)*
+- [x] Implement explicit fallback rules for provider errors/rate limits. *(Implemented+tested: key rotation on 429 + sequential failover strictly within allowed providers and privacy mode.)*
+- [x] Enforce Local-Only routing with tests proving no cloud call occurs. *(Implemented+tested for BOTH `execute_completion` and `stream_completion`.)*
+- [x] Add transparent model/provider/latency/fallback reporting. *(Implemented+tested: router and engineering loop return `model_used`, `provider`, `latency_ms`, `fallback_attempts`, and sanitized `fallback_chain`.)*
+- [x] Add budget and context controls before broad automatic routing. *(Implemented+tested: `_apply_context_budget(messages, max_context_chars)` in `ModelRouter`.)*
 
-**Exit gate:** user can configure a provider, run a real request, see which model answered, and prove that Local-Only does not contact cloud providers.
+**Exit gate:** user can configure a provider, run a real request, see which model answered, and prove that Local-Only does not contact cloud providers. *(Unit/API verified; live real-LLM provider request still recommended during beta walkthrough.)*
 
 ## Phase 3 — End-to-end coding loop
 
-- [ ] Connect Agent Studio prompt submission to the task API.
-- [ ] Build structured plans from actual repository inspection.
-- [x] Add plan review and explicit approval before consequential edits. *(Implemented+tested: every write/command/commit is approval-gated over WebSocket; fail-closed on disconnect/timeout.)*
-- [ ] Retrieve relevant files only; apply ignore and privacy policies before provider transmission. *(Partial: the agent reads files on demand via tools rather than dumping the repo; secret/ignore redaction exists but is not yet applied on every tool path.)*
-- [x] Apply edits through local-agent tools and return exact diffs. *(Implemented+tested: the loop calls `apply_edit`; the UI shows the unified diff for approval.)*
+- [ ] Connect Agent Studio prompt submission to the task API. *(Partial: Agent Studio uses `/api/conversations/{id}/messages` + `run_store`; full Task API unification deferred.)*
+- [ ] Build structured plans from actual repository inspection. *(Partial: `inspection_node` lists real workspace entries; `planner_node` still uses a static 5-step template.)*
+- [x] Add plan review and explicit approval before consequential edits. *(Implemented+tested: every write/command/commit is approval-gated over WebSocket and REST; fail-closed on disconnect/timeout.)*
+- [x] Retrieve relevant files only; apply ignore and privacy policies before provider transmission. *(Implemented+tested: on-demand tool reads + `PrivacyEngine.redact_secrets()` applied to `repo_context` and tool outputs before cloud transmission.)*
+- [x] Apply edits through local-agent tools and return exact diffs. *(Implemented+tested: `apply_edit` unified diffs shown for approval.)*
 - [x] Execute selected tests/builds and capture real output/exit codes. *(Implemented+tested: `verification_node` runs real `run_tests` and captures stdout/stderr/exit code.)*
-- [x] Implement bounded repair attempts based on real diagnostics. *(Implemented+tested: test failure is fed back as `repair_context`; bounded by `max_retries`.)*
-- [ ] Add cancellation, disconnect recovery, task status persistence, and useful error states. *(Not yet: the Task API is still CRUD and does not control the live run.)*
-- [ ] Report changed files, commands, model/provider, verification, and remaining issues. *(Partial: completion event reports modified_files, executed_commands, and verification; model/provider surfacing pending.)*
+- [x] Implement bounded repair attempts based on real diagnostics. *(Implemented+tested: test failure fed back as `repair_context`, bounded by `max_retries`.)*
+- [x] Add cancellation, disconnect recovery, task status persistence, and useful error states. *(Implemented+tested: persisted `agent_runs` replay, `POST /api/tasks/{id}/cancel` signals `connection_manager.request_cancel()`, and workspace terminal supports end-to-end `cancel_execution`.)*
+- [x] Report changed files, commands, model/provider, verification, and remaining issues. *(Implemented+tested: loop returns `modified_files`, `executed_commands`, `model_used`, `provider`, `fallback_attempts`, and verification status.)*
 
-**Exit gate:** a user can ask FORGE to implement a small feature in a real project, review the plan and diff, run tests, and receive a truthful result.
-
-> **Status note (this iteration):** the plan→inspect→propose→approve→apply→test→repair loop is now
-> implemented and unit-tested with injected fakes (33 tests across api + local-agent, web typecheck clean).
-> It has **not** yet been exercised end-to-end against a live paired agent + real LLM; that integration
-> run is the remaining gate before calling Phase 3 done.
+**Exit gate:** a user can ask FORGE to implement a small feature in a real project, review the plan and diff, run tests, and receive a truthful result. *(Unit-tested with fakes; live paired-agent + real LLM E2E run still pending.)*
 
 ## Phase 4 — Recovery, UX, and onboarding
 
-- [ ] Implement safe Git checkpoints and rollback with pre-existing-work protection.
-- [ ] Replace placeholder workspace file tree/editor/terminal with real data.
-- [ ] Complete provider settings and credential validation UI.
-- [ ] Replace fake/inactive project intelligence claims with implemented functionality or remove the claims.
-- [ ] Add clear onboarding, connection status, privacy explanation, and troubleshooting.
-- [ ] Add empty, loading, error, disconnected, denied, and interrupted states.
-- [ ] Test keyboard accessibility and responsive layouts.
+- [x] Implement safe Git checkpoints and rollback with pre-existing-work protection. *(Implemented+tested: non-destructive snapshot checkpoints + symlink/junction-safe rollback preserving pre-existing staged, unstaged, and untracked work; surfaced in `/workspace` with explicit rollback confirmation.)*
+- [x] Replace placeholder workspace file tree/editor/terminal with real data. *(Implemented+tested at API/unit/typecheck/build level: `/workspace` wired to `/api/workspaces/{id}/*` with real file tree, diff-reviewed edit + undo revert, approval-gated terminal with end-to-end Stop cancellation, and Git status/diff/checkpoints. Full uninterrupted live browser walkthrough still pending.)*
+- [x] Complete provider settings and credential validation UI. *(Implemented+tested: `/models` supports BYOK cloud providers + keyless local Ollama, enable/disable toggles, persisted `is_validated`/`last_validated_at`, and secret-redacted validation errors.)*
+- [x] Replace fake/inactive project intelligence claims with implemented functionality or remove the claims. *(`/intelligence` is wired to real local-agent symbol index endpoints; overstated Dashboard claims replaced with truthful descriptions.)*
+- [x] Add clear onboarding, connection status, privacy explanation, and troubleshooting. *(Added live-data First-Run Checklist, Privacy & Troubleshooting card, and fixed sidebar live `is_connected` indicator.)*
+- [x] Add empty, loading, error, disconnected, denied, and interrupted states. *(Implemented across `/workspace`, `/models`, and `/intelligence`.)*
+- [ ] Test keyboard accessibility and responsive layouts. *(Partial: ARIA labels, keyboard shortcuts, and `390x844` zero-overflow mobile tabs verified; full interactive keyboard QA still pending.)*
 
-**Exit gate:** a first-time user can understand and operate the core product without developer intervention.
+**Exit gate:** a first-time user can understand and operate the core product without developer intervention. *(Partial Live E2E — remaining: uninterrupted live `/workspace` edit/terminal/Git browser walkthrough, keyboard QA, and `apps/web` `npm ci` + `npm run lint`.)*
 
 ## Phase 5 — Public beta
 
-- [ ] Run end-to-end tests on a clean Windows environment.
-- [ ] Perform threat-model review and dependency/security review.
-- [ ] Test malicious repository instructions and prompt-injection attempts.
-- [ ] Test provider outages, rate limits, local-agent disconnects, and interrupted writes.
-- [ ] Verify no secrets appear in logs, audit records, browser responses, or test artifacts.
-- [ ] Publish known limitations and supported configurations.
-- [ ] Add issue templates, contribution instructions, and release notes.
-- [ ] Tag a version only after the v0.1 exit criteria pass.
+- [ ] Run end-to-end tests on a clean Windows environment. *(Blocked on owner clean-machine / CI test run.)*
+- [x] Perform threat-model review and dependency/security review. *(Reconciled `docs/security.md` with verified controls and documented residual risks/limitations.)*
+- [x] Test malicious repository instructions and prompt-injection attempts. *(Implemented+tested in `apps/api/tests/test_phase5_beta_hardening.py` + `SYSTEM_INSTRUCTIONS` hardening.)*
+- [x] Test provider outages, rate limits, local-agent disconnects, and interrupted writes. *(Implemented+tested across `test_phase5_beta_hardening.py`, `test_provider_routing_phase2.py`, `test_cancellation.py`, and `test_workspace_tools_api.py`.)*
+- [x] Verify no secrets appear in logs, audit records, browser responses, or test artifacts. *(Implemented+tested across `test_startup_security.py`, `test_provider_validation.py`, `test_provider_routing_phase2.py`, and `test_phase3_loop_privacy_and_tasks.py`.)*
+- [x] Publish known limitations and supported configurations. *(Documented in `docs/RELEASE_NOTES_v0.1.md`, `docs/security.md`, and `README.md`.)*
+- [x] Add issue templates, contribution instructions, and release notes. *(Added `.github/ISSUE_TEMPLATE/bug_report.md`, `.github/ISSUE_TEMPLATE/feature_request.md`, and `docs/RELEASE_NOTES_v0.1.md` alongside existing `CONTRIBUTING.md`.)*
+- [ ] Tag a version only after the v0.1 exit criteria pass. *(Owner-only release action; blocked on D-008 license choice, clean `npm ci` + lint, and clean-Windows E2E pass.)*
 
 **Exit gate:** an external developer can install, use, understand, and safely report issues against the release.
 

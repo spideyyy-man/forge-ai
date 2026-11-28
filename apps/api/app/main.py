@@ -1,5 +1,7 @@
 """FORGE AI - FastAPI Application"""
+import asyncio
 from contextlib import asynccontextmanager
+from typing import Optional
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -7,6 +9,7 @@ import logging
 
 from app.core.config import settings
 from app.core.database import engine, Base, get_db
+from app.core.deps import authenticate_access_token
 from app.core.security import verify_device_token
 from app.models.device import Device, DeviceStatus
 from app.api import auth, devices, workspaces, projects, providers, conversations, tasks, health, settings as settings_routes, intelligence
@@ -15,8 +18,10 @@ from app.websocket.handlers import handle_websocket_message
 
 logger = logging.getLogger(__name__)
 
-# Default local development account. Seeded only when DEBUG is on so the web app
-# can sign in automatically and work out-of-the-box on a fresh machine.
+WS_AUTH_TIMEOUT_SECONDS = 10.0
+
+# Default local development account. Seeded only when DEBUG is on (and never in
+# production) so the web app can sign in automatically on a fresh local machine.
 DEV_USER_EMAIL = "dev@forge.local"
 DEV_USER_NAME = "dev"
 DEV_USER_PASSWORD = "forgedev123"
@@ -42,15 +47,16 @@ async def seed_dev_user() -> None:
             )
         )
         await db.commit()
-        logger.info("Seeded development user %s (password: %s)", DEV_USER_EMAIL, DEV_USER_PASSWORD)
+        logger.info("Seeded local development user %s (DEBUG mode)", DEV_USER_EMAIL)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan events."""
+    settings.validate_security_settings()
     logger.info("FORGE AI Backend starting up...")
-    # Create tables if they don't exist (dev mode)
-    if settings.DEBUG:
+    # Create tables if they don't exist (dev mode, never in production)
+    if settings.DEBUG and not settings.is_production:
         try:
             async with engine.begin() as conn:
                 await conn.run_sync(Base.metadata.create_all)
@@ -112,19 +118,112 @@ app.include_router(intelligence.router, prefix="/api/intelligence", tags=["Intel
 
 
 # WebSocket endpoints
-@app.websocket("/ws/user/{user_id}")
-async def websocket_user(websocket: WebSocket, user_id: str):
-    """WebSocket endpoint for frontend clients."""
-    await connection_manager.connect_user(websocket, user_id)
+async def _authenticate_user_websocket(
+    websocket: WebSocket,
+    expected_user_id: Optional[str] = None,
+) -> Optional[str]:
+    """Authenticate a frontend user WebSocket via Bearer header or first-frame auth.
+
+    Never accepts tokens in query strings and never logs raw tokens.
+    Returns the authenticated user's canonical UUID string, or None after closing.
+    """
+    # Refuse tokens in query strings so credentials never leak into access logs/history.
+    if any(k in websocket.query_params for k in ("token", "access_token", "jwt")):
+        await websocket.accept()
+        await websocket.send_json({
+            "type": "auth_error",
+            "message": "Authentication tokens are not permitted in query strings",
+        })
+        await websocket.close(code=1008, reason="Token in query string")
+        return None
+
+    await websocket.accept()
+
+    token: Optional[str] = None
+    auth_header = websocket.headers.get("authorization")
+    if auth_header and auth_header.lower().startswith("bearer "):
+        token = auth_header[7:].strip()
+    else:
+        try:
+            auth_msg = await asyncio.wait_for(
+                websocket.receive_json(),
+                timeout=WS_AUTH_TIMEOUT_SECONDS,
+            )
+        except asyncio.TimeoutError:
+            await websocket.send_json({"type": "auth_error", "message": "Authentication timeout"})
+            await websocket.close(code=1008, reason="Authentication timeout")
+            return None
+        except WebSocketDisconnect:
+            return None
+        except Exception:
+            await websocket.send_json({"type": "auth_error", "message": "Invalid authentication payload"})
+            await websocket.close(code=1008, reason="Invalid authentication payload")
+            return None
+
+        if not isinstance(auth_msg, dict) or auth_msg.get("type") != "auth":
+            await websocket.send_json({"type": "auth_error", "message": "First message must be type 'auth'"})
+            await websocket.close(code=1008, reason="Authentication required")
+            return None
+        raw_token = auth_msg.get("token")
+        token = raw_token if isinstance(raw_token, str) else None
+
+    if not token:
+        await websocket.send_json({"type": "auth_error", "message": "Missing authentication token"})
+        await websocket.close(code=1008, reason="Missing token")
+        return None
+
+    from app.core.database import AsyncSessionLocal
+    try:
+        async with AsyncSessionLocal() as db:
+            user = await authenticate_access_token(token, db)
+    except ValueError as exc:
+        await websocket.send_json({"type": "auth_error", "message": str(exc)})
+        await websocket.close(code=1008, reason="Authentication failed")
+        return None
+
+    authenticated_user_id = str(user.id)
+    if expected_user_id is not None and str(expected_user_id) != authenticated_user_id:
+        logger.warning(
+            "Rejected WebSocket user identity mismatch: path=%s authenticated=%s",
+            expected_user_id,
+            authenticated_user_id,
+        )
+        await websocket.send_json({"type": "auth_error", "message": "User identity mismatch"})
+        await websocket.close(code=1008, reason="User identity mismatch")
+        return None
+
+    return authenticated_user_id
+
+
+async def _run_user_websocket(websocket: WebSocket, expected_user_id: Optional[str] = None):
+    authenticated_user_id = await _authenticate_user_websocket(websocket, expected_user_id=expected_user_id)
+    if not authenticated_user_id:
+        return
+
+    await connection_manager.connect_user(websocket, authenticated_user_id, already_accepted=True)
+    await websocket.send_json({"type": "auth_success", "user_id": authenticated_user_id})
     try:
         while True:
             data = await websocket.receive_json()
-            await handle_websocket_message(data, user_id=user_id)
+            if isinstance(data, dict):
+                await handle_websocket_message(data, user_id=authenticated_user_id)
     except WebSocketDisconnect:
-        connection_manager.disconnect_user(user_id)
+        connection_manager.disconnect_user(authenticated_user_id, websocket=websocket)
     except Exception as e:
-        logger.error(f"WebSocket error for user {user_id}: {e}")
-        connection_manager.disconnect_user(user_id)
+        logger.error(f"WebSocket error for user {authenticated_user_id}: {e}")
+        connection_manager.disconnect_user(authenticated_user_id, websocket=websocket)
+
+
+@app.websocket("/ws/user")
+async def websocket_user_root(websocket: WebSocket):
+    """Authenticated WebSocket endpoint for frontend clients."""
+    await _run_user_websocket(websocket, expected_user_id=None)
+
+
+@app.websocket("/ws/user/{user_id}")
+async def websocket_user(websocket: WebSocket, user_id: str):
+    """Authenticated WebSocket endpoint for frontend clients (validates path user_id against JWT)."""
+    await _run_user_websocket(websocket, expected_user_id=user_id)
 
 
 @app.websocket("/ws/agent")
@@ -133,15 +232,30 @@ async def websocket_agent(websocket: WebSocket):
     # Authenticate the agent connection
     await websocket.accept()
     device_id = None
+    authenticated = False
     try:
-        # First message should be authentication
-        auth_msg = await websocket.receive_json()
+        # First message should be authentication within timeout
+        try:
+            auth_msg = await asyncio.wait_for(
+                websocket.receive_json(),
+                timeout=WS_AUTH_TIMEOUT_SECONDS,
+            )
+        except asyncio.TimeoutError:
+            await websocket.send_json({"type": "auth_error", "message": "Authentication timeout"})
+            await websocket.close(code=1008, reason="Authentication timeout")
+            return
+
+        if not isinstance(auth_msg, dict):
+            await websocket.send_json({"type": "auth_error", "message": "Invalid auth payload"})
+            await websocket.close(code=1008, reason="Invalid auth payload")
+            return
+
         device_id = auth_msg.get("device_id")
         auth_token = auth_msg.get("auth_token")
 
         if not device_id or not auth_token:
             await websocket.send_json({"type": "auth_error", "message": "Missing credentials"})
-            await websocket.close()
+            await websocket.close(code=1008, reason="Missing credentials")
             return
 
         # The device_id arrives as a string; coerce it to UUID for the typed column.
@@ -150,13 +264,11 @@ async def websocket_agent(websocket: WebSocket):
             device_uuid = _uuid.UUID(str(device_id))
         except (ValueError, TypeError):
             await websocket.send_json({"type": "auth_error", "message": "Invalid device id"})
-            await websocket.close()
+            await websocket.close(code=1008, reason="Invalid device id")
             return
 
         # Validate auth_token against stored hash using db session
         from app.core.database import AsyncSessionLocal
-        from app.core.security import verify_device_token
-        from app.models.device import Device, DeviceStatus
         from sqlalchemy import select
 
         async with AsyncSessionLocal() as db:
@@ -165,26 +277,31 @@ async def websocket_agent(websocket: WebSocket):
 
         if not device:
             await websocket.send_json({"type": "auth_error", "message": "Device not found"})
-            await websocket.close()
+            await websocket.close(code=1008, reason="Device not found")
             return
         if device.status == DeviceStatus.REVOKED:
             await websocket.send_json({"type": "auth_error", "message": "Device revoked"})
-            await websocket.close()
+            await websocket.close(code=1008, reason="Device revoked")
             return
         if not device.auth_token_hash or not verify_device_token(auth_token, device.auth_token_hash):
             await websocket.send_json({"type": "auth_error", "message": "Invalid auth token"})
-            await websocket.close()
+            await websocket.close(code=1008, reason="Invalid auth token")
             return
-        await connection_manager.connect_device(websocket, device_id)
+
+        canonical_device_id = str(device.id)
+        device_id = canonical_device_id
+        await connection_manager.connect_device(websocket, canonical_device_id)
+        authenticated = True
         await websocket.send_json({"type": "auth_success", "message": "Connected"})
 
         while True:
             data = await websocket.receive_json()
-            await handle_websocket_message(data, device_id=device_id)
+            if isinstance(data, dict):
+                await handle_websocket_message(data, device_id=canonical_device_id)
     except WebSocketDisconnect:
-        if device_id:
-            await connection_manager.mark_device_disconnected(device_id)
+        if authenticated and device_id:
+            await connection_manager.mark_device_disconnected(device_id, websocket=websocket)
     except Exception as e:
         logger.error(f"WebSocket error for agent: {e}")
-        if device_id:
-            await connection_manager.mark_device_disconnected(device_id)
+        if authenticated and device_id:
+            await connection_manager.mark_device_disconnected(device_id, websocket=websocket)

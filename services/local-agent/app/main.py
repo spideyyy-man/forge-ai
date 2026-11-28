@@ -2,6 +2,7 @@
 import asyncio
 import signal
 import logging
+from pathlib import Path
 from typing import Optional
 
 from app.config import AgentConfig
@@ -30,7 +31,8 @@ class ForgeAgent:
     """Main FORGE AI Local Workspace Agent."""
 
     def __init__(self, config_path: str = "forge-agent.toml", server_url: Optional[str] = None, debug: bool = False):
-        self.config = AgentConfig.load(config_path)
+        self.config_path = Path(config_path).expanduser().resolve()
+        self.config = AgentConfig.load(self.config_path)
         if server_url:
             self.config.server_url = server_url
         if debug:
@@ -45,7 +47,12 @@ class ForgeAgent:
 
         # Initialize operations
         self.fs_ops = FileSystemOperations(self.path_validator, self.audit_logger, self.config)
-        self.cmd_executor = CommandExecutor(self.command_policy, self.audit_logger, self.config)
+        self.cmd_executor = CommandExecutor(
+            self.command_policy,
+            self.audit_logger,
+            self.config,
+            path_validator=self.path_validator,
+        )
         self.session_manager = SessionManager(self.config)
         self.process_manager = ProcessManager()
         self.git_ops = GitOperations(self.path_validator, self.audit_logger)
@@ -84,6 +91,7 @@ class ForgeAgent:
         )
 
         self._shutdown_event = asyncio.Event()
+        self._inflight_tasks: set[asyncio.Task] = set()
 
     def _register_tools(self):
         """Register all available tools."""
@@ -132,15 +140,79 @@ class ForgeAgent:
         self.tool_registry.register("index_stats", lambda: self.indexer.index_stats())
 
     async def _handle_message(self, message: dict):
-        """Handle incoming WebSocket messages."""
+        """Handle incoming WebSocket messages without blocking cancel/control frames."""
         msg_type = message.get("type", "unknown")
 
         if msg_type == "tool_request":
-            await self._handle_tool_request(message)
+            task = asyncio.create_task(self._handle_tool_request(message))
+            self._inflight_tasks.add(task)
+            task.add_done_callback(self._inflight_tasks.discard)
+        elif msg_type == "workspace_approval_request":
+            await self._handle_workspace_approval_request(message)
+        elif msg_type == "cancel_execution":
+            execution_id = str(message.get("execution_id") or "")
+            cancelled = await self.cmd_executor.cancel(execution_id) if execution_id else False
+            logger.info("Cancel execution request for %s (cancelled=%s)", execution_id, cancelled)
+            await self.ws_client.send({
+                "type": "cancel_ack",
+                "execution_id": execution_id,
+                "cancelled": cancelled,
+            })
         elif msg_type == "ping":
             await self.ws_client.send({"type": "pong", "correlation_id": message.get("id")})
         else:
             logger.warning(f"Unknown message type: {msg_type}")
+
+    async def _handle_workspace_approval_request(self, message: dict):
+        """Manage one exact approved root through the authenticated device channel."""
+        request_id = str(message.get("correlation_id") or "")
+        action = str(message.get("action") or "")
+        path = message.get("path")
+        response = {
+            "type": "workspace_approval_response",
+            "correlation_id": request_id,
+            "action": action,
+            "success": False,
+        }
+        try:
+            if action == "list":
+                response["approved_workspaces"] = list(self.config.approved_workspaces)
+            elif action == "inspect":
+                resolved, covered = self.config.resolve_workspace_approval(path or "")
+                response.update({
+                    "path": str(resolved),
+                    "already_approved": covered,
+                    "approved_workspaces": list(self.config.approved_workspaces),
+                })
+            elif action == "approve":
+                resolved, changed = self.config.add_approved_workspace(path or "")
+                self.path_validator.approved_workspaces = self.config.approved_workspaces
+                if changed:
+                    self.config.save_to_toml(self.config_path)
+                response.update({
+                    "path": resolved,
+                    "changed": changed,
+                    "approved_workspaces": list(self.config.approved_workspaces),
+                })
+            elif action == "revoke":
+                removed = self.config.remove_approved_workspace(path or "")
+                if not removed:
+                    raise ValueError("That exact folder is not currently an approved root.")
+                self.path_validator.approved_workspaces = self.config.approved_workspaces
+                self.config.save_to_toml(self.config_path)
+                response.update({
+                    "path": str(path),
+                    "changed": True,
+                    "approved_workspaces": list(self.config.approved_workspaces),
+                })
+            else:
+                raise ValueError("Unsupported workspace approval action.")
+            response["success"] = True
+        except (OSError, RuntimeError, ValueError, TypeError) as exc:
+            response["error"] = str(exc)
+            response["approved_workspaces"] = list(self.config.approved_workspaces)
+
+        await self.ws_client.send(response)
 
     async def _handle_tool_request(self, message: dict):
         """Execute a tool and send the response."""
@@ -215,6 +287,7 @@ class ForgeAgent:
         finally:
             logger.info("FORGE AI Local Agent shutting down...")
             await self.ws_client.disconnect()
+            await self.cmd_executor.cancel_all()
             await self.session_manager.cleanup()
             self.process_manager.cleanup()
             logger.info("Shutdown complete.")

@@ -14,41 +14,47 @@ FORGE AI consists of three independent systems:
 
 ## Quick Start
 
-### Prerequisites
+### Prerequisites (Supported Development Environment)
 
-- Node.js 18+
-- Python 3.11+
-- PostgreSQL 15+
-- Git
+- Windows 10/11 (PowerShell 5.1+ or PowerShell 7+)
+- Node.js 20+ (22 LTS recommended)
+- Python 3.11+ (3.12 / 3.13 tested)
+- SQLite (local dev default via `aiosqlite`) or PostgreSQL 15+
+- Git 2.30+
 
-### Development Setup
+### Development Setup (Windows PowerShell)
 
 ```powershell
-# 1. Clone and setup
+# 1. Clone and enter repository
 cd forge-ai
 
-# 2. Start the backend
+# 2. Setup and start the backend
 cd apps/api
 python -m venv venv
 .\venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-cp .env.example .env
-# Edit .env with your database credentials
+Copy-Item .env.example .env
+# Edit .env (set a strong SECRET_KEY for production; see docs/configuration.md)
 alembic upgrade head
 python run.py
 
-# 3. Start the frontend
+# 3. Setup and start the frontend (new terminal)
 cd apps/web
+Copy-Item .env.example .env.local
 npm install
 npm run dev
 
-# 4. Start the local agent
+# 4. Setup and start the local agent (new terminal)
 cd services/local-agent
 python -m venv venv
 .\venv\Scripts\Activate.ps1
 pip install -r requirements.txt
+Copy-Item forge-agent.example.toml forge-agent.toml
+# Pair from the web UI, then run:
 python run.py --config forge-agent.toml
 ```
+
+See [docs/configuration.md](docs/configuration.md) for development defaults vs. production-safe configuration.
 
 ### Development Scripts
 
@@ -56,7 +62,7 @@ python run.py --config forge-agent.toml
 # Run all services
 .\scripts\dev.ps1
 
-# Run tests
+# Run backend, local-agent, and frontend checks (-Build and -Lint optional)
 .\scripts\test.ps1
 
 # Setup development environment
@@ -82,27 +88,35 @@ forge-ai/
 
 ## Supported Model Providers
 
-| Provider | Status |
-|----------|--------|
-| NVIDIA NIM | Adapter ready |
-| Google Gemini | Adapter ready |
-| Groq | Adapter ready |
-| Cerebras | Adapter ready |
-| DeepSeek | Adapter ready |
-| OpenRouter | Adapter ready |
-| Mistral | Adapter ready |
-| ModelScope | Adapter ready |
-| Ollama | Adapter ready |
+Providers supported in the backend (`ProviderType`), Model Control Center (`/models`), and router (`LiteLLM` + Ollama):
+
+| Provider | Auth / Mode | Notes |
+|----------|-------------|-------|
+| Ollama (Local) | Keyless local HTTP | Fully local inference; enforced in Local-Only mode |
+| Google Gemini | BYOK API key (`x-goog-api-key`) | Cloud provider |
+| Groq | BYOK API key | Cloud provider |
+| NVIDIA NIM | BYOK API key | Cloud provider |
+| Cerebras | BYOK API key | Cloud provider |
+| DeepSeek | BYOK API key | Cloud provider |
+| OpenRouter | BYOK API key | Cloud gateway |
+| Mistral AI | BYOK API key | Cloud provider |
+| Anthropic | BYOK API key | Cloud provider |
+| OpenAI | BYOK API key | Cloud provider |
+| GitHub Models | BYOK GitHub token | Cloud provider |
+| SambaNova | BYOK API key | Cloud provider |
+| Custom / OpenAI-compatible | Base URL + optional key | Self-hosted or proxy endpoints |
+
+> BYOK cloud providers may bill usage to your own provider account. Local inference depends on local hardware and installed Ollama models.
 
 ## Security
 
-- All filesystem access is restricted to explicitly approved workspace directories
-- Terminal commands are classified by risk level with configurable policies
-- API keys are encrypted at rest and never exposed to the browser
-- Device pairing uses short-lived codes with authenticated WebSocket connections
-- Path traversal and symlink escape prevention
-- Audit logging for all operations
+- All filesystem access is canonically confined to explicitly approved workspace directories (with traversal, UNC, ADS, symlink-escape, and protected-file checks)
+- Terminal commands are classified by risk level, approval-gated, environment-sanitized, output-bounded, and cleaned up by process tree on timeout/cancellation (defense-in-depth, not an OS sandbox)
+- API keys are encrypted at rest (Fernet) and never returned to the browser or leaked in validation errors
+- User and device WebSockets require authentication; devices can be revoked with immediate live socket teardown
+- Non-destructive Git checkpoints and symlink-safe rollback preserve pre-existing staged, unstaged, and untracked user work
+- Audit logging for security-relevant local operations
 
 ## License
 
-Private — All rights reserved.
+Private — All rights reserved. *(Open-source license selection is an open owner decision — see `docs/decisions.md` D-008 before public release.)*

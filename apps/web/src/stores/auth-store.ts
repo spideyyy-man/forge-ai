@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import { User } from "@/types";
 import { api } from "@/lib/api";
+import { wsClient } from "@/lib/ws";
+import { useDeviceStore } from "@/stores/device-store";
 
 interface AuthState {
   user: User | null;
@@ -24,11 +26,12 @@ export const useAuthStore = create<AuthState>((set) => ({
     try {
       const { access_token } = await api.login(credentials);
       localStorage.setItem("forge_access_token", access_token);
-      set({ token: access_token, isAuthenticated: true });
+      set({ token: access_token });
       const user = await api.getCurrentUser();
-      set({ user, isLoading: false });
+      set({ user, token: access_token, isAuthenticated: true, isLoading: false });
     } catch (error) {
-      set({ isLoading: false, isAuthenticated: false, user: null });
+      localStorage.removeItem("forge_access_token");
+      set({ isLoading: false, isAuthenticated: false, user: null, token: null });
       throw error;
     }
   },
@@ -37,25 +40,27 @@ export const useAuthStore = create<AuthState>((set) => ({
     set({ isLoading: true });
     try {
       await api.register(data);
-      // Auto login after register
       const { access_token } = await api.login({ email: data.email, password: data.password });
       localStorage.setItem("forge_access_token", access_token);
-      set({ token: access_token, isAuthenticated: true });
+      set({ token: access_token });
       const user = await api.getCurrentUser();
-      set({ user, isLoading: false });
+      set({ user, token: access_token, isAuthenticated: true, isLoading: false });
     } catch (error) {
-      set({ isLoading: false });
+      localStorage.removeItem("forge_access_token");
+      set({ isLoading: false, isAuthenticated: false, user: null, token: null });
       throw error;
     }
   },
 
   logout: () => {
+    wsClient.disconnect();
+    useDeviceStore.getState().reset();
     localStorage.removeItem("forge_access_token");
     set({ user: null, token: null, isAuthenticated: false, isLoading: false });
   },
 
   checkAuth: async () => {
-    const token = localStorage.getItem("forge_access_token");
+    const token = typeof window !== "undefined" ? localStorage.getItem("forge_access_token") : null;
     if (!token) {
       set({ user: null, token: null, isAuthenticated: false, isLoading: false });
       return;
@@ -64,8 +69,9 @@ export const useAuthStore = create<AuthState>((set) => ({
     try {
       const user = await api.getCurrentUser();
       set({ user, token, isAuthenticated: true, isLoading: false });
-    } catch (e) {
+    } catch {
       localStorage.removeItem("forge_access_token");
+      useDeviceStore.getState().reset();
       set({ user: null, token: null, isAuthenticated: false, isLoading: false });
     }
   },

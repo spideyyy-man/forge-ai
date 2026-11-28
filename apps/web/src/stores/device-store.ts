@@ -11,12 +11,20 @@ interface DeviceState {
   activeWorkspace: Workspace | null;
   activeProject: Project | null;
   isLoading: boolean;
+  hasLoadedDevices: boolean;
+  hasLoadedWorkspaces: boolean;
+  hasLoadedProviders: boolean;
   error: string | null;
+  devicesError: string | null;
+  workspacesError: string | null;
+  providersError: string | null;
+  projectsError: string | null;
 
   fetchDevices: () => Promise<void>;
   fetchWorkspaces: () => Promise<void>;
   fetchProjects: () => Promise<void>;
   fetchProviders: () => Promise<void>;
+  refreshAll: () => Promise<void>;
   registerDevice: (name: string, device_type?: string) => Promise<Device>;
   createWorkspace: (data: { device_id: string; name: string; root_path: string }) => Promise<Workspace>;
   activateWorkspace: (workspace: Workspace) => Promise<void>;
@@ -25,73 +33,118 @@ interface DeviceState {
   setActiveDevice: (device: Device | null) => void;
   setActiveWorkspace: (workspace: Workspace | null) => void;
   setActiveProject: (project: Project | null) => void;
+  reset: () => void;
+}
+
+const initialState = {
+  devices: [] as Device[],
+  workspaces: [] as Workspace[],
+  projects: [] as Project[],
+  providers: [] as ProviderAccount[],
+  activeDevice: null as Device | null,
+  activeWorkspace: null as Workspace | null,
+  activeProject: null as Project | null,
+  isLoading: false,
+  hasLoadedDevices: false,
+  hasLoadedWorkspaces: false,
+  hasLoadedProviders: false,
+  error: null as string | null,
+  devicesError: null as string | null,
+  workspacesError: null as string | null,
+  providersError: null as string | null,
+  projectsError: null as string | null,
+};
+
+function pickActiveDevice(devices: Device[], currentActive: Device | null): Device | null {
+  const nonRevoked = devices.filter((d) => d.status !== "REVOKED");
+  if (nonRevoked.length === 0) return null;
+
+  // Always prefer a device that currently holds a live WebSocket connection.
+  if (currentActive) {
+    const refreshed = nonRevoked.find((d) => d.id === currentActive.id);
+    if (refreshed?.is_connected) return refreshed;
+    const anyConnected = nonRevoked.find((d) => d.is_connected);
+    if (anyConnected) return anyConnected;
+    if (refreshed) return refreshed;
+  }
+
+  return (
+    nonRevoked.find((d) => d.is_connected) ||
+    nonRevoked.find((d) => d.status === "ACTIVE") ||
+    nonRevoked[0]
+  );
+}
+
+function pickActiveWorkspace(workspaces: Workspace[], currentActive: Workspace | null): Workspace | null {
+  if (workspaces.length === 0) return null;
+  const serverActive = workspaces.find((w) => w.is_active);
+  if (serverActive) return serverActive;
+  if (currentActive) {
+    const refreshed = workspaces.find((w) => w.id === currentActive.id);
+    if (refreshed) return refreshed;
+  }
+  return workspaces[0];
 }
 
 export const useDeviceStore = create<DeviceState>((set, get) => ({
-  devices: [],
-  workspaces: [],
-  projects: [],
-  providers: [],
-  activeDevice: null,
-  activeWorkspace: null,
-  activeProject: null,
-  isLoading: false,
-  error: null,
+  ...initialState,
 
   fetchDevices: async () => {
-    set({ isLoading: true, error: null });
+    set({ isLoading: true, error: null, devicesError: null });
     try {
       const devices = await api.getDevices();
-      set({ devices, isLoading: false });
-      const currentActive = get().activeDevice;
-      if (!currentActive && devices.length > 0) {
-        // Prefer a live (connected) agent, then a paired one, else the first row.
-        const active =
-          devices.find((d) => d.is_connected) ||
-          devices.find((d) => d.status === "ACTIVE") ||
-          devices[0];
-        set({ activeDevice: active });
-      } else if (currentActive) {
-        // Keep the active device's live fields fresh after a refetch.
-        const refreshed = devices.find((d) => d.id === currentActive.id);
-        if (refreshed) set({ activeDevice: refreshed });
-      }
-    } catch (err: any) {
-      set({ error: err.message, isLoading: false });
+      const activeDevice = pickActiveDevice(devices, get().activeDevice);
+      set({ devices, activeDevice, isLoading: false, hasLoadedDevices: true, devicesError: null });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Could not load local agents.";
+      set({ error: message, devicesError: message, isLoading: false, hasLoadedDevices: true });
     }
   },
 
   fetchProviders: async () => {
+    set({ providersError: null });
     try {
       const providers = await api.getProviders();
-      set({ providers });
-    } catch (err: any) {
-      console.error("Error fetching providers:", err);
+      set({ providers, hasLoadedProviders: true, providersError: null });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Could not load model providers.";
+      set({ providersError: message, hasLoadedProviders: true });
     }
   },
 
   fetchWorkspaces: async () => {
+    set({ workspacesError: null });
     try {
       const workspaces = await api.getWorkspaces();
-      set({ workspaces });
-      if (!get().activeWorkspace && workspaces.length > 0) {
-        set({ activeWorkspace: workspaces[0] });
-      }
-    } catch (err: any) {
-      console.error("Error fetching workspaces:", err);
+      const activeWorkspace = pickActiveWorkspace(workspaces, get().activeWorkspace);
+      set({ workspaces, activeWorkspace, hasLoadedWorkspaces: true, workspacesError: null });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Could not load workspaces.";
+      set({ workspacesError: message, hasLoadedWorkspaces: true });
     }
   },
 
   fetchProjects: async () => {
+    set({ projectsError: null });
     try {
       const projects = await api.getProjects();
-      set({ projects });
-      if (!get().activeProject && projects.length > 0) {
-        set({ activeProject: projects[0] });
-      }
-    } catch (err: any) {
-      console.error("Error fetching projects:", err);
+      const current = get().activeProject;
+      const activeProject =
+        (current ? projects.find((p) => p.id === current.id) : null) || projects[0] || null;
+      set({ projects, activeProject, projectsError: null });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Could not load projects.";
+      set({ projectsError: message });
     }
+  },
+
+  refreshAll: async () => {
+    await Promise.allSettled([
+      get().fetchDevices(),
+      get().fetchWorkspaces(),
+      get().fetchProjects(),
+      get().fetchProviders(),
+    ]);
   },
 
   registerDevice: async (name, device_type = "WINDOWS") => {
@@ -102,28 +155,42 @@ export const useDeviceStore = create<DeviceState>((set, get) => ({
 
   createWorkspace: async (data) => {
     const workspace = await api.createWorkspace(data);
-    // A freshly opened folder becomes THE active workspace the agent targets.
+    let activated = workspace;
     try {
-      await api.activateWorkspace(workspace.id);
+      activated = await api.activateWorkspace(workspace.id);
     } catch (err) {
-      console.error("Failed to activate new workspace:", err);
+      await get().fetchWorkspaces();
+      throw err;
     }
     await get().fetchWorkspaces();
-    set({ activeWorkspace: { ...workspace, is_active: true } });
-    return workspace;
+    set({ activeWorkspace: { ...activated, is_active: true } });
+    return activated;
   },
 
   activateWorkspace: async (workspace) => {
-    // Optimistic local switch, then persist single-active on the backend so the
-    // agent works in this folder.
+    const previousActive = get().activeWorkspace;
+    const previousWorkspaces = get().workspaces;
     set((state) => ({
-      activeWorkspace: workspace,
+      activeWorkspace: { ...workspace, is_active: true },
       workspaces: state.workspaces.map((w) => ({ ...w, is_active: w.id === workspace.id })),
+      workspacesError: null,
     }));
     try {
-      await api.activateWorkspace(workspace.id);
-    } catch (err) {
-      console.error("Failed to activate workspace:", err);
+      const updated = await api.activateWorkspace(workspace.id);
+      set((state) => ({
+        activeWorkspace: updated,
+        workspaces: state.workspaces.map((w) =>
+          w.id === updated.id ? updated : { ...w, is_active: false }
+        ),
+      }));
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Could not switch workspace.";
+      set({
+        activeWorkspace: previousActive,
+        workspaces: previousWorkspaces,
+        workspacesError: message,
+      });
+      throw err;
     }
   },
 
@@ -135,12 +202,10 @@ export const useDeviceStore = create<DeviceState>((set, get) => ({
   revokeDevice: async (id) => {
     await api.revokeDevice(id);
     await get().fetchDevices();
-    if (get().activeDevice?.id === id) {
-      set({ activeDevice: null });
-    }
   },
 
   setActiveDevice: (device) => set({ activeDevice: device }),
   setActiveWorkspace: (workspace) => set({ activeWorkspace: workspace }),
   setActiveProject: (project) => set({ activeProject: project }),
+  reset: () => set({ ...initialState }),
 }));

@@ -1,5 +1,5 @@
 """Provider schemas."""
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from uuid import UUID
 from datetime import datetime
 from typing import Optional, Dict, Any, List
@@ -8,9 +8,9 @@ from app.models.provider import ProviderType
 
 
 class ProviderCreate(BaseModel):
-    provider_type: str = Field(..., description="One of the ProviderType values, e.g. OPENAI, GROQ, GOOGLE.")
+    provider_type: str = Field(..., description="One of the ProviderType values, e.g. OPENAI, GROQ, GOOGLE, OLLAMA.")
     display_name: str = Field(..., min_length=1, max_length=100)
-    api_key: str = Field(..., min_length=1)
+    api_key: Optional[str] = Field(default=None)
     base_url: Optional[str] = None
     settings: Optional[Dict[str, Any]] = None
 
@@ -24,6 +24,12 @@ class ProviderCreate(BaseModel):
         if normalized not in valid:
             raise ValueError(f"Unsupported provider_type '{v}'. Must be one of: {', '.join(sorted(valid))}")
         return normalized
+
+    @model_validator(mode="after")
+    def _require_key_unless_local(self) -> "ProviderCreate":
+        if self.provider_type != "OLLAMA" and not (self.api_key and self.api_key.strip()):
+            raise ValueError("api_key is required for non-local providers")
+        return self
 
 
 class ProviderResponse(BaseModel):

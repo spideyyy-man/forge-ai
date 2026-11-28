@@ -2,7 +2,7 @@
 from pydantic import BaseModel, Field
 from uuid import UUID
 from datetime import datetime
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, Literal
 
 
 class DeviceRegister(BaseModel):
@@ -12,7 +12,7 @@ class DeviceRegister(BaseModel):
 
 
 class DevicePair(BaseModel):
-    pairing_code: str = Field(..., min_length=6, max_length=6)
+    pairing_code: str = Field(..., min_length=6, max_length=16)
     device_id: UUID
 
 
@@ -40,3 +40,9 @@ class DeviceStatusUpdate(BaseModel):
     status: Optional[str] = None
     agent_version: Optional[str] = None
     os_info: Optional[Dict[str, Any]] = None
+
+
+class WorkspaceApprovalRequest(BaseModel):
+    action: Literal["inspect", "approve", "revoke"]
+    path: str = Field(..., min_length=1, max_length=4096)
+    confirmed: bool = False

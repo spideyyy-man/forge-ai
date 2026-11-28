@@ -1,17 +1,26 @@
 """Device management routes."""
+import asyncio
 import secrets
+import uuid
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from uuid import UUID
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.deps import get_current_user
-from app.core.security import generate_device_token, hash_device_token, hash_password
+from app.core.security import generate_device_token, generate_pairing_code, hash_device_token
 from app.models.user import User
-from app.models.device import Device
-from app.schemas.device import DeviceRegister, DevicePair, DeviceResponse, DeviceStatusUpdate
+from app.models.device import Device, DeviceStatus
+from app.schemas.device import (
+    DeviceRegister,
+    DevicePair,
+    DeviceResponse,
+    DeviceStatusUpdate,
+    WorkspaceApprovalRequest,
+)
 from app.websocket.manager import connection_manager
 
 router = APIRouter()
@@ -31,15 +40,15 @@ async def register_device(
     db: AsyncSession = Depends(get_db),
 ):
     """Register a new device and generate a pairing code."""
-    pairing_code = secrets.token_hex(3).upper()[:6]
+    pairing_code = generate_pairing_code()
 
     device = Device(
         user_id=current_user.id,
         name=data.name,
         device_type=data.device_type,
-        status="PENDING",
+        status=DeviceStatus.PENDING,
         pairing_code=pairing_code,
-        pairing_code_expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),
+        pairing_code_expires_at=datetime.now(timezone.utc) + timedelta(minutes=settings.PAIRING_CODE_EXPIRE_MINUTES),
         os_info=data.os_info,
     )
     db.add(device)
@@ -69,8 +78,12 @@ async def pair_device(
         existing = (
             await db.execute(select(Device).where(Device.id == data.device_id))
         ).scalar_one_or_none()
-        if existing is not None and str(getattr(existing.status, "value", existing.status)).upper() == "ACTIVE":
-            raise HTTPException(status_code=409, detail="Device is already paired. Reconnect with the saved credentials (run the agent with no --pair).")
+        if existing is not None:
+            existing_status = str(getattr(existing.status, "value", existing.status)).upper()
+            if existing_status == "ACTIVE":
+                raise HTTPException(status_code=409, detail="Device is already paired. Reconnect with the saved credentials (run the agent with no --pair).")
+            if existing_status == "REVOKED":
+                raise HTTPException(status_code=403, detail="Device has been revoked. Register a new device to pair.")
         raise HTTPException(status_code=404, detail="Invalid or expired pairing code.")
 
     expires_at = device.pairing_code_expires_at
@@ -84,8 +97,9 @@ async def pair_device(
     # Generate auth token
     auth_token = generate_device_token()
     device.auth_token_hash = hash_device_token(auth_token)
-    device.status = "ACTIVE"
+    device.status = DeviceStatus.ACTIVE
     device.pairing_code = None
+    device.pairing_code_expires_at = None
 
     await db.commit()
     await db.refresh(device)
@@ -156,5 +170,89 @@ async def revoke_device(
     if not device:
         raise HTTPException(status_code=404, detail="Device not found")
 
-    device.status = "REVOKED"
+    device.status = DeviceStatus.REVOKED
+    device.auth_token_hash = None
+    device.pairing_code = None
+    device.pairing_code_expires_at = None
     await db.commit()
+    await connection_manager.disconnect_and_close_device(str(device.id), reason="Device revoked")
+
+
+async def _request_workspace_approval(device_id: str, user_id: str, action: str, path: str | None = None) -> dict:
+    """Send a scoped workspace approval control request and await the paired agent."""
+    if not connection_manager.is_device_connected(device_id):
+        raise HTTPException(status_code=503, detail="Local agent is disconnected.")
+    correlation_id = str(uuid.uuid4())
+    future = asyncio.get_running_loop().create_future()
+    connection_manager.pending_requests[correlation_id] = {
+        "future": future,
+        "device_id": device_id,
+        "user_id": user_id,
+        "request_type": "workspace_approval",
+    }
+    try:
+        await connection_manager.send_to_device(device_id, {
+            "type": "workspace_approval_request",
+            "correlation_id": correlation_id,
+            "action": action,
+            "path": path,
+        })
+        try:
+            response = await asyncio.wait_for(future, timeout=25)
+        except asyncio.TimeoutError as exc:
+            raise HTTPException(status_code=504, detail="The local agent did not respond to the folder request.") from exc
+        except ConnectionError as exc:
+            raise HTTPException(status_code=503, detail="Local agent disconnected during the folder request.") from exc
+    finally:
+        connection_manager.pending_requests.pop(correlation_id, None)
+
+    if not response.get("success"):
+        raise HTTPException(status_code=400, detail=response.get("error") or "The local agent rejected this folder request.")
+    return response
+
+
+async def _get_owned_device(device_id: UUID, current_user: User, db: AsyncSession) -> Device:
+    result = await db.execute(select(Device).where(
+        Device.id == device_id,
+        Device.user_id == current_user.id,
+    ))
+    device = result.scalar_one_or_none()
+    if not device:
+        raise HTTPException(status_code=404, detail="Device not found")
+    if device.status == DeviceStatus.REVOKED:
+        raise HTTPException(status_code=403, detail="Device has been revoked")
+    return device
+
+
+@router.get("/{device_id}/workspace-approvals")
+async def list_device_workspace_approvals(
+    device_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return the actual approved roots reported by the owner's connected local agent."""
+    device = await _get_owned_device(device_id, current_user, db)
+    result = await _request_workspace_approval(str(device.id), str(current_user.id), "list")
+    return {
+        "device_id": str(device.id),
+        "approved_workspaces": result.get("approved_workspaces", []),
+    }
+
+
+@router.post("/{device_id}/workspace-approvals")
+async def update_device_workspace_approval(
+    device_id: UUID,
+    data: WorkspaceApprovalRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Inspect, explicitly approve, or revoke one exact folder on an owned device."""
+    if data.action in {"approve", "revoke"} and not data.confirmed:
+        raise HTTPException(status_code=409, detail="Explicit confirmation is required for this access change.")
+    device = await _get_owned_device(device_id, current_user, db)
+    return await _request_workspace_approval(
+        str(device.id),
+        str(current_user.id),
+        data.action,
+        data.path,
+    )

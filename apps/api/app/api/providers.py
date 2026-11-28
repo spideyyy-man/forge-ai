@@ -1,4 +1,6 @@
 """Provider management routes."""
+from datetime import datetime, timezone
+import re
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -15,6 +17,35 @@ from app.schemas.provider import ProviderCreate, ProviderResponse, ProviderUpdat
 
 router = APIRouter()
 
+_KEY_QUERY_RE = re.compile(r"([?&](?:key|api_key|token)=)[^&\s'\"]+", re.IGNORECASE)
+_BEARER_RE = re.compile(r"(Bearer\s+)[^\s'\"]+", re.IGNORECASE)
+
+
+def _sanitize_provider_error(exc: Exception, secret: str = "") -> str:
+    """Produce a safe, user-readable provider validation error with all secrets redacted."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = exc.response.status_code
+        if code in (401, 403):
+            msg = f"Authentication failed (HTTP {code}). Check that your API key is valid and active."
+        elif code == 429:
+            msg = "Provider rate limit reached (HTTP 429). Try again shortly or check your quota."
+        elif code == 404:
+            msg = "Provider endpoint not found (HTTP 404). Check the configured base URL."
+        else:
+            msg = f"Provider returned HTTP {code}."
+    elif isinstance(exc, httpx.ConnectError):
+        msg = "Could not connect to provider endpoint. Check network connectivity or base URL."
+    elif isinstance(exc, httpx.TimeoutException):
+        msg = "Provider validation timed out after 10s."
+    else:
+        msg = str(exc) or "Provider validation failed."
+
+    if secret and len(secret) >= 4:
+        msg = msg.replace(secret, "[REDACTED]")
+    msg = _KEY_QUERY_RE.sub(r"\1[REDACTED]", msg)
+    msg = _BEARER_RE.sub(r"\1[REDACTED]", msg)
+    return msg
+
 
 @router.post("/", response_model=ProviderResponse, status_code=status.HTTP_201_CREATED)
 async def create_provider(
@@ -23,12 +54,14 @@ async def create_provider(
     db: AsyncSession = Depends(get_db),
 ):
     """Add a model provider."""
+    encrypted = encrypt_api_key(data.api_key.strip()) if (data.api_key and data.api_key.strip()) else None
+    default_base = "http://localhost:11434" if data.provider_type == "OLLAMA" and not data.base_url else data.base_url
     provider = ProviderAccount(
         user_id=current_user.id,
         provider_type=data.provider_type,
         display_name=data.display_name,
-        encrypted_api_key=encrypt_api_key(data.api_key),
-        base_url=data.base_url,
+        encrypted_api_key=encrypted,
+        base_url=default_base,
         settings=data.settings or {},
     )
     db.add(provider)
@@ -133,11 +166,12 @@ async def test_provider(
     if not provider:
         raise HTTPException(status_code=404, detail="Provider not found")
 
+    api_key = ""
     try:
         start = time.time()
         api_key = decrypt_api_key(provider.encrypted_api_key) if provider.encrypted_api_key else ""
-        ptype = provider.provider_type.lower()
-        base_url = provider.base_url
+        ptype = str(getattr(provider.provider_type, "value", provider.provider_type)).lower()
+        base_url = (provider.base_url or "").rstrip("/") or None
 
         async with httpx.AsyncClient(timeout=10.0) as client:
             if "ollama" in ptype:
@@ -146,36 +180,36 @@ async def test_provider(
                 resp.raise_for_status()
                 data = resp.json()
                 models = data.get("models", [])
-                latency = (time.time() - start) * 1000
-                return ProviderTestResult(success=True, latency_ms=latency, models_found=len(models))
-
             elif "gemini" in ptype or "google" in ptype:
-                url = f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}"
-                resp = await client.get(url)
+                # Pass Gemini API key via header so it never appears in URLs or logs.
+                resp = await client.get(
+                    "https://generativelanguage.googleapis.com/v1beta/models",
+                    headers={"x-goog-api-key": api_key},
+                )
                 resp.raise_for_status()
                 data = resp.json()
                 models = data.get("models", [])
-                latency = (time.time() - start) * 1000
-                return ProviderTestResult(success=True, latency_ms=latency, models_found=len(models))
-
+            elif "anthropic" in ptype:
+                headers = {
+                    "x-api-key": api_key,
+                    "anthropic-version": "2023-06-01",
+                }
+                resp = await client.get("https://api.anthropic.com/v1/models", headers=headers)
+                resp.raise_for_status()
+                data = resp.json()
+                models = data.get("data", [])
             elif "groq" in ptype:
                 headers = {"Authorization": f"Bearer {api_key}"}
                 resp = await client.get("https://api.groq.com/openai/v1/models", headers=headers)
                 resp.raise_for_status()
                 data = resp.json()
                 models = data.get("data", [])
-                latency = (time.time() - start) * 1000
-                return ProviderTestResult(success=True, latency_ms=latency, models_found=len(models))
-
             elif "openrouter" in ptype:
                 headers = {"Authorization": f"Bearer {api_key}"}
                 resp = await client.get("https://openrouter.ai/api/v1/models", headers=headers)
                 resp.raise_for_status()
                 data = resp.json()
                 models = data.get("data", [])
-                latency = (time.time() - start) * 1000
-                return ProviderTestResult(success=True, latency_ms=latency, models_found=len(models))
-
             elif "nvidia" in ptype or "nim" in ptype:
                 url = base_url or "https://integrate.api.nvidia.com/v1"
                 headers = {"Authorization": f"Bearer {api_key}"}
@@ -183,25 +217,19 @@ async def test_provider(
                 resp.raise_for_status()
                 data = resp.json()
                 models = data.get("data", [])
-                latency = (time.time() - start) * 1000
-                return ProviderTestResult(success=True, latency_ms=latency, models_found=len(models))
-
             elif "github" in ptype:
-                # GitHub Models lists via a separate catalog path.
                 headers = {"Authorization": f"Bearer {api_key}", "Accept": "application/json"}
                 resp = await client.get("https://models.github.ai/catalog/models", headers=headers)
                 resp.raise_for_status()
                 data = resp.json()
                 models = data if isinstance(data, list) else data.get("data", [])
-                latency = (time.time() - start) * 1000
-                return ProviderTestResult(success=True, latency_ms=latency, models_found=len(models))
-
             else:
-                # Generic OpenAI-compatible endpoint test. Known fixed-URL providers
-                # (that have no user-supplied base_url) are resolved here.
                 _bases = {
                     "sambanova": "https://api.sambanova.ai/v1",
                     "cohere": "https://api.cohere.com/compatibility/v1",
+                    "deepseek": "https://api.deepseek.com/v1",
+                    "mistral": "https://api.mistral.ai/v1",
+                    "cerebras": "https://api.cerebras.ai/v1",
                 }
                 url = base_url or _bases.get(ptype) or "https://api.openai.com/v1"
                 headers = {"Authorization": f"Bearer {api_key}"}
@@ -209,11 +237,17 @@ async def test_provider(
                 resp.raise_for_status()
                 data = resp.json()
                 models = data.get("data", [])
-                latency = (time.time() - start) * 1000
-                return ProviderTestResult(success=True, latency_ms=latency, models_found=len(models))
+
+            latency = (time.time() - start) * 1000
+            provider.is_validated = True
+            provider.last_validated_at = datetime.now(timezone.utc)
+            await db.commit()
+            return ProviderTestResult(success=True, latency_ms=latency, models_found=len(models))
 
     except Exception as e:
-        return ProviderTestResult(success=False, error=str(e))
+        provider.is_validated = False
+        await db.commit()
+        return ProviderTestResult(success=False, error=_sanitize_provider_error(e, api_key))
 
 
 @router.get("/{provider_id}/models", response_model=list[ModelEntryResponse])
