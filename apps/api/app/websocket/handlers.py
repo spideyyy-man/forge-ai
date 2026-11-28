@@ -31,6 +31,24 @@ async def handle_device_message(data: dict, device_id: str):
         logger.debug(f"Heartbeat from device {device_id}")
         await connection_manager.touch_device(device_id)
 
+    elif msg_type == "workspace_approval_response":
+        correlation_id = data.get("correlation_id")
+        request_info = (
+            connection_manager.pending_requests.get(correlation_id)
+            if isinstance(correlation_id, str) and correlation_id
+            else None
+        )
+        if (
+            request_info
+            and request_info.get("device_id") == device_id
+            and request_info.get("request_type") == "workspace_approval"
+        ):
+            future = request_info.get("future")
+            if future and not future.done():
+                future.set_result(data)
+        else:
+            logger.info("Ignoring unmatched workspace approval response from device %s", device_id)
+
     elif msg_type == "tool_response":
         correlation_id = data.get("correlation_id")
         if correlation_id and correlation_id in connection_manager.pending_requests:
@@ -82,7 +100,7 @@ async def handle_user_message(data: dict, user_id: str):
     elif msg_type == "approval_decision":
         approval_id = data.get("approval_id")
         approved = bool(data.get("approved"))
-        matched = connection_manager.resolve_approval(approval_id, approved)
+        matched = connection_manager.resolve_approval(approval_id, approved, user_id=user_id)
         if not matched:
             logger.info(f"Approval decision for unknown/expired id {approval_id} from user {user_id}")
 

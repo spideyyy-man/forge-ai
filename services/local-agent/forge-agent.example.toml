@@ -1,0 +1,37 @@
+# FORGE AI Local Workspace Agent — Example Configuration
+# Copy to forge-agent.toml and edit approved_workspaces before running.
+# Do NOT commit auth_token or private machine paths to version control.
+
+[server]
+url = "ws://localhost:8000/ws/agent"
+
+[agent]
+# Populated automatically when running: python run.py --pair <CODE> --device-id <DEVICE_ID>
+device_id = ""
+auth_token = ""
+heartbeat_interval = 30
+max_reconnect_delay = 60
+log_level = "INFO"
+
+[security]
+terminal_timeout = 300
+max_file_size_mb = 50
+audit_log_path = "forge-audit.jsonl"
+protected_patterns = [
+    ".env",
+    ".env.*",
+    "*.pem",
+    "*.key",
+    "id_rsa",
+    "id_rsa.*",
+    "id_ed25519",
+    "id_ed25519.*",
+    "*.pfx",
+    "*.p12",
+]
+
+[workspaces]
+# Only folders listed here can be accessed by the local agent.
+approved = [
+    # "D:\\code\\my-project",
+]

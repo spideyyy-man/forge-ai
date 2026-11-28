@@ -4,8 +4,23 @@ from functools import lru_cache
 from typing import Dict, List, Optional, Tuple, Union
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+DEFAULT_DEV_SECRET_KEY = "forge-ai-production-super-secret-key-change-in-production-min-32-chars"
+_INSECURE_SECRET_MARKERS = (
+    "change-in-production",
+    "change_in_production",
+    "changeme",
+    "replace-me",
+    "replace_me",
+    "dev-secret",
+    "default-secret",
+)
+_DEV_ENVIRONMENTS = {"development", "dev", "test", "testing", "local"}
+_PROD_ENVIRONMENTS = {"production", "prod"}
+_MIN_PROD_SECRET_LENGTH = 32
 
 
 # Query params that libpq/psql understand but asyncpg does not accept in the
@@ -83,7 +98,7 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "postgresql+asyncpg://forge:forge@localhost:5432/forge_ai"
 
     # Security & Auth
-    SECRET_KEY: str = "forge-ai-production-super-secret-key-change-in-production-min-32-chars"
+    SECRET_KEY: str = DEFAULT_DEV_SECRET_KEY
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440  # 24 hours
     ENCRYPTION_KEY: Optional[str] = None
@@ -111,6 +126,39 @@ class Settings(BaseSettings):
         elif isinstance(v, list):
             return v
         return ["*"]
+
+    @property
+    def is_production(self) -> bool:
+        """True when running in a production environment."""
+        return self.ENVIRONMENT.strip().lower() in _PROD_ENVIRONMENTS
+
+    @property
+    def requires_strong_secret(self) -> bool:
+        """True when insecure default/placeholder secrets must fail startup."""
+        env = self.ENVIRONMENT.strip().lower()
+        return env in _PROD_ENVIRONMENTS or (not self.DEBUG and env not in _DEV_ENVIRONMENTS)
+
+    def validate_security_settings(self) -> None:
+        """Fail safely if production or non-dev startup uses an insecure secret."""
+        if not self.requires_strong_secret:
+            return
+        secret = (self.SECRET_KEY or "").strip()
+        lowered = secret.lower()
+        if (
+            not secret
+            or secret == DEFAULT_DEV_SECRET_KEY
+            or len(secret) < _MIN_PROD_SECRET_LENGTH
+            or any(marker in lowered for marker in _INSECURE_SECRET_MARKERS)
+        ):
+            raise ValueError(
+                "Insecure SECRET_KEY for production/non-development environment. "
+                "Set a unique, high-entropy SECRET_KEY of at least 32 characters."
+            )
+
+    @model_validator(mode="after")
+    def _validate_security_on_init(self) -> "Settings":
+        self.validate_security_settings()
+        return self
 
     @property
     def sqlalchemy_url(self) -> str:

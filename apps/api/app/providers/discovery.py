@@ -29,6 +29,7 @@ _PROVIDERS = {
     "OPENAI":     {"url": "https://api.openai.com/v1/models",                 "style": "openai",    "prefix": "openai/"},
     "ANTHROPIC":  {"url": "https://api.anthropic.com/v1/models",              "style": "anthropic", "prefix": "anthropic/"},
     "GOOGLE":     {"url": "https://generativelanguage.googleapis.com/v1beta/models", "style": "gemini", "prefix": "gemini/"},
+    "OLLAMA":     {"url": "http://localhost:11434/api/tags", "style": "ollama", "prefix": "ollama/", "models_path": "/api/tags"},
 }
 
 _CACHE: dict = {}          # key -> (expires_at, result)
@@ -52,8 +53,8 @@ async def discover_models(provider_type: str, api_key: str, base_url: str | None
             return []
         cfg = {"url": base_url.rstrip("/") + "/models", "style": "openai", "prefix": "openai/"}
         reg_provider = "CUSTOM"
-    elif base_url and cfg["style"] == "openai":
-        cfg = {**cfg, "url": base_url.rstrip("/") + "/models"}
+    elif base_url and cfg["style"] in ("openai", "ollama"):
+        cfg = {**cfg, "url": base_url.rstrip("/") + cfg.get("models_path", "/models")}
 
     # Fixed api_base for providers whose litellm route needs an explicit endpoint
     # (e.g. GitHub Models, or a user's CUSTOM endpoint).
@@ -61,8 +62,15 @@ async def discover_models(provider_type: str, api_key: str, base_url: str | None
 
     out: list[dict] = []
     try:
-        async with httpx.AsyncClient(timeout=15) as client:
-            if cfg["style"] == "gemini":
+        async with httpx.AsyncClient(timeout=15, trust_env=ptype != "OLLAMA") as client:
+            if cfg["style"] == "ollama":
+                resp = await client.get(cfg["url"])
+                resp.raise_for_status()
+                for m in resp.json().get("models", []):
+                    mid = m.get("name")
+                    if mid:
+                        out.append({"model_id": mid, "litellm_id": cfg["prefix"] + mid, "provider": reg_provider, "api_base": ab})
+            elif cfg["style"] == "gemini":
                 resp = await client.get(cfg["url"], params={"key": api_key})
                 resp.raise_for_status()
                 for m in resp.json().get("models", []):

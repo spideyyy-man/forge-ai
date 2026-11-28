@@ -1,9 +1,14 @@
-"""Command security classification and execution policy enforcement."""
+"""Command security classification and execution policy enforcement.
+
+Security note:
+    Regex-based classification is a defense-in-depth policy layer, NOT an OS
+    sandbox. Shell metacharacters, scripts, and interpreter flags can execute
+    arbitrary code within the host user's permissions.
+"""
 
 from __future__ import annotations
 
 import re
-import shlex
 from enum import Enum
 
 
@@ -74,46 +79,76 @@ SAFE_PATTERNS = [
 ]
 
 
+_RISK_ORDER = {
+    CommandRisk.SAFE: 0,
+    CommandRisk.LOW: 1,
+    CommandRisk.MEDIUM: 2,
+    CommandRisk.HIGH: 3,
+    CommandRisk.CRITICAL: 4,
+}
+_CHAIN_SPLIT_RE = re.compile(r"\s*(?:&&|\|\||;|\||\r?\n)\s*")
+_SHELL_ESCAPE_OR_REDIRECT_RE = re.compile(r"(?:>>?|\$\(|`|<\()")
+
+
+def _classify_single_segment(segment: str) -> CommandRisk:
+    """Classify a single non-chained command segment."""
+    seg = segment.strip()
+    if not seg:
+        return CommandRisk.SAFE
+
+    for pattern in CRITICAL_PATTERNS:
+        if pattern.search(seg):
+            return CommandRisk.CRITICAL
+
+    for pattern in HIGH_PATTERNS:
+        if pattern.search(seg):
+            return CommandRisk.HIGH
+
+    for pattern in MEDIUM_PATTERNS:
+        if pattern.search(seg):
+            return CommandRisk.MEDIUM
+
+    for pattern in SAFE_PATTERNS:
+        if pattern.match(seg):
+            return CommandRisk.SAFE
+
+    for pattern in LOW_PATTERNS:
+        if pattern.search(seg):
+            return CommandRisk.LOW
+
+    return CommandRisk.MEDIUM
+
+
 def classify_command(command: str) -> CommandRisk:
     """Classify the risk level of an arbitrary command string.
 
-    Args:
-        command: Full command line string.
-
-    Returns:
-        CommandRisk classification.
+    Evaluates the full string and every chained segment, returning the highest
+    risk found. Redirections and command substitutions are floored at MEDIUM so
+    prefix matches like ``echo hi > .env`` are never classified as SAFE.
     """
     cmd_stripped = command.strip()
     if not cmd_stripped:
         return CommandRisk.SAFE
 
-    # Check CRITICAL first
+    # Always check full command against CRITICAL and HIGH first (e.g. fork bombs).
     for pattern in CRITICAL_PATTERNS:
         if pattern.search(cmd_stripped):
             return CommandRisk.CRITICAL
-
-    # Check HIGH
     for pattern in HIGH_PATTERNS:
         if pattern.search(cmd_stripped):
             return CommandRisk.HIGH
 
-    # Check SAFE patterns
-    for pattern in SAFE_PATTERNS:
-        if pattern.match(cmd_stripped):
-            return CommandRisk.SAFE
+    segments = [s for s in _CHAIN_SPLIT_RE.split(cmd_stripped) if s.strip()]
+    highest = CommandRisk.SAFE
+    for seg in segments:
+        seg_risk = _classify_single_segment(seg)
+        if _RISK_ORDER[seg_risk] > _RISK_ORDER[highest]:
+            highest = seg_risk
 
-    # Check LOW patterns
-    for pattern in LOW_PATTERNS:
-        if pattern.search(cmd_stripped):
-            return CommandRisk.LOW
+    if _SHELL_ESCAPE_OR_REDIRECT_RE.search(cmd_stripped) and _RISK_ORDER[highest] < _RISK_ORDER[CommandRisk.MEDIUM]:
+        highest = CommandRisk.MEDIUM
 
-    # Check MEDIUM patterns
-    for pattern in MEDIUM_PATTERNS:
-        if pattern.search(cmd_stripped):
-            return CommandRisk.MEDIUM
-
-    # Default unclassified commands to MEDIUM for precaution
-    return CommandRisk.MEDIUM
+    return highest
 
 
 class PolicyCheckResult(tuple):

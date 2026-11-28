@@ -30,3 +30,38 @@ class WorkspaceUpdate(BaseModel):
     name: Optional[str] = None
     is_active: Optional[bool] = None
     settings: Optional[Dict[str, Any]] = None
+
+
+class WorkspaceEditRequest(BaseModel):
+    path: str = Field(..., min_length=1)
+    content: str
+    dry_run: bool = True
+    approved: bool = False
+
+
+class WorkspaceRevertRequest(BaseModel):
+    path: str = Field(..., min_length=1)
+    original_content: Optional[str] = None
+    was_created: bool = False
+    approved: bool = False
+
+
+class WorkspaceTerminalRequest(BaseModel):
+    command: str = Field(..., min_length=1, max_length=2000)
+    cwd: Optional[str] = None
+    timeout: int = Field(default=60, ge=1, le=120)
+    approved: bool = False
+    execution_id: Optional[str] = Field(default=None, max_length=128)
+
+
+class WorkspaceTerminalCancelRequest(BaseModel):
+    execution_id: str = Field(..., min_length=1, max_length=128)
+
+
+class WorkspaceCheckpointRequest(BaseModel):
+    message: Optional[str] = Field(default=None, max_length=200)
+
+
+class WorkspaceRollbackRequest(BaseModel):
+    ref: str = Field(..., min_length=1, max_length=128)
+    approved: bool = False

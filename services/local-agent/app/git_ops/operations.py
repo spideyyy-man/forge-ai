@@ -1,5 +1,12 @@
 """Git operations."""
+import json
 import logging
+import os
+import shutil
+import stat
+import tempfile
+import uuid
+from datetime import datetime, timezone
 from typing import Optional, Dict, Any, List
 from pathlib import Path
 
@@ -7,6 +14,31 @@ from app.security.path_validator import PathValidator
 from app.security.audit import AuditLogger
 
 logger = logging.getLogger(__name__)
+
+_REPARSE_ATTR = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+
+
+def _is_link_or_reparse(path: Path) -> bool:
+    """Return True if lexical path is a symlink or Windows reparse point/junction (no follow)."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    if stat.S_ISLNK(st.st_mode):
+        return True
+    if _REPARSE_ATTR and (getattr(st, "st_file_attributes", 0) & _REPARSE_ATTR):
+        return True
+    return False
+
+
+def _remove_link_only(link_path: Path) -> None:
+    """Remove only a symlink or Windows directory junction without touching its target."""
+    try:
+        link_path.unlink()
+    except PermissionError:
+        # On Windows, directory junctions/directory symlinks may require os.rmdir,
+        # which removes only the reparse point and never deletes target contents.
+        os.rmdir(link_path)
 
 
 class GitOperations:
@@ -19,12 +51,34 @@ class GitOperations:
     def _get_repo(self, repo_path: str):
         """Get a git.Repo object."""
         try:
-            from git import Repo, InvalidGitRepositoryError
+            from git import Repo
             return Repo(repo_path)
         except ImportError:
             raise RuntimeError("GitPython not installed")
         except Exception as e:
             raise ValueError(f"Not a git repository: {repo_path} - {e}")
+
+    def _checkpoints_dir(self, repo) -> Path:
+        d = Path(repo.git_dir) / "forge-checkpoints"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def _find_checkpoint(self, repo, ref: str) -> Optional[Dict[str, Any]]:
+        """Look up a FORGE checkpoint by checkpoint_id, full snapshot hash, or hash prefix."""
+        ckpt_dir = Path(repo.git_dir) / "forge-checkpoints"
+        if not ckpt_dir.exists() or not ref:
+            return None
+        needle = ref.strip()
+        for meta_file in ckpt_dir.glob("*.json"):
+            try:
+                meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            ckpt_id = str(meta.get("checkpoint_id", ""))
+            snap = str(meta.get("snapshot_commit", ""))
+            if needle == ckpt_id or needle == snap or (len(needle) >= 7 and snap.startswith(needle)):
+                return meta
+        return None
 
     async def status(self, repo_path: str, **kwargs) -> Dict[str, Any]:
         """Get git status."""
@@ -133,41 +187,196 @@ class GitOperations:
             return {"success": False, "error": str(e)}
 
     async def create_checkpoint(self, repo_path: str, message: Optional[str] = None, **kwargs) -> Dict[str, Any]:
-        """Create a checkpoint commit capturing the current tree.
+        """Create a non-destructive checkpoint snapshot capturing HEAD, index, and worktree.
 
-        Returns the checkpoint commit hash so a later rollback can target it. If the
-        working tree is already clean there is nothing to commit; we still return the
-        current HEAD so the caller has a valid rollback anchor.
+        Does NOT alter HEAD, the current branch, the real index, or the working tree.
+        Captures pre-existing staged, unstaged, and non-ignored untracked files using
+        a temporary Git index so a subsequent rollback can restore the exact pre-agent
+        state without losing user work or polluting commit history.
         """
-        self.validator.validate(repo_path)
+        canonical_repo = str(self.validator.resolve_and_validate(repo_path, allow_nonexistent=False))
         try:
-            repo = self._get_repo(repo_path)
-            if not repo.is_dirty(untracked_files=True):
-                head = repo.head.commit.hexsha if repo.head.is_valid() else None
-                return {"success": True, "hash": head[:8] if head else None, "full_hash": head,
-                        "message": "clean tree; nothing to checkpoint", "created": False}
+            repo = self._get_repo(canonical_repo)
+            msg = message or "[FORGE AI] Checkpoint"
+            checkpoint_id = uuid.uuid4().hex[:12]
+
+            head_sha = repo.head.commit.hexsha if repo.head.is_valid() else None
+            # 1. Capture exact current staged index tree without mutating index.
+            index_tree = repo.git.write_tree().strip()
+
+            # 2. Capture complete working tree (staged + unstaged + untracked) in a temp index.
+            real_index = Path(repo.git_dir) / "index"
+            with tempfile.TemporaryDirectory(prefix="forge-git-ckpt-") as tmpdir:
+                tmp_index = Path(tmpdir) / "index"
+                if real_index.exists():
+                    shutil.copy2(real_index, tmp_index)
+                with repo.git.custom_environment(GIT_INDEX_FILE=str(tmp_index)):
+                    repo.git.add("-A")
+                    worktree_tree = repo.git.write_tree().strip()
+
+            raw_paths = repo.git.ls_tree("-r", "--name-only", "-z", worktree_tree)
+            worktree_paths = [p for p in raw_paths.split("\x00") if p]
+
+            # 3. Pin snapshot commit under refs/forge/checkpoints/<id> (branch untouched).
+            commit_args = [worktree_tree, "-m", msg]
+            if head_sha:
+                commit_args = [worktree_tree, "-p", head_sha, "-m", msg]
+            snapshot_commit = repo.git.commit_tree(*commit_args).strip()
+            repo.git.update_ref(f"refs/forge/checkpoints/{checkpoint_id}", snapshot_commit)
+
+            meta = {
+                "checkpoint_id": checkpoint_id,
+                "snapshot_commit": snapshot_commit,
+                "head_sha": head_sha,
+                "index_tree": index_tree,
+                "worktree_tree": worktree_tree,
+                "worktree_paths": worktree_paths,
+                "message": msg,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+            }
+            meta_path = self._checkpoints_dir(repo) / f"{checkpoint_id}.json"
+            meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+
+            self.audit.log("git_create_checkpoint", canonical_repo, True, {
+                "checkpoint_id": checkpoint_id,
+                "snapshot": snapshot_commit[:8],
+            })
+            return {
+                "success": True,
+                "created": True,
+                "checkpoint_id": checkpoint_id,
+                "hash": snapshot_commit[:8],
+                "full_hash": snapshot_commit,
+                "message": msg,
+            }
         except Exception as e:
             return {"success": False, "error": str(e)}
 
-        msg = message or "[FORGE AI] Checkpoint"
-        res = await self.commit(repo_path, msg)
-        if res.get("success"):
-            res["created"] = True
-        return res
-
     async def rollback(self, repo_path: str, ref: str, **kwargs) -> Dict[str, Any]:
-        """Hard-reset the working tree back to a checkpoint ref.
+        """Restore the working tree and index to a FORGE checkpoint without destroying
+        pre-existing staged, unstaged, or untracked user work.
 
-        This is a coarse, destructive safety net: it discards everything after ``ref``.
-        It is intended to target a FORGE-created checkpoint (whose commit already
-        preserved the user's prior work), so restoring it does not erase pre-existing
-        work. Prefer the per-file undo buffer (``revert_file``) for ordinary undo.
+        If ``ref`` is a FORGE checkpoint (ID or snapshot hash), restores the exact
+        working tree and staged index from that snapshot and removes only files
+        created after the checkpoint.
+
+        If ``ref`` is an arbitrary non-checkpoint Git ref, refuses when the working
+        tree has uncommitted or untracked changes to prevent destroying user work.
         """
-        self.validator.validate(repo_path)
+        canonical_repo = str(self.validator.resolve_and_validate(repo_path, allow_nonexistent=False))
         try:
-            repo = self._get_repo(repo_path)
+            repo = self._get_repo(canonical_repo)
+            worktree_root = Path(repo.working_tree_dir).resolve()
+            meta = self._find_checkpoint(repo, ref)
+
+            if meta is not None:
+                worktree_tree = meta["worktree_tree"]
+                index_tree = meta["index_tree"]
+                saved_paths = set(meta.get("worktree_paths", []))
+
+                # Identify all current non-ignored tracked + untracked files.
+                tracked_raw = repo.git.ls_files("-z")
+                untracked_raw = repo.git.ls_files("--others", "--exclude-standard", "-z")
+                current_paths = {
+                    p for p in (tracked_raw.split("\x00") + untracked_raw.split("\x00")) if p
+                }
+
+                # Remove only files/links introduced after the checkpoint.
+                # Inspect lexical paths with lstat BEFORE any resolution so a new symlink
+                # or junction pointing to an existing in-repo directory only unlinks the
+                # link itself and NEVER deletes the target directory or its contents.
+                added_after = current_paths - saved_paths
+                removed_recorded: set[str] = set()
+                for rel in sorted(added_after, reverse=True):
+                    rel_parts = Path(rel).parts
+                    if not rel_parts or ".." in rel_parts or Path(rel).is_absolute():
+                        continue
+
+                    # Walk lexical components from worktree_root down to the leaf without following links.
+                    cur = worktree_root
+                    handled_link = False
+                    for idx, part in enumerate(rel_parts):
+                        cur = cur / part
+                        if _is_link_or_reparse(cur):
+                            link_rel = "/".join(rel_parts[: idx + 1])
+                            # Ensure the link's parent is lexically & canonically inside worktree_root.
+                            parent_resolved = cur.parent.resolve()
+                            if parent_resolved == worktree_root or worktree_root in parent_resolved.parents:
+                                if link_rel not in saved_paths:
+                                    _remove_link_only(cur)
+                                    removed_recorded.add(link_rel)
+                            handled_link = True
+                            break
+
+                    if handled_link:
+                        continue
+
+                    lexical_target = worktree_root / rel
+                    # Validate parent containment canonically without resolving the leaf itself.
+                    parent_resolved = lexical_target.parent.resolve()
+                    if parent_resolved != worktree_root and worktree_root not in parent_resolved.parents:
+                        continue
+
+                    try:
+                        st = os.lstat(lexical_target)
+                    except FileNotFoundError:
+                        continue
+
+                    if stat.S_ISDIR(st.st_mode):
+                        shutil.rmtree(lexical_target)
+                    else:
+                        lexical_target.unlink()
+                    removed_recorded.add(rel)
+
+                    # Prune empty real parent directories created after checkpoint (never follow links).
+                    parent = lexical_target.parent
+                    while parent != worktree_root and parent.exists() and not _is_link_or_reparse(parent):
+                        try:
+                            parent.rmdir()
+                        except OSError:
+                            break
+                        parent = parent.parent
+
+                # Restore exact working tree bytes (staged + unstaged + untracked) using temp index.
+                with tempfile.TemporaryDirectory(prefix="forge-git-rb-") as tmpdir:
+                    tmp_index = Path(tmpdir) / "index"
+                    with repo.git.custom_environment(GIT_INDEX_FILE=str(tmp_index)):
+                        repo.git.read_tree(worktree_tree)
+                        if saved_paths:
+                            repo.git.checkout_index("-a", "-f")
+
+                # Restore exact staged index state without touching working tree.
+                repo.git.read_tree(index_tree)
+
+                self.audit.log("git_rollback", canonical_repo, True, {
+                    "ref": ref,
+                    "checkpoint_id": meta["checkpoint_id"],
+                    "removed_files": len(removed_recorded),
+                })
+                return {
+                    "success": True,
+                    "repo_path": canonical_repo,
+                    "rolled_back_to": meta["checkpoint_id"],
+                    "removed_files": sorted(removed_recorded),
+                }
+
+            # Non-checkpoint ref: refuse if uncommitted or untracked changes exist.
+            if repo.is_dirty(untracked_files=True):
+                self.audit.log("git_rollback", canonical_repo, False, {
+                    "ref": ref,
+                    "reason": "dirty_working_tree",
+                })
+                return {
+                    "success": False,
+                    "error": (
+                        "Refusing rollback to non-checkpoint ref while working tree has "
+                        "uncommitted or untracked changes. Roll back to a FORGE checkpoint "
+                        "to preserve pre-existing user work."
+                    ),
+                }
+
             repo.git.reset("--hard", ref)
-            self.audit.log("git_rollback", repo_path, True, {"ref": ref})
-            return {"success": True, "repo_path": repo_path, "rolled_back_to": ref}
+            self.audit.log("git_rollback", canonical_repo, True, {"ref": ref})
+            return {"success": True, "repo_path": canonical_repo, "rolled_back_to": ref}
         except Exception as e:
             return {"success": False, "error": str(e)}

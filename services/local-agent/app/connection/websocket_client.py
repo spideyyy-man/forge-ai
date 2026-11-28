@@ -54,24 +54,27 @@ class WebSocketClient:
                 logger.info(f"Connecting to {self.server_url}...")
                 async with ws_connect(self.server_url) as ws:
                     self._ws = ws
-                    self._connected = True
-                    self._reconnect_delay = 1
 
-                    # Send authentication
+                    # Send authentication before marking connected
                     await ws.send(json.dumps({
                         "type": "auth",
                         "device_id": self.device_id,
                         "auth_token": self.auth_token,
                     }))
 
-                    # Wait for auth response
-                    raw_resp = await ws.recv()
+                    # Wait for explicit auth_success within timeout
+                    raw_resp = await asyncio.wait_for(ws.recv(), timeout=10.0)
                     response = json.loads(raw_resp)
                     if response.get("type") == "auth_error":
                         logger.error(f"Authentication failed: {response.get('message')}")
                         self._should_run = False
                         return
+                    if response.get("type") != "auth_success":
+                        logger.error(f"Unexpected authentication response: {response.get('type')}")
+                        raise ConnectionError("Unexpected authentication response from server")
 
+                    self._connected = True
+                    self._reconnect_delay = 1
                     logger.info("Connected and authenticated.")
 
                     # Start heartbeat and message loop
@@ -80,6 +83,10 @@ class WebSocketClient:
                         async for raw_message in ws:
                             try:
                                 message = json.loads(raw_message)
+                                if message.get("type") == "auth_error":
+                                    logger.error(f"Server revoked/rejected session: {message.get('message')}")
+                                    self._should_run = False
+                                    break
                                 await self.on_message(message)
                             except json.JSONDecodeError:
                                 logger.error(f"Invalid JSON received: {str(raw_message)[:100]}")
@@ -87,6 +94,12 @@ class WebSocketClient:
                                 logger.error(f"Error handling message: {e}")
                     finally:
                         heartbeat_task.cancel()
+                        try:
+                            await heartbeat_task
+                        except asyncio.CancelledError:
+                            pass
+                        self._connected = False
+                        self._ws = None
 
             except Exception as e:
                 self._connected = False

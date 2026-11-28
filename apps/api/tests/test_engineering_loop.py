@@ -175,9 +175,12 @@ async def test_no_device_falls_back_to_text_without_tools():
     assert result["modified_files"] == []
 
 
-async def test_loop_is_bounded_by_max_steps():
-    """A model that loops forever on tool calls is stopped at max_steps."""
+async def test_repeated_read_loop_stops_early_and_requests_final_summary():
+    """A model that repeats one read gets a no-tools summary turn instead of burning max_steps."""
+    seen_tools = []
+
     async def complete(messages, tools):
+        seen_tools.append(tools)
         return {"success": True, "message": FakeMessage(
             tool_calls=[_tool_call("c", "read_file", path="/ws/x")])}
 
@@ -190,8 +193,9 @@ async def test_loop_is_bounded_by_max_steps():
         request_approval=lambda p: True, emit=_noop_emit,
         device_connected=True, max_steps=3,
     )
-    assert result["steps"] == 3
-    assert "maximum number of steps" in result["text"].lower()
+    assert result["steps"] == 2
+    assert seen_tools[-1] is None
+    assert "stopped a repeated read request" in result["text"].lower()
 
 
 def test_message_to_dict_normalizes_tool_calls():
@@ -201,3 +205,40 @@ def test_message_to_dict_normalizes_tool_calls():
     assert d["tool_calls"][0]["id"] == "id1"
     assert d["tool_calls"][0]["function"]["name"] == "read_file"
     assert json.loads(d["tool_calls"][0]["function"]["arguments"]) == {"path": "/a"}
+
+
+async def test_repeated_read_call_is_deduplicated_and_finalized_without_tools():
+    """Repeated identical reads are not re-executed; the model gets one summary turn."""
+    completion_count = 0
+    executed = []
+
+    async def complete(messages, tools):
+        nonlocal completion_count
+        completion_count += 1
+        if completion_count <= 2:
+            assert tools is not None
+            return {"success": True, "message": FakeMessage(
+                tool_calls=[_tool_call(f"c{completion_count}", "list_directory", path="/ws")]
+            )}
+        assert tools is None
+        return {"success": True, "message": FakeMessage(content="The project contains app.py.")}
+
+    async def exec_tool(name, args):
+        executed.append((name, args))
+        return {"success": True, "entries": [{"name": "app.py", "type": "file"}]}
+
+    result = await run_engineering_loop(
+        description="List the project once and summarize.",
+        repo_context="",
+        workspace_path="/ws",
+        complete=complete,
+        exec_tool=exec_tool,
+        request_approval=lambda proposal: pytest.fail("read tools need no approval"),
+        emit=_noop_emit,
+        device_connected=True,
+    )
+
+    assert executed == [("list_directory", {"path": "/ws"})]
+    assert completion_count == 3
+    assert result["text"] == "The project contains app.py."
+    assert result["steps"] == 2

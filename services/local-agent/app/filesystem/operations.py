@@ -47,8 +47,7 @@ class FileSystemOperations:
 
     async def list_directory(self, path: str, recursive: bool = False, max_depth: int = 3, **kwargs) -> Dict[str, Any]:
         """List directory contents."""
-        self.validator.validate(path)
-        p = Path(path)
+        p = self.validator.resolve_and_validate(path)
 
         if not p.exists():
             return {"success": False, "error": f"Directory not found: {path}"}
@@ -87,15 +86,14 @@ class FileSystemOperations:
 
     async def read_file(self, path: str, start_line: Optional[int] = None, end_line: Optional[int] = None, **kwargs) -> Dict[str, Any]:
         """Read file contents."""
-        self.validator.validate(path)
-        p = Path(path)
+        if self.validator.is_protected(path):
+            return {"success": False, "error": f"Protected file: {path}"}
+        p = self.validator.resolve_and_validate(path)
 
         if not p.exists():
             return {"success": False, "error": f"File not found: {path}"}
         if not p.is_file():
             return {"success": False, "error": f"Not a file: {path}"}
-        if self.validator.is_protected(path):
-            return {"success": False, "error": f"Protected file: {path}"}
 
         size = p.stat().st_size
         if size > self.max_file_size:
@@ -126,11 +124,9 @@ class FileSystemOperations:
 
     async def write_file(self, path: str, content: str, create_parents: bool = False, **kwargs) -> Dict[str, Any]:
         """Write content to a file."""
-        self.validator.validate(path)
         if self.validator.is_protected(path):
             return {"success": False, "error": f"Protected file: {path}"}
-
-        p = Path(path)
+        p = self.validator.resolve_and_validate(path)
         if create_parents:
             p.parent.mkdir(parents=True, exist_ok=True)
 
@@ -168,9 +164,7 @@ class FileSystemOperations:
         # approval UI rather than raising out of path containment validation.
         if self.validator.is_protected(path):
             return {"success": False, "error": f"Protected file: {path}"}
-        self.validator.validate(path)
-
-        p = Path(path)
+        p = self.validator.resolve_and_validate(path)
         existed = p.exists()
         if existed and not p.is_file():
             return {"success": False, "error": f"Not a file: {path}"}
@@ -229,9 +223,7 @@ class FileSystemOperations:
         """
         if self.validator.is_protected(path):
             return {"success": False, "error": f"Protected file: {path}"}
-        self.validator.validate(path)
-
-        p = Path(path)
+        p = self.validator.resolve_and_validate(path)
 
         if was_created:
             if p.exists():
@@ -255,8 +247,9 @@ class FileSystemOperations:
 
     async def create_file(self, path: str, content: str = "", **kwargs) -> Dict[str, Any]:
         """Create a new file."""
-        self.validator.validate(path)
-        p = Path(path)
+        if self.validator.is_protected(path):
+            return {"success": False, "error": f"Protected file: {path}"}
+        p = self.validator.resolve_and_validate(path)
 
         if p.exists():
             return {"success": False, "error": f"File already exists: {path}"}
@@ -271,9 +264,9 @@ class FileSystemOperations:
 
     async def create_directory(self, path: str, **kwargs) -> Dict[str, Any]:
         """Create a directory."""
-        self.validator.validate(path)
+        p = self.validator.resolve_and_validate(path)
         try:
-            Path(path).mkdir(parents=True, exist_ok=True)
+            p.mkdir(parents=True, exist_ok=True)
             self.audit.log("create_directory", path, True)
             return {"success": True, "path": path}
         except Exception as e:
@@ -281,10 +274,14 @@ class FileSystemOperations:
 
     async def rename_file(self, old_path: str, new_path: str, **kwargs) -> Dict[str, Any]:
         """Rename a file or directory."""
-        self.validator.validate(old_path)
-        self.validator.validate(new_path)
+        if self.validator.is_protected(old_path):
+            return {"success": False, "error": f"Protected file: {old_path}"}
+        if self.validator.is_protected(new_path):
+            return {"success": False, "error": f"Protected file: {new_path}"}
+        src_p = self.validator.resolve_and_validate(old_path, allow_nonexistent=False)
+        dst_p = self.validator.resolve_and_validate(new_path, allow_nonexistent=True)
         try:
-            Path(old_path).rename(Path(new_path))
+            src_p.rename(dst_p)
             self.audit.log("rename_file", old_path, True, {"new_path": new_path})
             return {"success": True, "old_path": old_path, "new_path": new_path}
         except Exception as e:
@@ -296,16 +293,14 @@ class FileSystemOperations:
 
     async def delete_file(self, path: str, require_confirmation: bool = True, **kwargs) -> Dict[str, Any]:
         """Delete a file."""
-        self.validator.validate(path)
         if self.validator.is_protected(path):
             return {"success": False, "error": f"Protected file: {path}"}
-
-        p = Path(path)
+        p = self.validator.resolve_and_validate(path)
         if not p.exists():
             return {"success": False, "error": f"Not found: {path}"}
 
         try:
-            if p.is_file():
+            if p.is_file() or p.is_symlink():
                 p.unlink()
             elif p.is_dir():
                 import shutil
@@ -317,8 +312,7 @@ class FileSystemOperations:
 
     async def get_file_metadata(self, path: str, **kwargs) -> Dict[str, Any]:
         """Get file metadata."""
-        self.validator.validate(path)
-        p = Path(path)
+        p = self.validator.resolve_and_validate(path)
 
         if not p.exists():
             return {"success": False, "error": f"Not found: {path}"}

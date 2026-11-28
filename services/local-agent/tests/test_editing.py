@@ -101,12 +101,15 @@ async def test_git_checkpoint_and_rollback(tmp_path: Path):
     audit = AuditLogger(log_path=tmp_path / "audit.jsonl")
     git_ops = GitOperations(validator, audit)
 
-    # Agent changes the file and checkpoints it.
-    tracked.write_text("print('v2-broken')\n", encoding="utf-8")
-    ckpt = await git_ops.create_checkpoint(str(tmp_path), "[FORGE AI] after edit")
+    # Checkpoint before the agent edits.
+    ckpt = await git_ops.create_checkpoint(str(tmp_path), "[FORGE AI] before edit")
     assert ckpt["success"] is True and ckpt["created"] is True
 
-    # Roll back to the pre-edit commit; working tree returns to v1.
-    rb = await git_ops.rollback(str(tmp_path), base.hexsha)
+    # Agent changes the file.
+    tracked.write_text("print('v2-broken')\n", encoding="utf-8")
+
+    # Roll back to the checkpoint; working tree returns to v1 without altering HEAD.
+    rb = await git_ops.rollback(str(tmp_path), ckpt["checkpoint_id"])
     assert rb["success"] is True
     assert tracked.read_text(encoding="utf-8") == "print('v1')\n"
+    assert repo.head.commit.hexsha == base.hexsha

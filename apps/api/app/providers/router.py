@@ -1,14 +1,79 @@
 """Multi-provider router with fallback and load/rate-limit recovery using LiteLLM."""
 import logging
+import re
 from typing import List, Dict, Any, Optional, AsyncGenerator
 import time
 import litellm
 from app.providers.registry import MODEL_REGISTRY, ModelCapability
+from app.privacy.engine import PrivacyEngine
 
 logger = logging.getLogger(__name__)
 
 # Suppress excessively verbose logs from litellm in standard execution
 litellm.suppress_debug_info = True
+
+_KEY_QUERY_RE = re.compile(r"([?&](?:key|api_key|token)=)[^&\s'\"]+", re.IGNORECASE)
+_BEARER_RE = re.compile(r"(Bearer\s+)[^\s'\"]+", re.IGNORECASE)
+
+
+def _redact_router_error(exc: Exception, api_key: Optional[str] = None) -> str:
+    """Sanitize upstream provider exceptions so API keys never leak into logs or responses."""
+    msg = str(exc) or exc.__class__.__name__
+    if api_key and len(api_key) >= 4:
+        msg = msg.replace(api_key, "[REDACTED]")
+    msg = _KEY_QUERY_RE.sub(r"\1[REDACTED]", msg)
+    msg = _BEARER_RE.sub(r"\1[REDACTED]", msg)
+    msg = PrivacyEngine.redact_secrets(msg)
+    return msg
+
+
+class ContextBudgetError(ValueError):
+    """Raised when required system or newest messages cannot fit within max_context_chars."""
+
+
+def _apply_context_budget(
+    messages: List[Dict[str, Any]],
+    max_context_chars: Optional[int],
+) -> List[Dict[str, Any]]:
+    """Strictly bound total message character size while preserving system messages and newest turns.
+
+    Raises ContextBudgetError if system messages alone exceed ``max_context_chars``,
+    or if the newest non-system message cannot fit within the remaining budget.
+    """
+    if max_context_chars is None or not messages:
+        return messages
+    if max_context_chars <= 0:
+        raise ContextBudgetError(
+            f"Context budget exceeded: max_context_chars must be positive (got {max_context_chars})."
+        )
+
+    system_msgs = [m for m in messages if m.get("role") == "system"]
+    other_msgs = [m for m in messages if m.get("role") != "system"]
+
+    system_chars = sum(len(str(m.get("content") or "")) for m in system_msgs)
+    if system_chars > max_context_chars:
+        raise ContextBudgetError(
+            f"Context budget exceeded: system messages require {system_chars} chars, "
+            f"exceeding max_context_chars={max_context_chars}."
+        )
+
+    remaining = max_context_chars - system_chars
+    kept: List[Dict[str, Any]] = []
+    for m in reversed(other_msgs):
+        cost = len(str(m.get("content") or ""))
+        if cost > remaining:
+            if not kept:
+                raise ContextBudgetError(
+                    f"Context budget exceeded: newest message requires {cost} chars, "
+                    f"exceeding remaining budget of {remaining} chars "
+                    f"(max_context_chars={max_context_chars})."
+                )
+            break
+        kept.append(m)
+        remaining -= cost
+
+    kept.reverse()
+    return system_msgs + kept
 
 
 _FREE_HINTS = ("flash", "lite", "mini", "nano", "instant", "8b", "7b", "9b", "small", "free", "gemma", "haiku", "scout")
@@ -134,6 +199,67 @@ class ModelRouter:
 
         return candidates
 
+    def _resolve_candidates(
+        self,
+        *,
+        policy: str,
+        requires_tools: bool,
+        configured_keys: Dict[str, Any],
+        candidates: Optional[List[Any]],
+        local_only: bool,
+        allowed_providers: Optional[List[str]],
+        preferred_model: Optional[str],
+    ) -> tuple[List[Any], Optional[str]]:
+        """Filter candidates by privacy mode, provider allowlist, and preferred model.
+
+        Never allows fallback to escape ``local_only`` or ``allowed_providers``.
+        """
+        active_providers = list(configured_keys.keys())
+        effective_allowlist = (
+            [p.upper() for p in allowed_providers if p]
+            if allowed_providers
+            else None
+        )
+
+        resolved = list(candidates) if candidates is not None else self.get_candidate_models(
+            policy=RouterPolicy.LOCAL_ONLY if local_only else policy,
+            requires_tools=requires_tools,
+            configured_providers=effective_allowlist or (active_providers if active_providers else None),
+        )
+        if not resolved and not effective_allowlist and not local_only:
+            resolved = list(MODEL_REGISTRY.values())
+
+        if local_only:
+            resolved = [c for c in resolved if str(getattr(c, "provider", "")).upper() == "OLLAMA"]
+            # A non-empty candidate list containing only cloud entries can arise when
+            # callers provide unfiltered candidates. Keep Local-Only safe by using the
+            # curated Ollama registry in that case. An empty discovery result is different:
+            # fail clearly instead of silently selecting a stale default.
+            if not resolved and candidates:
+                resolved = [m for m in MODEL_REGISTRY.values() if m.provider == "OLLAMA"]
+            if not resolved:
+                return [], "Local-Only mode: no installed Ollama model was discovered. Check that Ollama is running and the provider URL is reachable."
+
+        if effective_allowlist is not None:
+            allowed_set = set(effective_allowlist)
+            resolved = [c for c in resolved if str(getattr(c, "provider", "")).upper() in allowed_set]
+            if not resolved:
+                return [], f"No candidate models match allowed providers: {', '.join(sorted(allowed_set))}."
+
+        if preferred_model:
+            pref = preferred_model.strip().lower()
+            matching = [
+                c for c in resolved
+                if str(getattr(c, "litellm_id", "")).lower() == pref
+                or str(getattr(c, "model_id", "")).lower() == pref
+            ]
+            if local_only and not matching:
+                return [], f"Selected local model '{preferred_model}' is not installed or was not discovered. Refresh model discovery or select an installed Ollama model."
+            others = [c for c in resolved if c not in matching]
+            resolved = matching + others
+
+        return resolved, None
+
     async def execute_completion(
         self,
         messages: List[Dict[str, Any]],
@@ -143,43 +269,45 @@ class ModelRouter:
         stream: bool = False,
         candidates: Optional[List[Any]] = None,
         local_only: bool = False,
+        allowed_providers: Optional[List[str]] = None,
+        preferred_model: Optional[str] = None,
+        max_context_chars: Optional[int] = None,
     ) -> Dict[str, Any]:
-        """Execute model completion with automatic provider fallback on rate-limits or errors.
-
-        When ``local_only`` is set, candidates are hard-restricted to local (Ollama) models
-        and the router will NEVER fall back to a cloud provider — a Local-Only request that
-        cannot be served locally fails with a clear error rather than leaking to the cloud.
-        """
+        """Execute model completion with explicit fallback, allowlist, and Local-Only enforcement."""
         configured_keys = configured_keys or {}
-        active_providers = list(configured_keys.keys())
+        effective_local = local_only or policy == RouterPolicy.LOCAL_ONLY
+        candidates, resolve_err = self._resolve_candidates(
+            policy=policy,
+            requires_tools=bool(tools),
+            configured_keys=configured_keys,
+            candidates=candidates,
+            local_only=effective_local,
+            allowed_providers=allowed_providers,
+            preferred_model=preferred_model,
+        )
+        if resolve_err:
+            return {
+                "success": False,
+                "error": resolve_err,
+                "fallback_attempts": 0,
+                "fallback_chain": [],
+            }
 
-        # Prefer a caller-supplied (discovery-ranked) candidate list; else fall back to the registry.
-        if not candidates:
-            candidates = self.get_candidate_models(
-                policy=RouterPolicy.LOCAL_ONLY if local_only else policy,
-                requires_tools=bool(tools),
-                configured_providers=active_providers if active_providers else None,
-            )
-        if not candidates:
-            candidates = list(MODEL_REGISTRY.values())
-
-        if local_only:
-            # Enforce the privacy boundary here, in trusted code: strip every non-local model.
-            candidates = [c for c in candidates if str(getattr(c, "provider", "")).upper() == "OLLAMA"]
-            if not candidates:
-                candidates = [m for m in MODEL_REGISTRY.values() if m.provider == "OLLAMA"]
-            if not candidates:
-                return {
-                    "success": False,
-                    "error": "Local-Only mode: no local (Ollama) model is available. Start Ollama and pull a model.",
-                    "fallback_attempts": 0,
-                }
-
+        try:
+            bounded_messages = _apply_context_budget(messages, max_context_chars)
+        except ContextBudgetError as exc:
+            return {
+                "success": False,
+                "error": str(exc),
+                "fallback_attempts": 0,
+                "fallback_chain": [],
+            }
         errors: List[str] = []
+        fallback_chain: List[Dict[str, Any]] = []
 
         for model in candidates:
             keys = _rotated_keys(model.provider, configured_keys) or [None]
-            msgs = _apply_prompt_cache(messages, model.provider)
+            msgs = _apply_prompt_cache(bounded_messages, model.provider)
             for ki, api_key in enumerate(keys):
                 kwargs: Dict[str, Any] = {"model": model.litellm_id, "messages": msgs, "stream": stream}
                 if api_key:
@@ -200,20 +328,23 @@ class ModelRouter:
                         "provider": model.provider,
                         "latency_ms": (time.time() - start_time) * 1000,
                         "fallback_attempts": len(errors),
+                        "fallback_chain": fallback_chain,
                     }
                 except Exception as exc:
-                    errors.append(f"{model.litellm_id} failed: {str(exc)}")
-                    self.fallback_history.append({"timestamp": time.time(), "model": model.litellm_id, "error": str(exc)})
+                    safe_err = _redact_router_error(exc, api_key)
+                    errors.append(f"{model.litellm_id} failed: {safe_err}")
+                    fallback_chain.append({"model": model.litellm_id, "provider": model.provider, "error": safe_err})
+                    self.fallback_history.append({"timestamp": time.time(), "model": model.litellm_id, "error": safe_err})
                     if _is_rate_limit(exc) and ki + 1 < len(keys):
                         logger.warning(f"[ModelRouter] {model.litellm_id} rate-limited; rotating to next key")
-                        continue  # try the next key for this model
-                    # non-rate-limit error, or no keys left: try remaining keys then next model
+                        continue
                     continue
 
         return {
             "success": False,
             "error": f"All candidate models failed in fallback chain: {'; '.join(errors)}",
             "fallback_attempts": len(errors),
+            "fallback_chain": fallback_chain,
         }
 
     async def stream_completion(
@@ -223,25 +354,45 @@ class ModelRouter:
         configured_keys: Optional[Dict[str, str]] = None,
         on_delta=None,
         candidates: Optional[List[Any]] = None,
+        local_only: bool = False,
+        allowed_providers: Optional[List[str]] = None,
+        preferred_model: Optional[str] = None,
+        max_context_chars: Optional[int] = None,
     ) -> Dict[str, Any]:
-        """Like execute_completion but streams tokens. For each text chunk it awaits
-        `on_delta(chunk)` (if given) and accumulates the full reply. Falls over to the
-        next candidate model on error, same as the non-streaming path."""
+        """Stream tokens with the same Local-Only, allowlist, redaction, and fallback rules."""
         configured_keys = configured_keys or {}
-        active_providers = list(configured_keys.keys())
-        if not candidates:
-            candidates = self.get_candidate_models(
-                policy=policy,
-                requires_tools=False,
-                configured_providers=active_providers if active_providers else None,
-            )
-        if not candidates:
-            candidates = list(MODEL_REGISTRY.values())
+        effective_local = local_only or policy == RouterPolicy.LOCAL_ONLY
+        candidates, resolve_err = self._resolve_candidates(
+            policy=policy,
+            requires_tools=False,
+            configured_keys=configured_keys,
+            candidates=candidates,
+            local_only=effective_local,
+            allowed_providers=allowed_providers,
+            preferred_model=preferred_model,
+        )
+        if resolve_err:
+            return {
+                "success": False,
+                "error": resolve_err,
+                "fallback_attempts": 0,
+                "fallback_chain": [],
+            }
 
+        try:
+            bounded_messages = _apply_context_budget(messages, max_context_chars)
+        except ContextBudgetError as exc:
+            return {
+                "success": False,
+                "error": str(exc),
+                "fallback_attempts": 0,
+                "fallback_chain": [],
+            }
         errors: List[str] = []
+        fallback_chain: List[Dict[str, Any]] = []
         for model in candidates:
             keys = _rotated_keys(model.provider, configured_keys) or [None]
-            msgs = _apply_prompt_cache(messages, model.provider)
+            msgs = _apply_prompt_cache(bounded_messages, model.provider)
             for ki, api_key in enumerate(keys):
                 kwargs: Dict[str, Any] = {"model": model.litellm_id, "messages": msgs, "stream": True}
                 if api_key:
@@ -269,9 +420,13 @@ class ModelRouter:
                         "provider": model.provider,
                         "latency_ms": (time.time() - start_time) * 1000,
                         "fallback_attempts": len(errors),
+                        "fallback_chain": fallback_chain,
                     }
                 except Exception as exc:
-                    errors.append(f"{model.litellm_id} failed: {str(exc)}")
+                    safe_err = _redact_router_error(exc, api_key)
+                    errors.append(f"{model.litellm_id} failed: {safe_err}")
+                    fallback_chain.append({"model": model.litellm_id, "provider": model.provider, "error": safe_err})
+                    self.fallback_history.append({"timestamp": time.time(), "model": model.litellm_id, "error": safe_err})
                     if _is_rate_limit(exc) and ki + 1 < len(keys):
                         logger.warning(f"[ModelRouter] {model.litellm_id} rate-limited; rotating key")
                         continue
@@ -281,6 +436,7 @@ class ModelRouter:
             "success": False,
             "error": f"All candidate models failed in fallback chain: {'; '.join(errors)}",
             "fallback_attempts": len(errors),
+            "fallback_chain": fallback_chain,
         }
 
 

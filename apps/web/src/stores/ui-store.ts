@@ -9,11 +9,14 @@ export interface Toast {
 
 interface UIState {
   sidebarCollapsed: boolean;
+  mobileNavOpen: boolean;
   activeTab: string;
   isPairingDialogOpen: boolean;
   toasts: Toast[];
   toggleSidebar: () => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
+  setMobileNavOpen: (open: boolean) => void;
+  toggleMobileNav: () => void;
   setActiveTab: (tab: string) => void;
   setIsPairingDialogOpen: (open: boolean) => void;
   addToast: (kind: ToastKind, message: string) => void;
@@ -22,11 +25,14 @@ interface UIState {
 
 export const useUIStore = create<UIState>((set) => ({
   sidebarCollapsed: false,
+  mobileNavOpen: false,
   activeTab: "overview",
   isPairingDialogOpen: false,
   toasts: [],
   toggleSidebar: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
   setSidebarCollapsed: (collapsed) => set({ sidebarCollapsed: collapsed }),
+  setMobileNavOpen: (open) => set({ mobileNavOpen: open }),
+  toggleMobileNav: () => set((state) => ({ mobileNavOpen: !state.mobileNavOpen })),
   setActiveTab: (tab) => set({ activeTab: tab }),
   setIsPairingDialogOpen: (open) => set({ isPairingDialogOpen: open }),
   addToast: (kind, message) =>

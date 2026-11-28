@@ -5,6 +5,7 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/com
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { api } from "@/lib/api";
+import { useDeviceStore } from "@/stores/device-store";
 import { ProviderAccount } from "@/types";
 import {
   Cpu,
@@ -52,18 +53,26 @@ const PROVIDERS: Catalog[] = [
 export default function ModelsPage() {
   const [query, setQuery] = useState("");
   const [accounts, setAccounts] = useState<ProviderAccount[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [configuring, setConfiguring] = useState<Catalog | null>(null);
   const [apiKey, setApiKey] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState<string | null>(null);
+  const [toggling, setToggling] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; msg: string } | null>(null);
 
   const refresh = async () => {
+    setLoadError(null);
     try {
-      setAccounts(await api.getProviders());
-    } catch {
-      /* unauthenticated or backend down — leave empty, cards still show */
+      const list = await api.getProviders();
+      setAccounts(list);
+      useDeviceStore.getState().fetchProviders();
+    } catch (err: any) {
+      setLoadError(err.message || "Could not load configured providers. Check that the backend is online.");
+    } finally {
+      setLoading(false);
     }
   };
   useEffect(() => {
@@ -109,13 +118,32 @@ export default function ModelsPage() {
   const openConfigure = (p: Catalog) => {
     setConfiguring(p);
     setApiKey("");
-    setBaseUrl(p.custom && acctsFor(p.type)[0]?.base_url ? acctsFor(p.type)[0]!.base_url! : "");
+    if (p.local) {
+      setBaseUrl(acctsFor(p.type)[0]?.base_url || "http://localhost:11434");
+    } else if (p.custom) {
+      setBaseUrl(acctsFor(p.type)[0]?.base_url || "");
+    } else {
+      setBaseUrl("");
+    }
     setFeedback(null);
+  };
+
+  const handleToggleEnabled = async (account: ProviderAccount) => {
+    setToggling(account.id);
+    setFeedback(null);
+    try {
+      await api.updateProvider(account.id, { is_enabled: !account.is_enabled });
+      await refresh();
+    } catch (err: any) {
+      setFeedback({ type: "err", msg: err.message || "Could not update provider status." });
+    } finally {
+      setToggling(null);
+    }
   };
 
   const handleSave = async () => {
     if (!configuring) return;
-    if (!apiKey.trim()) {
+    if (!configuring.local && !apiKey.trim()) {
       setFeedback({ type: "err", msg: "Enter an API key first." });
       return;
     }
@@ -129,19 +157,21 @@ export default function ModelsPage() {
       await api.createProvider({
         provider_type: configuring.type,
         display_name: configuring.name,
-        api_key: apiKey.trim(),
-        ...(configuring.custom ? { base_url: baseUrl.trim() } : {}),
+        ...(configuring.local ? {} : { api_key: apiKey.trim() }),
+        ...(configuring.custom || configuring.local ? { base_url: baseUrl.trim() || "http://localhost:11434" } : {}),
       });
       setApiKey("");
       setFeedback({
         type: "ok",
-        msg: configuring.custom
-          ? "Endpoint saved (encrypted). Hit Test connection to confirm it reaches your models."
-          : `${configuring.name} key saved (encrypted). You can test it below.`,
+        msg: configuring.local
+          ? "Ollama endpoint saved. Hit Test below to verify local models are reachable."
+          : configuring.custom
+            ? "Endpoint saved (encrypted). Hit Test below to confirm it reaches your models."
+            : `${configuring.name} key saved (encrypted). Hit Test below to validate it.`,
       });
       await refresh();
     } catch (err: any) {
-      setFeedback({ type: "err", msg: err.message || "Could not save." });
+      setFeedback({ type: "err", msg: err.message || "Could not save provider." });
     } finally {
       setSaving(false);
     }
@@ -184,17 +214,60 @@ export default function ModelsPage() {
         </Badge>
       </div>
 
-      {/* Search */}
-      <div className="relative max-w-sm">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-        <input
-          type="text"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search providers…"
-          className="w-full text-sm bg-surface border border-border rounded-lg pl-9 pr-3 py-2 text-slate-200 placeholder:text-muted-foreground focus:outline-none focus:border-ember/60 transition"
-        />
+      {/* Search + top-level status feedback */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="relative flex-1 min-w-[220px] max-w-sm">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+          <input
+            aria-label="Search model providers"
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search providers…"
+            className="w-full text-sm bg-surface border border-border rounded-lg pl-9 pr-3 py-2 text-slate-200 placeholder:text-muted-foreground focus:outline-none focus:border-ember/60 transition"
+          />
+        </div>
+        {loading && (
+          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading saved providers…
+          </div>
+        )}
       </div>
+
+      {loadError && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span>{loadError}</span>
+          </div>
+          <Button size="sm" variant="outline" className="h-7 text-xs" onClick={refresh}>
+            Retry
+          </Button>
+        </div>
+      )}
+
+      {feedback && !configuring && (
+        <div
+          role={feedback.type === "err" ? "alert" : "status"}
+          className={`flex items-center justify-between gap-2 text-xs rounded-lg p-2.5 border ${
+            feedback.type === "ok"
+              ? "bg-success/10 border-success/25 text-emerald-300"
+              : "bg-danger/10 border-danger/25 text-rose-300"
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {feedback.type === "ok" ? (
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+            ) : (
+              <AlertCircle className="h-4 w-4 shrink-0" />
+            )}
+            <span>{feedback.msg}</span>
+          </div>
+          <button onClick={() => setFeedback(null)} className="text-[11px] opacity-75 hover:opacity-100">
+            Dismiss
+          </button>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         {filtered.map((prov) => {
@@ -390,11 +463,36 @@ export default function ModelsPage() {
             )}
 
             {configuring.local && (
-              <a href="https://ollama.com/download" target="_blank" rel="noopener noreferrer">
-                <Button variant="secondary" size="sm" className="text-xs">
-                  Get Ollama <ExternalLink className="h-3.5 w-3.5" />
-                </Button>
-              </a>
+              <div className="space-y-3">
+                <div>
+                  <label htmlFor="ollama-base-url" className="text-[11px] text-muted-foreground font-medium block mb-1">
+                    Ollama server URL
+                  </label>
+                  <input
+                    id="ollama-base-url"
+                    type="text"
+                    value={baseUrl}
+                    onChange={(e) => setBaseUrl(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && handleSave()}
+                    placeholder="http://localhost:11434"
+                    className="w-full text-xs font-mono bg-surface border border-border rounded-lg px-3 py-2 text-slate-200 placeholder:text-muted-foreground focus:outline-none focus:border-ember/60"
+                  />
+                  <p className="text-[11px] text-muted-foreground mt-1">
+                    No API key required. Requests stay on your machine when Local-Only mode is enabled.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" className="text-xs" onClick={handleSave} disabled={saving}>
+                    {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+                    Save Ollama endpoint
+                  </Button>
+                  <a href="https://ollama.com/download" target="_blank" rel="noopener noreferrer">
+                    <Button variant="secondary" size="sm" className="text-xs">
+                      Get Ollama <ExternalLink className="h-3.5 w-3.5" />
+                    </Button>
+                  </a>
+                </div>
+              </div>
             )}
 
             {feedback && (
@@ -429,10 +527,18 @@ export default function ModelsPage() {
                   <div key={a.id} className="flex items-center gap-2 rounded-lg border border-border px-2.5 py-1.5">
                     <KeyRound className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
                     <span className="text-[11px] text-slate-300 flex-1">
-                      Key {i + 1}
+                      {configuring.local ? "Local Ollama" : `Key ${i + 1}`}
                       {a.is_validated && <span className="text-emerald-400"> · validated</span>}
+                      {!a.is_enabled && <span className="text-amber-400"> · disabled</span>}
                       {a.base_url && <span className="text-muted-foreground font-mono"> · {a.base_url}</span>}
                     </span>
+                    <button
+                      onClick={() => handleToggleEnabled(a)}
+                      disabled={toggling === a.id}
+                      className="text-[11px] text-slate-400 hover:text-slate-200 transition"
+                    >
+                      {a.is_enabled ? "disable" : "enable"}
+                    </button>
                     <button
                       onClick={() => handleTest(a)}
                       disabled={testing === a.id}

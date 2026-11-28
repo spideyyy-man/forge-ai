@@ -10,6 +10,7 @@ from app.core.deps import get_current_user
 from app.models.user import User
 from app.models.task import AgentTask, AgentTaskStatus, TaskComplexity
 from app.schemas.task import TaskCreate, TaskResponse, TaskUpdate
+from app.websocket.manager import connection_manager
 
 router = APIRouter()
 
@@ -134,4 +135,6 @@ async def cancel_task(
     task.completed_at = datetime.now(timezone.utc)
     await db.commit()
     await db.refresh(task)
+    # Also signal any active engineering loop for this conversation to stop at the next boundary.
+    connection_manager.request_cancel(str(task.conversation_id))
     return task

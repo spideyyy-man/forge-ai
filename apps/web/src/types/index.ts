@@ -212,3 +212,97 @@ export interface WSMessage {
   correlation_id?: string;
   [key: string]: any;
 }
+
+export interface WorkspaceFileEntry {
+  name: string;
+  type: "file" | "directory" | "unknown";
+  size?: number | null;
+  modified?: string;
+  skipped?: boolean;
+  error?: string;
+}
+
+export interface WorkspaceListResponse {
+  success: boolean;
+  path?: string;
+  entries?: WorkspaceFileEntry[];
+  count?: number;
+  error?: string;
+}
+
+export interface WorkspaceFileReadResponse {
+  success: boolean;
+  path?: string;
+  content?: string;
+  size?: number;
+  total_lines?: number;
+  encoding?: string;
+  error?: string;
+}
+
+export interface WorkspaceEditResponse {
+  success: boolean;
+  path?: string;
+  dry_run?: boolean;
+  created?: boolean;
+  old_content?: string;
+  unchanged?: boolean;
+  diff?: string;
+  additions?: number;
+  deletions?: number;
+  size?: number;
+  error?: string;
+}
+
+export interface WorkspaceTerminalResponse {
+  success: boolean;
+  approval_required?: boolean;
+  high_risk?: boolean;
+  execution_id?: string;
+  cancelled?: boolean;
+  command?: string;
+  cwd?: string;
+  message?: string;
+  exit_code?: number;
+  stdout?: string;
+  stderr?: string;
+  truncated?: boolean;
+  timed_out?: boolean;
+  duration_ms?: number;
+  risk_level?: string;
+  error?: string;
+}
+
+export interface WorkspaceGitStatusResponse {
+  success: boolean;
+  branch?: string;
+  is_dirty?: boolean;
+  untracked_files?: string[];
+  changed_files?: string[];
+  staged_files?: string[];
+  error?: string;
+}
+
+export interface WorkspaceGitDiffResponse {
+  success: boolean;
+  diff?: string;
+  error?: string;
+}
+
+export interface WorkspaceCheckpointResponse {
+  success: boolean;
+  created?: boolean;
+  checkpoint_id?: string;
+  hash?: string;
+  full_hash?: string;
+  message?: string;
+  error?: string;
+}
+
+export interface WorkspaceRollbackResponse {
+  success: boolean;
+  repo_path?: string;
+  rolled_back_to?: string;
+  removed_files?: string[];
+  error?: string;
+}

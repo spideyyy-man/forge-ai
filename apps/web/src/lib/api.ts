@@ -1,4 +1,27 @@
-import { User, Device, Workspace, Project, ProviderAccount, ModelEntry, Conversation, Message, AgentTask, RunRecord, ApprovalPolicyResponse, IndexStatus, IndexStats, SymbolHit } from "@/types";
+import {
+  User,
+  Device,
+  Workspace,
+  Project,
+  ProviderAccount,
+  ModelEntry,
+  Conversation,
+  Message,
+  AgentTask,
+  RunRecord,
+  ApprovalPolicyResponse,
+  IndexStatus,
+  IndexStats,
+  SymbolHit,
+  WorkspaceListResponse,
+  WorkspaceFileReadResponse,
+  WorkspaceEditResponse,
+  WorkspaceTerminalResponse,
+  WorkspaceGitStatusResponse,
+  WorkspaceGitDiffResponse,
+  WorkspaceCheckpointResponse,
+  WorkspaceRollbackResponse,
+} from "@/types";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
 
@@ -69,6 +92,32 @@ class ApiClient {
     return this.request(`/devices/${id}`);
   }
 
+  async getApprovedWorkspaces(deviceId: string): Promise<{ device_id: string; approved_workspaces: string[] }> {
+    return this.request(`/devices/${deviceId}/workspace-approvals`);
+  }
+
+  async inspectWorkspaceFolder(deviceId: string, path: string): Promise<{
+    success: boolean;
+    path: string;
+    already_approved: boolean;
+    approved_workspaces: string[];
+  }> {
+    return this.request(`/devices/${deviceId}/workspace-approvals`, {
+      method: "POST",
+      body: JSON.stringify({ action: "inspect", path }),
+    });
+  }
+
+  async updateWorkspaceApproval(
+    deviceId: string,
+    data: { action: "approve" | "revoke"; path: string; confirmed: true }
+  ): Promise<{ success: boolean; path: string; changed: boolean; approved_workspaces: string[] }> {
+    return this.request(`/devices/${deviceId}/workspace-approvals`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  }
+
   async registerDevice(data: { name: string; device_type?: string; os_info?: any }): Promise<Device> {
     return this.request("/devices/register", {
       method: "POST",
@@ -111,6 +160,88 @@ class ApiClient {
     });
   }
 
+  // Workspace tools (proxied through backend to connected local agent)
+  async listWorkspaceFiles(workspaceId: string, path?: string): Promise<WorkspaceListResponse> {
+    const qs = path ? `?path=${encodeURIComponent(path)}` : "";
+    return this.request(`/workspaces/${workspaceId}/files${qs}`);
+  }
+
+  async readWorkspaceFile(workspaceId: string, path: string): Promise<WorkspaceFileReadResponse> {
+    return this.request(`/workspaces/${workspaceId}/file?path=${encodeURIComponent(path)}`);
+  }
+
+  async editWorkspaceFile(
+    workspaceId: string,
+    data: { path: string; content: string; dry_run: boolean; approved?: boolean }
+  ): Promise<WorkspaceEditResponse> {
+    return this.request(`/workspaces/${workspaceId}/edit`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  }
+
+  async revertWorkspaceFile(
+    workspaceId: string,
+    data: { path: string; original_content?: string | null; was_created?: boolean; approved: boolean }
+  ): Promise<{ success: boolean; reverted?: boolean; action?: string; error?: string }> {
+    return this.request(`/workspaces/${workspaceId}/revert`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  }
+
+  async runWorkspaceCommand(
+    workspaceId: string,
+    data: { command: string; cwd?: string; timeout?: number; approved?: boolean; execution_id?: string },
+    signal?: AbortSignal
+  ): Promise<WorkspaceTerminalResponse> {
+    return this.request(`/workspaces/${workspaceId}/terminal`, {
+      method: "POST",
+      body: JSON.stringify(data),
+      signal,
+    });
+  }
+
+  async cancelWorkspaceCommand(
+    workspaceId: string,
+    executionId: string
+  ): Promise<{ success: boolean; execution_id: string; cancel_sent: boolean }> {
+    return this.request(`/workspaces/${workspaceId}/terminal/cancel`, {
+      method: "POST",
+      body: JSON.stringify({ execution_id: executionId }),
+    });
+  }
+
+  async getWorkspaceGitStatus(workspaceId: string): Promise<WorkspaceGitStatusResponse> {
+    return this.request(`/workspaces/${workspaceId}/git/status`);
+  }
+
+  async getWorkspaceGitDiff(workspaceId: string, staged = false, file?: string): Promise<WorkspaceGitDiffResponse> {
+    const params = new URLSearchParams();
+    if (staged) params.set("staged", "true");
+    if (file) params.set("file", file);
+    const qs = params.toString() ? `?${params.toString()}` : "";
+    return this.request(`/workspaces/${workspaceId}/git/diff${qs}`);
+  }
+
+  async createWorkspaceCheckpoint(workspaceId: string, message?: string): Promise<WorkspaceCheckpointResponse> {
+    return this.request(`/workspaces/${workspaceId}/git/checkpoint`, {
+      method: "POST",
+      body: JSON.stringify({ message }),
+    });
+  }
+
+  async rollbackWorkspaceCheckpoint(
+    workspaceId: string,
+    ref: string,
+    approved: boolean
+  ): Promise<WorkspaceRollbackResponse> {
+    return this.request(`/workspaces/${workspaceId}/git/rollback`, {
+      method: "POST",
+      body: JSON.stringify({ ref, approved }),
+    });
+  }
+
   // Projects
   async getProjects(): Promise<Project[]> {
     return this.request("/projects/");
@@ -137,11 +268,21 @@ class ApiClient {
   async createProvider(data: {
     provider_type: string;
     display_name: string;
-    api_key: string;
+    api_key?: string;
     base_url?: string;
   }): Promise<ProviderAccount> {
     return this.request("/providers/", {
       method: "POST",
+      body: JSON.stringify(data),
+    });
+  }
+
+  async updateProvider(
+    id: string,
+    data: { display_name?: string; api_key?: string; base_url?: string; is_enabled?: boolean }
+  ): Promise<ProviderAccount> {
+    return this.request(`/providers/${id}`, {
+      method: "PATCH",
       body: JSON.stringify(data),
     });
   }

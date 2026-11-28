@@ -6,9 +6,11 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { FolderTree, Layers, Loader2, RefreshCw, Search, Boxes, FileCode } from "lucide-react";
 import { api } from "@/lib/api";
+import { useUIStore } from "@/stores/ui-store";
 import { IndexStatus, SymbolHit } from "@/types";
 
 export default function IntelligencePage() {
+  const { setIsPairingDialogOpen } = useUIStore();
   const [status, setStatus] = useState<IndexStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [indexing, setIndexing] = useState(false);
@@ -107,6 +109,9 @@ export default function IntelligencePage() {
               Connect a paired agent and select a workspace to index your codebase. Indexing runs entirely on your
               machine.
             </p>
+            <Button size="sm" className="mt-3 text-xs" onClick={() => setIsPairingDialogOpen(true)}>
+              Connect Agent
+            </Button>
           </CardContent>
         </Card>
       ) : !hasIndex ? (
@@ -142,6 +147,7 @@ export default function IntelligencePage() {
                   <div className="flex items-center gap-2 flex-1 bg-[#151522] border border-[#26263d] rounded-lg px-2.5">
                     <Search className="h-3.5 w-3.5 text-slate-500" />
                     <input
+                      aria-label="Search symbols"
                       value={query}
                       onChange={(e) => setQuery(e.target.value)}
                       placeholder="e.g. handleSave, ConnectionManager…"

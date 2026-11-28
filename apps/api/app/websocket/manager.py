@@ -22,32 +22,74 @@ class ConnectionManager:
         # conversation_id -> Event; set when the user asks to stop that run.
         self.cancel_events: Dict[str, "asyncio.Event"] = {}
 
-    async def connect_user(self, websocket: WebSocket, user_id: str):
-        """Accept and register a user WebSocket connection."""
-        await websocket.accept()
+    async def connect_user(self, websocket: WebSocket, user_id: str, *, already_accepted: bool = False):
+        """Accept (if needed) and register an authenticated user WebSocket connection."""
+        if not already_accepted:
+            await websocket.accept()
+        previous = self.user_connections.get(user_id)
+        if previous is not None and previous is not websocket:
+            try:
+                await previous.close(code=1000, reason="Superseded by new connection")
+            except Exception:
+                pass
         self.user_connections[user_id] = websocket
         logger.info(f"User {user_id} connected via WebSocket")
 
     async def connect_device(self, websocket: WebSocket, device_id: str):
         """Register a device WebSocket connection (already accepted)."""
+        previous = self.device_connections.get(device_id)
+        if previous is not None and previous is not websocket:
+            try:
+                await previous.close(code=1000, reason="Superseded by new agent connection")
+            except Exception:
+                pass
         self.device_connections[device_id] = websocket
         logger.info(f"Device {device_id} connected via WebSocket")
         await self._persist_device_presence(device_id, connected=True)
 
-    def disconnect_user(self, user_id: str):
+    def disconnect_user(self, user_id: str, websocket: Optional[WebSocket] = None):
         """Remove a user connection and fail-close any approvals they were awaiting."""
+        current = self.user_connections.get(user_id)
+        if websocket is not None and current is not websocket:
+            return
         self.user_connections.pop(user_id, None)
         self._fail_user_approvals(user_id)
         logger.info(f"User {user_id} disconnected")
 
-    def disconnect_device(self, device_id: str):
+    def disconnect_device(self, device_id: str, websocket: Optional[WebSocket] = None):
         """Remove a device connection (socket only; see mark_device_disconnected to persist).
 
         Also fails any in-flight tool-call futures for this device so callers fail fast
         instead of blocking the full request timeout."""
+        current = self.device_connections.get(device_id)
+        if websocket is not None and current is not websocket:
+            return
         self.device_connections.pop(device_id, None)
         self._fail_device_requests(device_id)
         logger.info(f"Device {device_id} disconnected")
+
+    async def disconnect_and_close_device(
+        self,
+        device_id: str,
+        *,
+        code: int = 1008,
+        reason: str = "Device revoked",
+    ) -> bool:
+        """Immediately disconnect and close an active device WebSocket (e.g. on revocation)."""
+        ws = self.device_connections.pop(device_id, None)
+        self._fail_device_requests(device_id)
+        if ws is None:
+            return False
+        try:
+            await ws.send_json({"type": "auth_error", "message": reason})
+        except Exception:
+            pass
+        try:
+            await ws.close(code=code, reason=reason)
+        except Exception:
+            pass
+        logger.info(f"Device {device_id} forcibly closed: {reason}")
+        return True
 
     def _fail_user_approvals(self, user_id: str):
         """Reject (fail-closed) any pending approvals the departing user owned."""
@@ -91,9 +133,11 @@ class ConnectionManager:
     def clear_cancel(self, conversation_id: str):
         self.cancel_events.pop(conversation_id, None)
 
-    async def mark_device_disconnected(self, device_id: str):
+    async def mark_device_disconnected(self, device_id: str, websocket: Optional[WebSocket] = None):
         """Remove the socket and persist DISCONNECTED + last_seen in the DB."""
-        self.disconnect_device(device_id)
+        if websocket is not None and self.device_connections.get(device_id) is not websocket:
+            return
+        self.disconnect_device(device_id, websocket=websocket)
         await self._persist_device_presence(device_id, connected=False)
 
     async def touch_device(self, device_id: str):
@@ -196,10 +240,23 @@ class ConnectionManager:
         finally:
             self.pending_approvals.pop(approval_id, None)
 
-    def resolve_approval(self, approval_id: str, approved: bool) -> bool:
+    def resolve_approval(
+        self,
+        approval_id: str,
+        approved: bool,
+        *,
+        user_id: Optional[str] = None,
+    ) -> bool:
         """Resolve a pending approval future from a user's decision. Returns True if matched."""
         info = self.pending_approvals.get(approval_id)
         if not info:
+            return False
+        if user_id is not None and info.get("user_id") != user_id:
+            logger.warning(
+                "Rejected cross-user approval decision for %s by user %s",
+                approval_id,
+                user_id,
+            )
             return False
         future = info.get("future")
         if future and not future.done():

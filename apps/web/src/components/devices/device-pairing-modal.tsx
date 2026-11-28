@@ -48,6 +48,22 @@ export const DevicePairingModal = () => {
     };
   }, [deviceId, connected, fetchDevices]);
 
+  // Close on Escape key for practical keyboard navigation.
+  useEffect(() => {
+    if (!isPairingDialogOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setIsPairingDialogOpen(false);
+        setGeneratedPairingCode(null);
+        setDeviceId(null);
+        setError(null);
+        setConnected(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isPairingDialogOpen, setIsPairingDialogOpen]);
+
   if (!isPairingDialogOpen) return null;
 
   // Absolute path (from .env.local) so the command runs from ANY directory. Falls back to
@@ -105,16 +121,23 @@ export const DevicePairingModal = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-      <Card className="w-full max-w-md border-[#2a2a44] bg-[#12121a] shadow-2xl">
-        <CardHeader className="border-b border-[#202035]">
-          <div className="flex items-center gap-2">
-            <div className="p-2 rounded-lg bg-indigo-500/10 text-indigo-400">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="pair-agent-title"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+    >
+      <Card className="w-full max-w-md max-h-[90vh] overflow-y-auto border-border-strong bg-surface shadow-2xl">
+        <CardHeader className="border-b border-border">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 rounded-lg bg-ember/12 text-ember-hot">
               <Laptop className="h-5 w-5" />
             </div>
             <div>
-              <CardTitle className="text-base font-semibold">Pair Local Workspace Agent</CardTitle>
-              <CardDescription>Connect a Windows agent to enable file access & terminal operations</CardDescription>
+              <CardTitle id="pair-agent-title" className="text-base font-semibold">
+                Connect Local Agent
+              </CardTitle>
+              <CardDescription>Pair your machine so FORGE can read files and run commands in approved folders</CardDescription>
             </div>
           </div>
         </CardHeader>
@@ -159,8 +182,12 @@ export const DevicePairingModal = () => {
                               title={d.is_connected ? "Connected" : d.status}
                             />
                             <span className="truncate text-slate-200">{d.name}</span>
-                            <span className="text-[10px] text-slate-500 shrink-0">
-                              {d.is_connected ? "connected" : d.status.toLowerCase()}
+                            <span className="text-[11px] text-slate-400 shrink-0">
+                              {d.is_connected
+                                ? "connected"
+                                : d.status === "ACTIVE"
+                                  ? "paired · not running"
+                                  : "awaiting pairing"}
                             </span>
                           </div>
                           <button

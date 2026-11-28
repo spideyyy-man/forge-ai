@@ -1,0 +1,274 @@
+"""Tests for authenticated user WebSockets and device trust lifecycle."""
+
+import asyncio
+import uuid
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+import app.core.database as db_mod
+import app.main as main_mod
+from app.core.database import Base, get_db
+from app.core.security import (
+    create_access_token,
+    create_refresh_token,
+    generate_device_token,
+    hash_device_token,
+    hash_password,
+)
+from app.models.device import Device, DeviceStatus
+from app.models.user import User
+from app.websocket.manager import connection_manager
+
+
+@pytest.fixture
+def isolated_db(monkeypatch):
+    """Create a fresh in-memory SQLite DB wired into FastAPI and WebSocket handlers."""
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def _init():
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+
+    asyncio.run(_init())
+
+    monkeypatch.setattr(db_mod, "AsyncSessionLocal", session_factory)
+
+    async def _override_get_db():
+        async with session_factory() as session:
+            yield session
+
+    main_mod.app.dependency_overrides[get_db] = _override_get_db
+    connection_manager.user_connections.clear()
+    connection_manager.device_connections.clear()
+    connection_manager.pending_approvals.clear()
+
+    yield session_factory
+
+    main_mod.app.dependency_overrides.pop(get_db, None)
+    connection_manager.user_connections.clear()
+    connection_manager.device_connections.clear()
+    connection_manager.pending_approvals.clear()
+    asyncio.run(engine.dispose())
+
+
+def _create_user(session_factory, email: str, username: str, is_active: bool = True) -> User:
+    user = User(
+        id=uuid.uuid4(),
+        email=email,
+        username=username,
+        hashed_password=hash_password("strongpassword123"),
+        is_active=is_active,
+        is_verified=True,
+    )
+
+    async def _insert():
+        async with session_factory() as db:
+            db.add(user)
+            await db.commit()
+
+    asyncio.run(_insert())
+    return user
+
+
+# --- User WebSocket Authentication & Identity Binding ---
+
+def test_user_ws_rejects_query_string_token(isolated_db):
+    user = _create_user(isolated_db, "alice@test.local", "alice")
+    token = create_access_token(subject=str(user.id))
+    client = TestClient(main_mod.app)
+
+    with client.websocket_connect(f"/ws/user/{user.id}?token={token}") as ws:
+        msg = ws.receive_json()
+        assert msg["type"] == "auth_error"
+        assert "query" in msg["message"].lower()
+
+
+def test_user_ws_rejects_missing_or_invalid_first_frame(isolated_db):
+    user = _create_user(isolated_db, "alice@test.local", "alice")
+    client = TestClient(main_mod.app)
+
+    with client.websocket_connect(f"/ws/user/{user.id}") as ws:
+        ws.send_json({"type": "ping"})
+        msg = ws.receive_json()
+        assert msg["type"] == "auth_error"
+
+
+def test_user_ws_rejects_invalid_and_expired_and_refresh_tokens(isolated_db):
+    user = _create_user(isolated_db, "alice@test.local", "alice")
+    client = TestClient(main_mod.app)
+
+    expired_token = create_access_token(
+        subject=str(user.id),
+        expires_delta=timedelta(seconds=-10),
+    )
+    refresh_token = create_refresh_token(subject=str(user.id))
+
+    for bad_token in ("not-a-jwt", expired_token, refresh_token):
+        with client.websocket_connect(f"/ws/user/{user.id}") as ws:
+            ws.send_json({"type": "auth", "token": bad_token})
+            msg = ws.receive_json()
+            assert msg["type"] == "auth_error"
+
+
+def test_user_ws_rejects_inactive_user(isolated_db):
+    user = _create_user(isolated_db, "disabled@test.local", "disabled", is_active=False)
+    token = create_access_token(subject=str(user.id))
+    client = TestClient(main_mod.app)
+
+    with client.websocket_connect(f"/ws/user/{user.id}") as ws:
+        ws.send_json({"type": "auth", "token": token})
+        msg = ws.receive_json()
+        assert msg["type"] == "auth_error"
+        assert "inactive" in msg["message"].lower()
+
+
+def test_user_ws_blocks_impersonation_of_another_user(isolated_db):
+    alice = _create_user(isolated_db, "alice@test.local", "alice")
+    bob = _create_user(isolated_db, "bob@test.local", "bob")
+    alice_token = create_access_token(subject=str(alice.id))
+    client = TestClient(main_mod.app)
+
+    with client.websocket_connect(f"/ws/user/{bob.id}") as ws:
+        ws.send_json({"type": "auth", "token": alice_token})
+        msg = ws.receive_json()
+        assert msg["type"] == "auth_error"
+        assert "mismatch" in msg["message"].lower()
+
+    assert str(bob.id) not in connection_manager.user_connections
+    assert str(alice.id) not in connection_manager.user_connections
+
+
+def test_user_ws_accepts_valid_first_frame_and_routes_by_jwt_identity(isolated_db):
+    alice = _create_user(isolated_db, "alice@test.local", "alice")
+    token = create_access_token(subject=str(alice.id))
+    client = TestClient(main_mod.app)
+
+    # Works via /ws/user/{id} matching JWT
+    with client.websocket_connect(f"/ws/user/{alice.id}") as ws:
+        ws.send_json({"type": "auth", "token": token})
+        auth_resp = ws.receive_json()
+        assert auth_resp == {"type": "auth_success", "user_id": str(alice.id)}
+        ws.send_json({"type": "ping"})
+        assert ws.receive_json() == {"type": "pong"}
+
+    # Works via /ws/user without path param (identity strictly from JWT)
+    with client.websocket_connect("/ws/user", headers={"Authorization": f"Bearer {token}"}) as ws:
+        auth_resp = ws.receive_json()
+        assert auth_resp == {"type": "auth_success", "user_id": str(alice.id)}
+        ws.send_json({"type": "ping"})
+        assert ws.receive_json() == {"type": "pong"}
+
+
+def test_cross_user_approval_decision_is_rejected():
+    loop = asyncio.new_event_loop()
+    try:
+        fut = loop.create_future()
+        connection_manager.pending_approvals["appr-1"] = {"future": fut, "user_id": "alice-id"}
+        assert connection_manager.resolve_approval("appr-1", True, user_id="bob-id") is False
+        assert not fut.done()
+        assert connection_manager.resolve_approval("appr-1", True, user_id="alice-id") is True
+        assert fut.result() is True
+    finally:
+        connection_manager.pending_approvals.pop("appr-1", None)
+        loop.close()
+
+
+# --- Device Trust Lifecycle: Pairing, Auth, Heartbeat, Revocation ---
+
+def test_device_pairing_and_revocation_lifecycle(isolated_db):
+    alice = _create_user(isolated_db, "alice@test.local", "alice")
+    token = create_access_token(subject=str(alice.id))
+    headers = {"Authorization": f"Bearer {token}"}
+    client = TestClient(main_mod.app)
+
+    # 1. Register device
+    reg = client.post(
+        "/api/devices/register",
+        json={"name": "Workstation", "device_type": "WINDOWS"},
+        headers=headers,
+    )
+    assert reg.status_code == 201
+    device_data = reg.json()
+    device_id = device_data["id"]
+    pairing_code = device_data["pairing_code"]
+    assert pairing_code and "-" in pairing_code
+
+    # 2. Pair device with valid code
+    pair = client.post(
+        "/api/devices/pair",
+        json={"device_id": device_id, "pairing_code": pairing_code},
+    )
+    assert pair.status_code == 200
+    auth_token = pair.json()["auth_token"]
+    assert auth_token.startswith("forge_dev_")
+
+    # Re-pairing an already paired device returns 409
+    pair_again = client.post(
+        "/api/devices/pair",
+        json={"device_id": device_id, "pairing_code": pairing_code},
+    )
+    assert pair_again.status_code == 409
+
+    # 3. Connect agent over /ws/agent with invalid token -> rejected
+    with client.websocket_connect("/ws/agent") as ws:
+        ws.send_json({"type": "auth", "device_id": device_id, "auth_token": "wrong-token"})
+        msg = ws.receive_json()
+        assert msg["type"] == "auth_error"
+
+    # 4. Connect agent with valid token, send heartbeat, then revoke device via REST
+    with client.websocket_connect("/ws/agent") as ws:
+        ws.send_json({"type": "auth", "device_id": device_id, "auth_token": auth_token})
+        assert ws.receive_json()["type"] == "auth_success"
+        assert connection_manager.is_device_connected(device_id) is True
+
+        ws.send_json({"type": "heartbeat", "device_id": device_id})
+
+        # Revoke while connected: must immediately close the active socket
+        rev = client.delete(f"/api/devices/{device_id}", headers=headers)
+        assert rev.status_code == 204
+        assert connection_manager.is_device_connected(device_id) is False
+
+        # Agent receives auth_error / disconnect notice
+        revoked_notice = ws.receive_json()
+        assert revoked_notice["type"] == "auth_error"
+        assert "revoked" in revoked_notice["message"].lower()
+
+    # 5. Reconnecting with the revoked device's token is rejected
+    with client.websocket_connect("/ws/agent") as ws:
+        ws.send_json({"type": "auth", "device_id": device_id, "auth_token": auth_token})
+        msg = ws.receive_json()
+        assert msg["type"] == "auth_error"
+        assert "revoked" in msg["message"].lower()
+
+
+def test_expired_pairing_code_is_rejected(isolated_db):
+    alice = _create_user(isolated_db, "alice@test.local", "alice")
+    dev_id = uuid.uuid4()
+
+    async def _seed_expired():
+        async with isolated_db() as db:
+            db.add(
+                Device(
+                    id=dev_id,
+                    user_id=alice.id,
+                    name="ExpiredDev",
+                    device_type="WINDOWS",
+                    status=DeviceStatus.PENDING,
+                    pairing_code="ABCD-EFGH",
+                    pairing_code_expires_at=datetime.now(timezone.utc) - timedelta(minutes=5),
+                )
+            )
+            await db.commit()
+
+    asyncio.run(_seed_expired())
+    client = TestClient(main_mod.app)
+    resp = client.post(
+        "/api/devices/pair",
+        json={"device_id": str(dev_id), "pairing_code": "ABCD-EFGH"},
+    )
+    assert resp.status_code == 400
+    assert "expired" in resp.json()["detail"].lower()
