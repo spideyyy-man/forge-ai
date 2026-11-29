@@ -100,6 +100,8 @@ export default function FullStackPage() {
         const stored = window.localStorage.getItem("forge.fullstack.projectId");
         const current = (stored && projectList.some((p) => p.id === stored) ? stored : projectList[0]?.id) || "";
         setSelectedId(current);
+        const selectedProject = projectList.find((p) => p.id === current);
+        if (selectedProject) setConfig(readConfig(selectedProject));
         setWorkspaceId(workspaceList.find((w) => w.is_active)?.id || workspaceList[0]?.id || "");
         if (stored && !projectList.some((p) => p.id === stored)) window.localStorage.removeItem("forge.fullstack.projectId");
       })
@@ -110,7 +112,6 @@ export default function FullStackPage() {
 
   useEffect(() => {
     if (!selected) return;
-    setConfig(readConfig(selected));
     window.localStorage.setItem("forge.fullstack.projectId", selected.id);
   }, [selected]);
 
@@ -144,6 +145,7 @@ export default function FullStackPage() {
       const project = await api.createProject({ workspace_id: workspace.id, name: newName.trim(), root_path: workspace.root_path, settings: { full_stack: { ...config, enabled: true } } });
       setProjects((list) => [project, ...list]);
       setSelectedId(project.id);
+      setConfig(readConfig(project));
       window.localStorage.setItem("forge.fullstack.projectId", project.id);
       setNewName("");
       setNotice("Project created and selected for Agent Studio.");
@@ -163,7 +165,7 @@ export default function FullStackPage() {
       <section className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
         <div className="rounded-2xl border border-border bg-surface/70 p-5 sm:p-6">
           <div className="mb-4 flex items-center gap-2"><Layers3 className="h-4 w-4 text-ember-hot" /><h2 className="font-semibold text-white">Choose a project</h2></div>
-          {projects.length ? <div><label htmlFor="project-select" className={label}>Project</label><select id="project-select" className={input} value={selectedId} onChange={(e) => setSelectedId(e.target.value)}>{projects.map((p) => <option key={p.id} value={p.id}>{p.name} — {p.root_path}</option>)}</select>{selected && <p className="mt-2 break-all font-mono text-[11px] text-slate-500">{selected.root_path}</p>}</div> : <p className="mb-4 text-sm leading-6 text-slate-400">No projects yet. Create one from a registered local folder.</p>}
+          {projects.length ? <div><label htmlFor="project-select" className={label}>Project</label><select id="project-select" className={input} value={selectedId} onChange={(e) => { const nextId = e.target.value; setSelectedId(nextId); const nextProject = projects.find((project) => project.id === nextId); if (nextProject) setConfig(readConfig(nextProject)); setError(""); setNotice(""); }}>{projects.map((p) => <option key={p.id} value={p.id}>{p.name} — {p.root_path}</option>)}</select>{selected && <p className="mt-2 break-all font-mono text-[11px] text-slate-500">{selected.root_path}</p>}</div> : <p className="mb-4 text-sm leading-6 text-slate-400">No projects yet. Create one from a registered local folder.</p>}
           <form onSubmit={create} className="mt-5 grid gap-3 border-t border-border pt-5 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
             <div><label htmlFor="new-project-name" className={label}>New project name</label><input id="new-project-name" className={input} value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="My full stack app" /></div>
             <div><label htmlFor="new-project-workspace" className={label}>Project folder</label><select id="new-project-workspace" className={input} value={workspaceId} onChange={(e) => setWorkspaceId(e.target.value)} disabled={!workspaces.length}>{workspaces.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></div>

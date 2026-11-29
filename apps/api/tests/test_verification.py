@@ -84,3 +84,35 @@ async def test_repair_node_sets_repair_context():
     out = await wf.repair_node({"retry_count": 0, "max_retries": 2, "error": "boom: tests failed"})
     assert out["retry_count"] == 1
     assert out["repair_context"] == "boom: tests failed"
+
+
+async def test_planner_uses_source_context_for_a_structured_model_plan(monkeypatch, base_state):
+    from types import SimpleNamespace
+
+    base_state["repo_context"] = "Files: src/app.py, tests/test_app.py"
+    async def fake_completion(**kwargs):
+        assert "src/app.py" in kwargs["messages"][1]["content"]
+        assert "workspace-relative" not in kwargs["messages"][1]["content"]
+        return {
+            "success": True,
+            "response": SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
+                content='{"steps":["Inspect src/app.py", "Update the behavior", "Run tests/test_app.py"]}'
+            ))]),
+        }
+
+    monkeypatch.setattr(wf.model_router, "execute_completion", fake_completion)
+    out = await wf.planner_node(base_state)
+    assert out["plan_source"] == "model"
+    assert out["plan"] == ["Inspect src/app.py", "Update the behavior", "Run tests/test_app.py"]
+    assert "repository-informed model draft" in out["messages"][0]["content"]
+
+
+async def test_planner_uses_explicit_fallback_when_model_is_unavailable(monkeypatch, base_state):
+    async def fake_completion(**kwargs):
+        return {"success": False, "error": "no installed model"}
+
+    monkeypatch.setattr(wf.model_router, "execute_completion", fake_completion)
+    out = await wf.planner_node(base_state)
+    assert out["plan_source"] == "fallback"
+    assert len(out["plan"]) == 5
+    assert "fallback checklist" in out["messages"][0]["content"]

@@ -267,6 +267,7 @@ async def run_agent_workflow(
             "description": prompt,
             "status": "PENDING",
             "plan": [],
+            "plan_source": None,
             "current_step_index": 0,
             "messages": [],
             "modified_files": [],
@@ -315,6 +316,10 @@ async def run_agent_workflow(
             # Append facts from tool and verifier records so the report does not depend
             # on the model remembering or accurately describing its own actions.
             run_facts = []
+            plan = final_state.get("plan") or []
+            if plan:
+                source = "model-generated draft" if final_state.get("plan_source") == "model" else "fallback checklist"
+                run_facts.append(f"Plan ({source}): " + " → ".join(str(step) for step in plan))
             changed = final_state.get("modified_files") or []
             run_facts.append("Files changed: " + (", ".join(changed) if changed else "none"))
             commands = final_state.get("executed_commands") or []

@@ -24,6 +24,7 @@ class AgentExecutionState(TypedDict):
     description: str
     status: str
     plan: List[str]
+    plan_source: Optional[str]
     current_step_index: int
     messages: Annotated[List[Dict[str, Any]], operator.add]
     modified_files: Annotated[List[str], operator.add]
