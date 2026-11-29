@@ -44,6 +44,7 @@ export interface RunRecord {
   modified_files: string[];
   executed_commands: any[];
   verification_passed?: boolean | null;
+  resume_available?: boolean;
   error?: string | null;
   final_text?: string | null;
   started_at?: string | null;

@@ -258,9 +258,17 @@ class ApiClient {
     description?: string;
     root_path: string;
     privacy_mode?: string;
+    settings?: Record<string, any>;
   }): Promise<Project> {
     return this.request("/projects/", {
       method: "POST",
+      body: JSON.stringify(data),
+    });
+  }
+
+  async updateProject(id: string, data: { settings?: Record<string, any>; name?: string; description?: string }): Promise<Project> {
+    return this.request(`/projects/${id}`, {
+      method: "PATCH",
       body: JSON.stringify(data),
     });
   }
@@ -324,6 +332,10 @@ class ApiClient {
 
   async getConversationRun(conversationId: string): Promise<RunRecord> {
     return this.request(`/conversations/${conversationId}/run`);
+  }
+
+  async resumeConversation(conversationId: string): Promise<{ status: string; conversation_id: string }> {
+    return this.request(`/conversations/${conversationId}/resume`, { method: "POST" });
   }
 
   // Code intelligence

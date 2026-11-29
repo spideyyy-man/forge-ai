@@ -100,6 +100,7 @@ class ForgeAgent:
         self.tool_registry.register("read_file", self.fs_ops.read_file)
         self.tool_registry.register("write_file", self.fs_ops.write_file)
         self.tool_registry.register("apply_edit", self.fs_ops.apply_edit)
+        self.tool_registry.register("replace_in_file", self.fs_ops.replace_in_file)
         self.tool_registry.register("revert_file", self.fs_ops.revert_file)
         self.tool_registry.register("create_file", self.fs_ops.create_file)
         self.tool_registry.register("create_directory", self.fs_ops.create_directory)

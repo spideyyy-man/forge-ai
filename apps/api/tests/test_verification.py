@@ -45,8 +45,22 @@ async def test_verification_fails_and_captures_output(monkeypatch, base_state):
     monkeypatch.setattr(wf, "execute_remote_tool", fake_exec)
     out = await wf.verification_node(base_state)
     assert out["verification_passed"] is False
+    assert out["status"] == "FAILED"
     assert "assert 1 == 2" in out["error"]
     assert "pytest" in out["error"]
+
+
+async def test_verification_transport_failure_is_unverified_and_not_repaired(monkeypatch, base_state):
+    async def fake_exec(*args, **kwargs):
+        raise TimeoutError("agent disconnected while running tests")
+
+    monkeypatch.setattr(wf, "execute_remote_tool", fake_exec)
+    out = await wf.verification_node(base_state)
+    assert out["verification_passed"] is False
+    assert out["status"] == "UNVERIFIED"
+    assert out["verification_status"] == "unverified"
+    assert "agent disconnected" in out["error"]
+    assert wf.should_repair({**base_state, **out, "retry_count": 0}) == "completed"
 
 
 async def test_verification_passes_on_green_tests(monkeypatch, base_state):
@@ -56,6 +70,7 @@ async def test_verification_passes_on_green_tests(monkeypatch, base_state):
     monkeypatch.setattr(wf, "execute_remote_tool", fake_exec)
     out = await wf.verification_node(base_state)
     assert out["verification_passed"] is True
+    assert out["verification_status"] == "passed"
     assert out["error"] is None
 
 

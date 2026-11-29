@@ -19,3 +19,4 @@ langchain==0.3.12
 langgraph==0.2.56
 python-multipart==0.0.19
 redis==5.2.1
+keyring>=25.5.0

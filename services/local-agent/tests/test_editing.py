@@ -65,6 +65,32 @@ async def test_apply_edit_new_file_then_revert_deletes(tmp_path: Path):
     assert not target.exists()
 
 
+async def test_replace_in_file_preview_apply_and_occurrence_guard(tmp_path: Path):
+    fs = _fs(tmp_path)
+    target = tmp_path / "mod.py"
+    target.write_text("def greet():\n    return 'hello'\n", encoding="utf-8")
+
+    args = {
+        "path": str(target),
+        "old_text": "    return 'hello'",
+        "new_text": "    return 'hi'",
+    }
+    preview = await fs.replace_in_file(**args, dry_run=True)
+    assert preview["success"] is True and preview["dry_run"] is True
+    assert preview["additions"] == 1 and preview["deletions"] == 1
+    assert target.read_text(encoding="utf-8") == "def greet():\n    return 'hello'\n"
+
+    applied = await fs.replace_in_file(**args)
+    assert applied["success"] is True
+    assert applied["old_content"] == "def greet():\n    return 'hello'\n"
+    assert target.read_text(encoding="utf-8") == "def greet():\n    return 'hi'\n"
+
+    mismatch = await fs.replace_in_file(**args)
+    assert mismatch["success"] is False
+    assert "found 0" in mismatch["error"]
+    assert target.read_text(encoding="utf-8") == "def greet():\n    return 'hi'\n"
+
+
 async def test_apply_edit_refuses_protected_file(tmp_path: Path):
     fs = _fs(tmp_path)
     env = tmp_path / ".env"

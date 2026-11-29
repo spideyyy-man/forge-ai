@@ -121,6 +121,46 @@ async def test_apply_edit_requires_approval_and_records_undo():
     assert result["undo"] == [{"path": "/ws/a.py", "old_content": "old\n", "was_created": False}]
 
 
+async def test_replace_in_file_uses_same_approval_and_undo_gate():
+    turns = [
+        FakeMessage(tool_calls=[_tool_call(
+            "c1", "replace_in_file", path="/ws/a.py",
+            old_text="value = 1", new_text="value = 2",
+        )]),
+        FakeMessage(content="Updated the value."),
+    ]
+    n = {"value": 0}
+    calls = []
+    proposals = []
+
+    async def complete(messages, tools):
+        msg = turns[n["value"]]
+        n["value"] += 1
+        return {"success": True, "message": msg}
+
+    async def exec_tool(name, args):
+        calls.append((name, dict(args)))
+        if args.get("dry_run"):
+            return {"success": True, "diff": "-value = 1\n+value = 2\n", "additions": 1,
+                    "deletions": 1, "created": False, "unchanged": False}
+        return {"success": True, "old_content": "value = 1\n", "created": False}
+
+    async def approve(proposal):
+        proposals.append(proposal)
+        return True
+
+    result = await run_engineering_loop(
+        description="Change value", repo_context="", workspace_path="/ws",
+        complete=complete, exec_tool=exec_tool, request_approval=approve,
+        emit=_noop_emit, device_connected=True,
+    )
+    assert [call[0] for call in calls] == ["replace_in_file", "replace_in_file"]
+    assert [call[1]["dry_run"] for call in calls] == [True, False]
+    assert len(proposals) == 1 and proposals[0]["kind"] == "edit"
+    assert result["modified_files"] == ["/ws/a.py"]
+    assert result["undo"][0]["old_content"] == "value = 1\n"
+
+
 async def test_apply_edit_rejected_is_not_written():
     """If the user rejects, no real write happens and nothing is recorded as modified."""
     turns = [
@@ -157,8 +197,8 @@ async def test_apply_edit_rejected_is_not_written():
     assert result["undo"] == []
 
 
-async def test_no_device_falls_back_to_text_without_tools():
-    """Without a connected agent the loop must not offer tools and cannot edit."""
+async def test_no_device_keeps_local_jarvis_memory_tools_but_no_workspace_tools():
+    """Without a connected agent the loop may use JARVIS memory, but cannot edit the workspace."""
     seen_tools = {}
 
     async def complete(messages, tools):
@@ -171,7 +211,7 @@ async def test_no_device_falls_back_to_text_without_tools():
         request_approval=lambda p: pytest.fail("no approval"),
         emit=_noop_emit, device_connected=False,
     )
-    assert seen_tools["tools"] is None
+    assert {tool["function"]["name"] for tool in seen_tools["tools"]} == {"jarvis_get_context", "jarvis_propose_memory"}
     assert result["modified_files"] == []
 
 

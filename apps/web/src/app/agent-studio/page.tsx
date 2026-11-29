@@ -11,6 +11,7 @@ import { useAuthStore } from "@/stores/auth-store";
 import { useUIStore } from "@/stores/ui-store";
 import {
   Bot,
+  Blocks,
   Send,
   Sparkles,
   FolderOpen,
@@ -327,6 +328,7 @@ export default function AgentStudioPage() {
     activeDevice,
     activeWorkspace,
     workspaces,
+    projects,
     providers,
     hasLoadedDevices,
     hasLoadedWorkspaces,
@@ -360,6 +362,12 @@ export default function AgentStudioPage() {
   const [sending, setSending] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fullStackProjectId, setFullStackProjectId] = useState<string | null>(null);
+  const fullStackProject = projects.find((project) => project.id === fullStackProjectId);
+
+  useEffect(() => {
+    setFullStackProjectId(window.localStorage.getItem("forge.fullstack.projectId"));
+  }, []);
 
   // Workspace switcher & inline folder creation
   const [folderMenuOpen, setFolderMenuOpen] = useState(false);
@@ -457,7 +465,7 @@ export default function AgentStudioPage() {
         }));
       setActivityLog(persistedEvents);
 
-      if (run && run.status === "RUNNING") {
+      if (run && run.status === "RUNNING" && !run.resume_available) {
         const last = run.events?.[run.events.length - 1];
         setCurrentActivity(last?.tool ? toolLabel(last.tool, { path: last.target }) : "Working…");
         setMessages([...chat, { id: "pending", role: "assistant", content: "", pending: true }]);
@@ -465,7 +473,8 @@ export default function AgentStudioPage() {
       } else {
         setMessages(chat);
         setSending(false);
-        if (run?.error) setError(run.error);
+        if (run?.resume_available) setError("This task was interrupted or stopped making progress. Resume will inspect the current project and require approval before any changes.");
+        else if (run?.error) setError(run.error);
       }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Could not load conversation history.");
@@ -588,6 +597,22 @@ export default function AgentStudioPage() {
     setCurrentActivity(approved ? "Applying approved change…" : "Change rejected — adapting plan…");
   };
 
+  const handleResume = async () => {
+    const id = convRef.current;
+    if (!id || sending) return;
+    setError(null);
+    setSending(true);
+    setCurrentActivity("Inspecting saved work before resuming…");
+    try {
+      await api.resumeConversation(id);
+      await hydrateConversation(id);
+    } catch (err: unknown) {
+      setSending(false);
+      setCurrentActivity(null);
+      setError(err instanceof Error ? err.message : "Could not resume this task.");
+    }
+  };
+
   const handleCancel = () => {
     const id = convRef.current;
     if (!id) return;
@@ -600,7 +625,9 @@ export default function AgentStudioPage() {
   const ensureConversation = async (firstPrompt: string): Promise<string> => {
     if (convId) return convId;
     const shortTitle = firstPrompt.trim().slice(0, 64) || "Agent Studio task";
+    const projectId = window.localStorage.getItem("forge.fullstack.projectId") || undefined;
     const conv = await api.createConversation({
+      project_id: projectId,
       title: shortTitle,
       agent_type: mode === "plan_only" ? "planner" : mode === "review" ? "reviewer" : "engineer",
     });
@@ -998,6 +1025,15 @@ export default function AgentStudioPage() {
             </div>
           </div>
 
+          <Link
+            href="/full-stack"
+            title={fullStackProject ? `Using ${fullStackProject.name}` : "Choose a Full Stack project"}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-2.5 text-xs text-slate-300 hover:border-ember/40 hover:text-white"
+          >
+            <Blocks className="h-3.5 w-3.5 text-ember-hot" />
+            <span className="max-w-32 truncate">{fullStackProject ? fullStackProject.name : "Full Stack project"}</span>
+          </Link>
+
           {/* Mode Segmented Control */}
           <div
             role="group"
@@ -1252,6 +1288,7 @@ export default function AgentStudioPage() {
 
             {/* Visible Task Activity & Modified Files Summary */}
             {(activityLog.length > 0 ||
+              runRecord?.resume_available ||
               (runRecord?.modified_files && runRecord.modified_files.length > 0) ||
               (runRecord?.executed_commands && runRecord.executed_commands.length > 0)) && (
               <section
@@ -1276,6 +1313,14 @@ export default function AgentStudioPage() {
 
                 {activityOpen && (
                   <div className="border-t border-border/70 px-4 py-3 space-y-3">
+                    {runRecord?.resume_available && (
+                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/25 bg-amber-500/5 px-3 py-2.5">
+                        <p className="text-xs leading-5 text-amber-100">This run needs a safe resume. Forge will inspect the current files and ask again before edits or commands.</p>
+                        <Button type="button" size="sm" onClick={() => void handleResume()} disabled={sending}>
+                          <RotateCw className="h-3.5 w-3.5" /> Resume task
+                        </Button>
+                      </div>
+                    )}
                     {activityLog.length > 0 && (
                       <ol className="space-y-1.5">
                         {activityLog.map((item) => (

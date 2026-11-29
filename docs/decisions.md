@@ -56,3 +56,14 @@ This file records durable decisions and the reasoning behind them. Update it whe
 **Status:** Open / owner decision required  
 **Observation:** The product is intended for public Git repository release, but the current README states "Private — All rights reserved" and no root LICENSE file appeared in the inspected root listing.  
 **Decision:** Do not infer or select a license automatically. The owner must choose the license and ensure all dependencies/assets are compatible before public release.
+
+
+## D-009 — JARVIS is an optional local shared-memory and coordination plane
+
+**Status:** Accepted as an optional local integration; live registration must be verified
+
+**Decision:** FORGE AI may connect to the owner's local JARVIS gateway for approved project-scoped memory, metadata-only cross-agent activity, task lifecycle events, and reviewed memory proposals. The integration is disabled when no local credential is available and must never silently contact a public endpoint.
+
+**Reason:** Preserve continuity across the owner's independent AI tools without replacing FORGE's own workflow, local-agent security boundary, or project memory.
+
+**Trade-off:** Requires local JARVIS availability and an agent credential. If JARVIS is offline, FORGE continues without shared context. Proposals remain pending until JARVIS or the owner reviews them.

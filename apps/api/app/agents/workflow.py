@@ -19,6 +19,7 @@ _WORKSPACE_PATH_ARGUMENTS = {
     "git_diff": ("repo_path",),
     "git_commit": ("repo_path",),
     "apply_edit": ("path",),
+    "replace_in_file": ("path",),
     "execute_command": ("cwd",),
 }
 
@@ -140,7 +141,28 @@ async def coding_node(state: AgentExecutionState) -> Dict[str, Any]:
             "fallback_attempts": res.get("fallback_attempts", 0),
         }
 
+    source_evidence = []
+
     async def exec_tool(name, arguments):
+        if name in {"jarvis_get_context", "jarvis_propose_memory"}:
+            from app.memory.jarvis_bridge import JarvisBridge
+            bridge = JarvisBridge()
+            project_name = state.get("project_name") or os.path.basename(os.path.normpath(workspace_path))
+            try:
+                if name == "jarvis_get_context":
+                    context = await bridge.get_context(project_name, str(arguments.get("query") or ""))
+                    return {"success": True, "context": context or "(No approved JARVIS context available.)"}
+                proposal = await bridge.propose_memory(
+                    str(arguments.get("content") or ""), project_name,
+                    kind=str(arguments.get("kind") or "fact"),
+                    confidence=float(arguments.get("confidence", 0.7)),
+                    tags=arguments.get("tags") or [],
+                    evidence=arguments.get("evidence") or {},
+                )
+                return {"success": True, "proposal": proposal, "note": "Pending JARVIS review; not yet shared memory."}
+            except Exception as exc:
+                return {"success": False, "error": f"JARVIS bridge unavailable: {type(exc).__name__}: {exc}"}
+
         resolved_arguments = resolve_workspace_tool_arguments(name, arguments, workspace_path)
         read_only = name in {"read_file", "list_directory", "search_text", "git_status", "git_diff"}
         attempts = 2 if read_only else 1
@@ -148,13 +170,27 @@ async def coding_node(state: AgentExecutionState) -> Dict[str, Any]:
 
         for attempt in range(attempts):
             try:
-                return await execute_remote_tool(
+                tool_result = await execute_remote_tool(
                     device_id,
                     name,
                     resolved_arguments,
                     user_id=user_id,
                     timeout_seconds=timeout_seconds,
                 )
+                if name == "read_file" and tool_result.get("success"):
+                    source_path = str(resolved_arguments.get("path") or "")
+                    try:
+                        display_path = os.path.relpath(source_path, workspace_path).replace("\\", "/")
+                    except (ValueError, OSError):
+                        display_path = source_path
+                    first_line = int(arguments.get("start_line") or 1)
+                    last_line = arguments.get("end_line") or tool_result.get("total_lines")
+                    source_evidence.append({
+                        "path": display_path,
+                        "start_line": first_line,
+                        "end_line": last_line,
+                    })
+                return tool_result
             except (ConnectionError, TimeoutError, OSError) as exc:
                 if attempt + 1 >= attempts:
                     return {"success": False, "error": f"Local agent tool failed: {exc}"}
@@ -199,6 +235,8 @@ async def coding_node(state: AgentExecutionState) -> Dict[str, Any]:
         should_cancel=lambda: connection_manager.is_cancelled(conv_id),
         policy=state.get("approval_policy"),
         redact_for_cloud=not local_only,
+        project_instructions=state.get("project_instructions") or "",
+        project_memory=state.get("project_memory") or "",
     )
 
     cancelled = bool(result.get("cancelled"))
@@ -210,6 +248,9 @@ async def coding_node(state: AgentExecutionState) -> Dict[str, Any]:
         "executed_commands": result.get("executed_commands", []),
         "undo_buffer": result.get("undo", []),
         "model_used": result.get("model_used"),
+        "provider": result.get("provider"),
+        "fallback_attempts": result.get("fallback_attempts", 0),
+        "evidence": source_evidence,
     }
 
 
@@ -243,8 +284,10 @@ async def verification_node(state: AgentExecutionState) -> Dict[str, Any]:
     # A cancelled run skips verification entirely — don't run tests on a half-done change.
     if state.get("status") == "CANCELLED":
         return {
-            "verification_passed": True,
-            "error": None,
+            "status": "CANCELLED",
+            "verification_passed": False,
+            "verification_status": "cancelled",
+            "error": "Task cancelled before verification completed.",
             "current_step_index": 3,
             "messages": [{"role": "system", "content": "Verification skipped (task cancelled)."}],
         }
@@ -252,7 +295,9 @@ async def verification_node(state: AgentExecutionState) -> Dict[str, Any]:
     if not device_id or not modified:
         reason = "no files changed" if device_id else "no local agent connected"
         return {
+            "status": "COMPLETED",
             "verification_passed": True,
+            "verification_status": "skipped",
             "error": None,
             "current_step_index": 3,
             "messages": [{"role": "system", "content": f"Verification skipped ({reason})."}],
@@ -261,17 +306,22 @@ async def verification_node(state: AgentExecutionState) -> Dict[str, Any]:
     try:
         test_res = await execute_remote_tool(device_id, "run_tests", {"project_path": workspace})
     except Exception as e:
-        # A transport/timeout failure is not a code failure; don't trigger repair loops on it.
+        # Transport failure is not evidence of a pass or failure; keep it unverified.
+        detail = f"Could not run tests: {e}"
         return {
-            "verification_passed": True,
-            "error": f"Could not run tests: {e}",
+            "status": "UNVERIFIED",
+            "verification_passed": False,
+            "verification_status": "unverified",
+            "error": detail,
             "current_step_index": 3,
-            "messages": [{"role": "system", "content": f"Verification could not run: {e}"}],
+            "messages": [{"role": "system", "content": f"Verification is unverified: {detail}"}],
         }
 
     if test_res.get("status") == "no_tests" or (not test_res.get("success") and "No test framework" in str(test_res.get("error", ""))):
         return {
+            "status": "COMPLETED",
             "verification_passed": True,
+            "verification_status": "skipped",
             "error": None,
             "current_step_index": 3,
             "messages": [{"role": "system", "content": "Verification skipped (no test framework detected)."}],
@@ -281,7 +331,9 @@ async def verification_node(state: AgentExecutionState) -> Dict[str, Any]:
     error_msg = None if passed else _format_test_failure(test_res)
     summary = "Tests PASSED." if passed else "Tests FAILED — attempting self-repair."
     return {
+        "status": "COMPLETED" if passed else "FAILED",
         "verification_passed": passed,
+        "verification_status": "passed" if passed else "failed",
         "error": error_msg,
         "diagnostics": {"test_command": test_res.get("test_command"), "exit_code": test_res.get("exit_code")},
         "current_step_index": 3,
@@ -290,8 +342,10 @@ async def verification_node(state: AgentExecutionState) -> Dict[str, Any]:
 
 
 def should_repair(state: AgentExecutionState) -> str:
-    """Conditional router: verify passed or attempt bounded self-repair."""
+    """Repair test failures only; interrupted verification remains unverified."""
     if state.get("status") == "CANCELLED":
+        return "completed"
+    if state.get("verification_status") == "unverified":
         return "completed"
     if state.get("verification_passed"):
         return "completed"
