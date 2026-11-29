@@ -2,6 +2,8 @@
 url = "ws://localhost:8000/ws/agent"
 
 [agent]
+device_id = "f8e4d20e-87b8-402a-8371-e87dba404f48"
+auth_token = ""
 heartbeat_interval = 30
 max_reconnect_delay = 60
 log_level = "INFO"
@@ -9,7 +11,8 @@ log_level = "INFO"
 [security]
 terminal_timeout = 300
 max_file_size_mb = 50
-protected_patterns = [".env", ".env.*", "*.pem", "*.key", "id_rsa", "id_ed25519"]
+protected_patterns = [ ".env", ".env.*", "*.pem", "*.key", "id_rsa", "id_ed25519",]
+audit_log_path = "forge-audit.jsonl"
 
 [workspaces]
-approved = []
+approved = [ "C:\\Users\\GOD\\AppData\\Local\\Temp\\forge-ai-qa-todo-codex-20261128-a7b3",]

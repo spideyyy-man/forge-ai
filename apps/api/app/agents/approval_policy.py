@@ -27,6 +27,7 @@ TOOL_CLASS: Dict[str, str] = {
     "git_status": "file_read",
     "git_diff": "file_read",
     "apply_edit": "file_write",
+    "replace_in_file": "file_write",
     "execute_command": "command_exec",
     "git_commit": "git_commit",
 }

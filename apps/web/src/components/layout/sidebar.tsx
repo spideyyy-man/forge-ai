@@ -9,6 +9,7 @@ import { useDeviceStore } from "@/stores/device-store";
 import {
   LayoutDashboard,
   Bot,
+  Blocks,
   Code2,
   Cpu,
   FolderTree,
@@ -22,6 +23,7 @@ import {
 
 const PRIMARY_NAV = [
   { label: "Agent Studio", href: "/agent-studio", icon: Bot, matchRoot: true },
+  { label: "Full Stack", href: "/full-stack", icon: Blocks, matchRoot: false },
   { label: "Code Workspace", href: "/workspace", icon: Code2, matchRoot: false },
 ];
 

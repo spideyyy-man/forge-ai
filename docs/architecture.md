@@ -28,6 +28,7 @@ The backend handles:
 - Session and task persistence (PostgreSQL)
 - WebSocket communication hub
 - Memory retrieval and management
+- Optional local JARVIS bridge for approved cross-agent project memory and lifecycle events (see [JARVIS integration](jarvis-integration.md))
 
 **Key Technologies:** FastAPI, SQLAlchemy 2.0, Alembic, LangGraph, LiteLLM, WebSockets
 

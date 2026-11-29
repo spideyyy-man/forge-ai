@@ -9,11 +9,18 @@ class AgentExecutionState(TypedDict):
     user_id: str
     device_id: Optional[str]
     workspace_path: str
+    project_name: Optional[str]
     configured_keys: Optional[Dict[str, Any]]  # provider -> list[str] of keys (rotation)
     privacy_mode: Optional[str]  # CLOUD_ASSISTED | LOCAL_ONLY (enforced outside the model)
     approval_policy: Optional[Dict[str, str]]  # op-class -> auto|approve (enforced in the loop)
     repo_context: Optional[str]
+    project_memory: Optional[str]
+    project_instructions: Optional[str]
+    evidence: Annotated[List[Dict[str, Any]], operator.add]
     model_candidates: Optional[List[Dict[str, str]]]
+    model_used: Optional[str]
+    provider: Optional[str]
+    fallback_attempts: Optional[int]
     description: str
     status: str
     plan: List[str]
@@ -26,5 +33,6 @@ class AgentExecutionState(TypedDict):
     error: Optional[str]
     repair_context: Optional[str]  # test-failure output fed into the next coding pass
     verification_passed: bool
+    verification_status: Optional[str]
     retry_count: int
     max_retries: int

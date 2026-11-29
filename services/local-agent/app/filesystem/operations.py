@@ -208,6 +208,71 @@ class FileSystemOperations:
         except Exception as e:
             return {"success": False, "error": str(e)}
 
+    async def replace_in_file(
+        self,
+        path: str,
+        old_text: str,
+        new_text: str,
+        expected_replacements: int = 1,
+        dry_run: bool = False,
+        **kwargs,
+    ) -> Dict[str, Any]:
+        """Replace an exact text block after a caller-approved preview.
+
+        Requiring a non-empty exact match and an expected occurrence count prevents
+        broad or accidental edits while avoiding full-file regeneration by the model.
+        """
+        if self.validator.is_protected(path):
+            return {"success": False, "error": f"Protected file: {path}"}
+        if not old_text:
+            return {"success": False, "error": "old_text must be non-empty."}
+        if expected_replacements < 1:
+            return {"success": False, "error": "expected_replacements must be at least 1."}
+
+        p = self.validator.resolve_and_validate(path, allow_nonexistent=False)
+        if not p.is_file():
+            return {"success": False, "error": f"Not a file: {path}"}
+        size = p.stat().st_size
+        if size > self.max_file_size:
+            return {"success": False, "error": f"File too large to edit: {size} bytes (max: {self.max_file_size})"}
+        try:
+            original = p.read_text(encoding="utf-8", errors="replace")
+        except Exception as e:
+            return {"success": False, "error": f"Could not read existing file: {e}"}
+
+        count = original.count(old_text)
+        if count != expected_replacements:
+            return {
+                "success": False,
+                "error": f"Expected {expected_replacements} exact match(es), found {count}; file was not changed.",
+            }
+        updated = original.replace(old_text, new_text)
+        diff_info = compute_unified_diff(original, updated, path)
+        result = {
+            "success": True,
+            "path": path,
+            "dry_run": dry_run,
+            "created": False,
+            "old_content": original,
+            "unchanged": original == updated,
+            "matches": count,
+            **diff_info,
+        }
+        if dry_run or original == updated:
+            return result
+        try:
+            p.write_text(updated, encoding="utf-8")
+            self.audit.log("replace_in_file", path, True, {
+                "matches": count,
+                "size": len(updated),
+                "additions": diff_info["additions"],
+                "deletions": diff_info["deletions"],
+            })
+            result["size"] = len(updated)
+            return result
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+
     async def revert_file(
         self,
         path: str,

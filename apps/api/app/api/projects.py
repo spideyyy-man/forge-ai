@@ -3,11 +3,13 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from uuid import UUID
+import os
 
 from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.models.user import User
 from app.models.project import Project
+from app.models.workspace import Workspace
 from app.schemas.project import ProjectCreate, ProjectResponse, ProjectUpdate
 
 router = APIRouter()
@@ -19,7 +21,26 @@ async def create_project(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Create a new project."""
+    """Create a project whose root is inside the user's selected workspace."""
+    workspace_result = await db.execute(
+        select(Workspace).where(
+            Workspace.id == data.workspace_id,
+            Workspace.user_id == current_user.id,
+        )
+    )
+    workspace = workspace_result.scalar_one_or_none()
+    if workspace is None:
+        raise HTTPException(status_code=404, detail="Workspace not found")
+
+    workspace_root = os.path.realpath(os.path.abspath(workspace.root_path))
+    project_root = os.path.realpath(os.path.abspath(data.root_path))
+    try:
+        within_workspace = os.path.normcase(os.path.commonpath([workspace_root, project_root])) == os.path.normcase(workspace_root)
+    except ValueError:
+        within_workspace = False
+    if not within_workspace:
+        raise HTTPException(status_code=422, detail="Project root must be inside the selected workspace")
+
     project = Project(
         workspace_id=data.workspace_id,
         user_id=current_user.id,
