@@ -175,3 +175,6 @@ The expired-session fix is now verified:
 - apps/web: npm run build passed; 10 routes generated.
 
 The scenario report is complete with explicit outcomes for all 20 prompts. Several Forge-agent scenarios remain failures or partial results, so the 20-prompt evaluation is complete as an assessment, not a perfect product score.
+
+
+Keyboard QA after recovery: Tab focused the brand link and then the labeled task-title field with visible focus; Enter submitted a task; Escape closed the edit dialog and restored focus to its Edit button. These were direct browser checks, separate from Forge's earlier Prompt 16 failure.
