@@ -76,3 +76,11 @@ export const useAuthStore = create<AuthState>((set) => ({
     }
   },
 }));
+
+// Any protected API request can be the first one to notice an expired token.
+// Clear the session and return to sign-in instead of leaving the workspace in a stale error state.
+if (typeof window !== "undefined") {
+  window.addEventListener("forge:auth-expired", () => {
+    useAuthStore.getState().logout();
+  });
+}

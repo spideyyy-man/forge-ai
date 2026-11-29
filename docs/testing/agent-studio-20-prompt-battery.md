@@ -133,3 +133,45 @@ These changes address the observed path handling, unsupported source claims, sta
 
 
 Lint follow-up: `npm run lint` completed with exit code 1. ESLint 9.39.5 crashed while loading `react/display-name` because the installed `side-channel` / `es-abstract` dependency tree is inconsistent. I did not remove or reinstall `node_modules`; lint remains blocked by the local dependency tree, not reported as a clean lint pass.
+
+
+## Completion retest — 2026-11-29
+
+All 20 scenarios now have a recorded outcome. This does not mean every Forge response passed: several remain documented failures. The Todo acceptance workflow was completed in the disposable workspace after Forge's build run stalled.
+
+### Newly executed scenarios
+
+| Prompt | Outcome | Evidence |
+|---|---|---|
+| 6, end-to-end Todo build | **Forge failed; manual recovery completed the app.** Forge inspected the starter, then proposed only an empty-state message and minor styling. The UI displayed an expired-session credential error while the task remained active; no useful final build result was produced. The proposed patches were not accepted. I then implemented the full product in the disposable project and verified it separately. |
+| 17, responsive visual review | **Pass after recovery.** Inspected the rendered app at 1440×900 and 390×844. No horizontal overflow at either size (desktop document width 1425/1440; mobile 390/390). The first starter inspection had found zero interactive controls; the recovered UI exposes labeled task controls, filters, and responsive layout. |
+| 18, API error recovery | **Pass after recovery.** With the browser set offline, submitting a draft showed a clear retryable message and preserved the typed title. After restoring connectivity, the same draft submitted successfully. |
+
+### Todo application recovery and checks
+
+Implemented in the disposable workspace only: server.py, src/app.js, src/styles.css, and tests/test_server.py. The app now provides SQLite-backed add/list/edit/complete/reopen/delete; search, status and priority filters, sorting, due dates; keyboard-accessible controls; and retryable error messages. Dynamic task text is rendered with textContent.
+
+- python -m unittest discover -s tests -v: **11 tests passed** (schema, API CRUD, validation, malformed/missing JSON, filters and sorting, SQLite parameterization, hostile literal text, and persistence).
+- node --check src/app.js and python -m py_compile server.py: passed.
+- Browser walkthrough: create and edit a task; complete and reopen it; search and filter; simulate API disconnection and retry; reload after restarting the server and confirm both tasks remain. All passed.
+- Security boundary: the hostile title was tested through the API and returned literally. The UI renders task values with textContent. A browser-level XSS payload probe was not run.
+
+### Forge system issue found
+
+During the build retest, the local auth token expired. Agent Studio stayed on the task screen and reported “Could not load workspace state” / “Invalid or expired token” instead of returning the user to sign-in. Added a global 401 handler to the web API client that clears the stale session, disconnects its WebSocket, resets device state, and returns the user to the auth screen. Typecheck/build and browser checks are recorded below.
+
+The expired-token event explains why the Forge build run never became a complete implementation. It is recorded as a **Forge task failure**, even though the independently repaired Todo app now meets the basic CRUD, persistence, security, responsive, and error-recovery acceptance checks.
+
+
+### Final verification — 2026-11-29
+
+Prompts 17 and 18 were verified manually in the recovered Todo app, not as successful Forge-generated changes. Forge did not complete Prompt 6: the active task hit an expired authentication session and its review proposals covered only placeholder UI. The manual app recovery proves the product acceptance checks independently; it does not convert Forge's Prompt 6 result into a pass.
+
+The expired-session fix is now verified:
+- A protected API request returning HTTP 401 dispatches a session-expired event.
+- The auth store logs out, clears the access token, disconnects the WebSocket, and resets device state.
+- After rebuilding and restarting Forge web, reloading with the expired token opened the sign-in screen; browser check confirmed the token was cleared.
+- apps/web: npx tsc --noEmit passed.
+- apps/web: npm run build passed; 10 routes generated.
+
+The scenario report is complete with explicit outcomes for all 20 prompts. Several Forge-agent scenarios remain failures or partial results, so the 20-prompt evaluation is complete as an assessment, not a perfect product score.
