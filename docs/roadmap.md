@@ -48,7 +48,7 @@ Ship a narrow end-to-end coding workflow that is safe and understandable. Do not
 ## Phase 3 — End-to-end coding loop
 
 - [ ] Connect Agent Studio prompt submission to the task API. *(Partial: Agent Studio uses `/api/conversations/{id}/messages` + `run_store`; full Task API unification deferred.)*
-- [ ] Build structured plans from actual repository inspection. *(Partial: `inspection_node` lists real workspace entries; `planner_node` still uses a static 5-step template.)*
+- [x] Build structured plans from actual repository inspection. *(`planner_node` asks the configured model for a bounded JSON plan grounded in the current repository context; it treats repository text as untrusted reference data and records whether the plan came from the model or a safe fallback checklist.)*
 - [x] Add plan review and explicit approval before consequential edits. *(Implemented+tested: every write/command/commit is approval-gated over WebSocket and REST; fail-closed on disconnect/timeout.)*
 - [x] Retrieve relevant files only; apply ignore and privacy policies before provider transmission. *(Implemented+tested: on-demand tool reads + `PrivacyEngine.redact_secrets()` applied to `repo_context` and tool outputs before cloud transmission.)*
 - [x] Apply edits through local-agent tools and return exact diffs. *(Implemented+tested: `apply_edit` unified diffs shown for approval.)*
@@ -69,7 +69,7 @@ Ship a narrow end-to-end coding workflow that is safe and understandable. Do not
 - [x] Add empty, loading, error, disconnected, denied, and interrupted states. *(Implemented across `/workspace`, `/models`, and `/intelligence`.)*
 - [ ] Test keyboard accessibility and responsive layouts. *(Partial: ARIA labels, keyboard shortcuts, and `390x844` zero-overflow mobile tabs verified; full interactive keyboard QA still pending.)*
 
-**Exit gate:** a first-time user can understand and operate the core product without developer intervention. *(Partial Live E2E — remaining: uninterrupted live `/workspace` edit/terminal/Git browser walkthrough, keyboard QA, and `apps/web` `npm ci` + `npm run lint`.)*
+**Exit gate:** a first-time user can understand and operate the core product without developer intervention. *(Partial Live E2E — remaining: uninterrupted live `/workspace` edit/terminal/Git browser walkthrough and keyboard QA. `npm ci`, web typecheck, and production build pass; `npm run lint` currently crashes while loading `react/display-name` with `TypeError: Side channel does not contain the given object key`, even under Node 22.13.1. Disabling that rule exposes additional lint findings that still need triage.)*
 
 ## Phase 5 — Public beta
 

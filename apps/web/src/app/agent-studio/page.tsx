@@ -366,7 +366,10 @@ export default function AgentStudioPage() {
   const fullStackProject = projects.find((project) => project.id === fullStackProjectId);
 
   useEffect(() => {
-    setFullStackProjectId(window.localStorage.getItem("forge.fullstack.projectId"));
+    const timeout = window.setTimeout(() => {
+      setFullStackProjectId(window.localStorage.getItem("forge.fullstack.projectId"));
+    }, 0);
+    return () => window.clearTimeout(timeout);
   }, []);
 
   // Workspace switcher & inline folder creation
