@@ -37,6 +37,12 @@ export interface RunEvent {
 
 export type RunStatus = "RUNNING" | "COMPLETED" | "CANCELLED" | "FAILED" | null;
 
+export interface PendingApprovalRecord {
+  approval_id: string;
+  conversation_id: string;
+  proposal: Record<string, any>;
+}
+
 export interface RunRecord {
   conversation_id?: string;
   status: RunStatus;
@@ -49,6 +55,7 @@ export interface RunRecord {
   final_text?: string | null;
   started_at?: string | null;
   completed_at?: string | null;
+  pending_approval?: PendingApprovalRecord | null;
 }
 
 export interface SymbolHit {
@@ -129,6 +136,13 @@ export interface ProviderAccount {
   updated_at?: string | null;
 }
 
+export interface AvailableModelOption {
+  model_id: string;
+  litellm_id: string;
+  provider: string;
+  provider_label: string;
+}
+
 export interface ModelEntry {
   id: string;
   provider_id: string;
@@ -153,6 +167,7 @@ export interface Conversation {
   title?: string | null;
   model_id?: string | null;
   agent_type?: string | null;
+  work_mode?: "fullstack" | "frontend" | "backend" | null;
   status: string;
   created_at: string;
   updated_at?: string | null;
@@ -306,4 +321,93 @@ export interface WorkspaceRollbackResponse {
   rolled_back_to?: string;
   removed_files?: string[];
   error?: string;
+}
+
+export interface DeviceFolderEntry {
+  name: string;
+  path: string;
+}
+
+export interface DeviceFoldersResponse {
+  device_id: string;
+  current_path: string | null;
+  approved_workspaces: string[];
+  folders: DeviceFolderEntry[];
+}
+
+export interface DeviceFolderCreateResponse {
+  success: boolean;
+  path: string;
+  children_created: string[];
+}
+
+export type WorkstreamStatus = "unconfigured" | "configured" | "validated" | "missing_folder" | "failed";
+
+export interface WorkstreamConfig {
+  relative_path: string;
+  install_command: string;
+  dev_command: string;
+  build_command: string;
+  test_command: string;
+  role_instructions: string;
+  status?: WorkstreamStatus;
+}
+
+export interface FullStackConfig {
+  frontend: WorkstreamConfig;
+  backend: WorkstreamConfig;
+}
+
+export interface ProjectMemory {
+  architecture_decisions: string;
+  api_contracts: string;
+  data_models: string;
+  conventions: string;
+  constraints: string;
+}
+
+export type IndexingState =
+  | "queued"
+  | "indexing"
+  | "ready"
+  | "partial"
+  | "offline"
+  | "failed"
+  | "retrying";
+
+export interface RepositoryMap {
+  root_path: string;
+  total_source_files: number;
+  folders: string[];
+  entry_points: string[];
+  test_locations: string[];
+  languages: { language: string; file_count: number }[];
+  frameworks: string[];
+  symbol_stats?: IndexStats | null;
+  scanned_at?: string;
+}
+
+export interface GitCommitEntry {
+  hash: string;
+  full_hash?: string;
+  author?: string;
+  date?: string;
+  message: string;
+}
+
+export interface ForgeCheckpointEntry {
+  checkpoint_id: string;
+  hash: string;
+  full_hash?: string;
+  message: string;
+  created_at?: string | null;
+  branch?: string | null;
+}
+
+export interface ProjectHistoryResponse {
+  connected: boolean;
+  is_git_repo: boolean;
+  git_commits: GitCommitEntry[];
+  forge_checkpoints: ForgeCheckpointEntry[];
+  error?: string | null;
 }

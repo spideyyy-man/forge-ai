@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -71,6 +72,12 @@ export default function IntelligencePage() {
 
   return (
     <div className="max-w-6xl mx-auto space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-ember/25 bg-ember/5 px-4 py-3 text-xs text-slate-200">
+        <span>Repository maps and indexing now live inside each project&apos;s details page.</span>
+        <Link href="/projects" className="font-semibold text-ember-hot hover:underline">
+          Go to Projects →
+        </Link>
+      </div>
       <div className="flex items-center justify-between gap-3 pb-2 border-b border-[#202035]">
         <div>
           <h1 className="text-xl font-bold text-white tracking-tight flex items-center gap-2">

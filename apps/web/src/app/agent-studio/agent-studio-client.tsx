@@ -1,17 +1,43 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { wsClient } from "@/lib/ws";
-import { Conversation, Message, RunRecord } from "@/types";
+import { AvailableModelOption, Conversation, Message } from "@/types";
 import { useDeviceStore } from "@/stores/device-store";
 import { useAuthStore } from "@/stores/auth-store";
+import { useSystemStore } from "@/stores/system-store";
 import { useUIStore } from "@/stores/ui-store";
+import { computeReadiness } from "@/lib/setup-status";
+import { normalizeProjectSettingsForUI, resolveChildPath } from "@/lib/project-defaults";
+import { StudioToolsDrawer } from "@/components/studio/studio-tools-drawer";
+import { StudioTabStrip } from "@/components/studio/studio-tab-strip";
+import {
+  agentModeToApiType,
+  applyHydratedConversation,
+  applyWsEventToTabs,
+  attachConversationToTab,
+  closeTab,
+  createInitialStudioTabsState,
+  getActiveTab,
+  loadPersistedStudioTabs,
+  openConversationTab,
+  openNewDraftTab,
+  reconcileTabsWithBackend,
+  savePersistedStudioTabs,
+  selectTab,
+  updateTab,
+  updateTabByConversationId,
+  type StudioAgentMode,
+  type StudioApproval,
+  type StudioChatMsg,
+  type StudioTabsState,
+  type StudioWorkMode,
+} from "@/lib/studio-tabs";
 import {
   Bot,
-  Blocks,
   Send,
   Sparkles,
   FolderOpen,
@@ -21,13 +47,13 @@ import {
   Cpu,
   ChevronDown,
   ChevronRight,
-  Check,
   CheckCircle2,
   Circle,
   Plus,
   Square,
   Laptop,
   AlertCircle,
+  AlertTriangle,
   MessageSquare,
   History,
   X,
@@ -36,41 +62,10 @@ import {
   Terminal,
   ShieldAlert,
   Wrench,
+  PanelRight,
 } from "lucide-react";
 
-type ChatMsg = {
-  id: string;
-  role: "user" | "assistant" | "system";
-  content: string;
-  pending?: boolean;
-};
-
-type ActivityItem = {
-  id: string;
-  label: string;
-  tool?: string;
-  status: "running" | "done" | "error";
-};
-
-type Proposal = {
-  kind: "edit" | "command" | "commit";
-  path?: string;
-  diff?: string;
-  additions?: number;
-  deletions?: number;
-  created?: boolean;
-  command?: string;
-  cwd?: string;
-  repo_path?: string;
-  message?: string;
-};
-
-type Approval = {
-  approval_id: string;
-  proposal: Proposal;
-};
-
-const MODES = [
+const MODES: readonly { id: StudioAgentMode; label: string; hint: string }[] = [
   { id: "autonomous", label: "Autonomous", hint: "Plan, edit, and verify with your approval policy" },
   { id: "review", label: "Review", hint: "Pause for approval before edits and commands" },
   { id: "plan_only", label: "Plan only", hint: "Inspect the codebase and propose a plan without editing" },
@@ -82,26 +77,6 @@ const EXAMPLES = [
   "Find where API errors are swallowed and surface clear error states.",
   "Update the README with accurate local setup and test commands.",
 ];
-
-function toolLabel(tool: string, args: Record<string, unknown> | undefined): string {
-  const target =
-    (typeof args?.path === "string" && args.path) ||
-    (typeof args?.command === "string" && args.command) ||
-    (typeof args?.query === "string" && args.query) ||
-    (typeof args?.repo_path === "string" && args.repo_path) ||
-    "";
-  const verbs: Record<string, string> = {
-    read_file: "Reading",
-    list_directory: "Listing",
-    search_text: "Searching",
-    git_status: "Checking git status",
-    git_diff: "Inspecting git diff",
-    apply_edit: "Proposing edit to",
-    execute_command: "Proposing command",
-    git_commit: "Proposing commit",
-  };
-  return `${verbs[tool] || tool} ${target}`.trim();
-}
 
 function formatRelativeDate(iso?: string | null): string {
   if (!iso) return "";
@@ -257,7 +232,7 @@ function ApprovalCard({
   approval,
   onDecide,
 }: {
-  approval: Approval;
+  approval: StudioApproval;
   onDecide: (approved: boolean) => void;
 }) {
   const p = approval.proposal;
@@ -322,6 +297,27 @@ function ApprovalCard({
   );
 }
 
+function syncUrlConversationParam(conversationId: string | null, mode: "push" | "replace" = "replace") {
+  if (typeof window === "undefined") return;
+  try {
+    const url = new URL(window.location.href);
+    const current = url.searchParams.get("c");
+    if ((conversationId || null) === (current || null)) return;
+    if (conversationId) {
+      url.searchParams.set("c", conversationId);
+    } else {
+      url.searchParams.delete("c");
+    }
+    if (mode === "push") {
+      window.history.pushState(null, "", url.toString());
+    } else {
+      window.history.replaceState(null, "", url.toString());
+    }
+  } catch {
+    /* non-fatal */
+  }
+}
+
 export default function AgentStudioPage() {
   const {
     devices,
@@ -329,6 +325,7 @@ export default function AgentStudioPage() {
     activeWorkspace,
     workspaces,
     projects,
+    activeProject,
     providers,
     hasLoadedDevices,
     hasLoadedWorkspaces,
@@ -336,77 +333,153 @@ export default function AgentStudioPage() {
     devicesError,
     workspacesError,
     providersError,
-    activateWorkspace,
-    createWorkspace,
     refreshAll,
   } = useDeviceStore();
+  const backendStatus = useSystemStore((s) => s.backendStatus);
   const user = useAuthStore((s) => s.user);
-  const { setIsPairingDialogOpen, addToast } = useUIStore();
+  const { setIsPairingDialogOpen } = useUIStore();
 
-  // Conversations & session state
+  // History list & panel visibility
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [loadingConversations, setLoadingConversations] = useState(true);
+  const [conversationsLoaded, setConversationsLoaded] = useState(false);
   const [conversationsError, setConversationsError] = useState<string | null>(null);
   const [mobileSessionsOpen, setMobileSessionsOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [availableModels, setAvailableModels] = useState<AvailableModelOption[]>([]);
 
-  // Active conversation & run state
-  const [convId, setConvId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<ChatMsg[]>([]);
-  const [activityLog, setActivityLog] = useState<ActivityItem[]>([]);
-  const [activityOpen, setActivityOpen] = useState(true);
-  const [runRecord, setRunRecord] = useState<RunRecord | null>(null);
-  const [approval, setApproval] = useState<Approval | null>(null);
-  const [currentActivity, setCurrentActivity] = useState<string | null>(null);
-  const [mode, setMode] = useState<(typeof MODES)[number]["id"]>("autonomous");
-  const [prompt, setPrompt] = useState("");
-  const [sending, setSending] = useState(false);
-  const [cancelling, setCancelling] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [fullStackProjectId, setFullStackProjectId] = useState<string | null>(null);
-  const fullStackProject = projects.find((project) => project.id === fullStackProjectId);
-
+  // Per-tab isolated state
+  const [tabsState, setTabsState] = useState<StudioTabsState>(() => createInitialStudioTabsState());
+  const tabsStateRef = useRef<StudioTabsState>(tabsState);
   useEffect(() => {
-    const timeout = window.setTimeout(() => {
-      setFullStackProjectId(window.localStorage.getItem("forge.fullstack.projectId"));
-    }, 0);
-    return () => window.clearTimeout(timeout);
-  }, []);
+    tabsStateRef.current = tabsState;
+  }, [tabsState]);
 
-  // Workspace switcher & inline folder creation
-  const [folderMenuOpen, setFolderMenuOpen] = useState(false);
-  const [showAddFolder, setShowAddFolder] = useState(false);
-  const [newFolderName, setNewFolderName] = useState("");
-  const [newFolderPath, setNewFolderPath] = useState("");
-  const [addingFolder, setAddingFolder] = useState(false);
-  const [addFolderError, setAddFolderError] = useState<string | null>(null);
+  const loadedUserIdRef = useRef<string | null>(null);
+  const reconciledUserIdRef = useRef<string | null>(null);
+  const hydrateSeqRef = useRef<number>(0);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const convRef = useRef<string | null>(null);
-  const streamRef = useRef<string>("");
 
-  // Live readiness checks from verified store state
-  const agentConnected = !!activeDevice?.is_connected;
-  const hasPairedOfflineDevice = !agentConnected && devices.some((d) => d.status === "ACTIVE");
-  const enabledProviders = providers.filter((p) => p.is_enabled);
-  const hasModelProvider = enabledProviders.length > 0;
-  const hasWorkspace = !!activeWorkspace;
+  const activeTab = getActiveTab(tabsState);
+  const sending = activeTab.runStatus === "running";
+
+  const readiness = computeReadiness({
+    backendStatus,
+    devices,
+    activeDevice,
+    devicesError,
+    hasLoadedDevices,
+    providers,
+    providersError,
+    hasLoadedProviders,
+    workspaces,
+    activeWorkspace,
+    projects,
+    activeProject,
+    workspacesError,
+    hasLoadedWorkspaces,
+  });
+
+  // Shared device/model readiness (global per account/device)
+  const agentConnected = readiness.device.ready;
+  const hasPairedOfflineDevice = readiness.device.state === "paired_stopped";
+  const hasModelProvider = readiness.model.ready;
+  const hasWorkspace = readiness.project.ready;
   const storesLoaded = hasLoadedDevices && hasLoadedWorkspaces && hasLoadedProviders;
   const storeError = devicesError || workspacesError || providersError;
 
-  const missingPrereqs: { id: "agent" | "workspace" | "model"; label: string }[] = [];
-  if (!agentConnected) missingPrereqs.push({ id: "agent", label: "connect your local agent" });
-  if (!hasWorkspace) missingPrereqs.push({ id: "workspace", label: "select a project folder" });
-  if (!hasModelProvider) missingPrereqs.push({ id: "model", label: "configure a model provider" });
+  // Per-tab project context resolution (never silently redirect a deleted/archived project)
+  const tabProject = useMemo(() => {
+    if (activeTab.projectId) {
+      return projects.find((p) => p.id === activeTab.projectId) || null;
+    }
+    if (!activeTab.conversationId) {
+      return activeProject || null;
+    }
+    return null;
+  }, [activeTab.projectId, activeTab.conversationId, projects, activeProject]);
 
-  const canSubmitTask = storesLoaded && missingPrereqs.length === 0 && !storeError;
+  const tabProjectMissing = Boolean(
+    activeTab.projectMissing ||
+      (activeTab.projectId &&
+        hasLoadedWorkspaces &&
+        (!tabProject || tabProject.status === "ARCHIVED"))
+  );
 
+  const normalizedProject = normalizeProjectSettingsForUI(tabProject?.settings);
+  const isFullStackProject = normalizedProject.is_fullstack;
+  const tabProjectName =
+    tabProject?.name ||
+    activeTab.projectName ||
+    (!activeTab.conversationId ? activeWorkspace?.name || null : null);
+  const tabRootPath =
+    tabProject?.root_path || (!activeTab.conversationId ? activeWorkspace?.root_path || "" : "");
+  const tabWorkstreamPath = (() => {
+    if (!isFullStackProject || activeTab.workMode === "fullstack" || !tabRootPath) return tabRootPath;
+    const rel = normalizedProject.fullstack[activeTab.workMode]?.relative_path || activeTab.workMode;
+    return resolveChildPath(tabRootPath, rel);
+  })();
+  const tabWorkspaceId =
+    tabProject?.workspace_id || (!activeTab.conversationId ? activeWorkspace?.id || null : null);
+
+  const canSubmitTask =
+    storesLoaded &&
+    readiness.device.ready &&
+    readiness.model.ready &&
+    !storeError &&
+    !tabProjectMissing &&
+    Boolean(tabProject || (!activeTab.conversationId && readiness.project.ready));
+
+  const getDefaultDraftContext = useCallback(() => {
+    const current = getActiveTab(tabsStateRef.current);
+    const currentProj = current.projectId
+      ? projects.find((p) => p.id === current.projectId && p.status !== "ARCHIVED") || null
+      : null;
+    const fallbackProj = currentProj || activeProject || projects.find((p) => p.status !== "ARCHIVED") || null;
+    return {
+      projectId: fallbackProj?.id ?? null,
+      projectName: fallbackProj?.name ?? null,
+      workMode: "fullstack" as StudioWorkMode,
+      agentMode: "autonomous" as StudioAgentMode,
+    };
+  }, [projects, activeProject]);
+
+  // 1. Load user-scoped persisted tabs whenever the signed-in user changes (and reset on logout).
+  useEffect(() => {
+    if (!user?.id) {
+      loadedUserIdRef.current = null;
+      reconciledUserIdRef.current = null;
+      setConversations([]);
+      setConversationsLoaded(false);
+      setTabsState(createInitialStudioTabsState());
+      return;
+    }
+    if (loadedUserIdRef.current === user.id) return;
+    loadedUserIdRef.current = user.id;
+    reconciledUserIdRef.current = null;
+    const restored = loadPersistedStudioTabs(user.id, {
+      projectId: activeProject?.id ?? null,
+      projectName: activeProject?.name ?? null,
+    });
+    setTabsState(restored);
+  }, [user?.id, activeProject?.id, activeProject?.name]);
+
+  // 2. Persist tab layout & drafts scoped to the authenticated user (never messages/tokens/secrets).
+  useEffect(() => {
+    if (!user?.id || loadedUserIdRef.current !== user.id) return;
+    savePersistedStudioTabs(user.id, tabsState);
+  }, [user?.id, tabsState]);
+
+  // 3. Load saved conversations list from API.
   const loadConversations = useCallback(async () => {
     setLoadingConversations(true);
     setConversationsError(null);
     try {
       const list = await api.getConversations();
       setConversations(list);
+      setConversationsLoaded(true);
     } catch (err: unknown) {
       setConversationsError(err instanceof Error ? err.message : "Could not load past sessions.");
     } finally {
@@ -419,145 +492,207 @@ export default function AgentStudioPage() {
     void loadConversations();
   }, [user?.id, loadConversations]);
 
-  const hydrateConversation = useCallback(async (id: string) => {
-    convRef.current = id;
-    setConvId(id);
-    setError(null);
-    setApproval(null);
-    setCancelling(false);
-    setCurrentActivity(null);
-    streamRef.current = "";
-
-    try {
-      const url = new URL(window.location.href);
-      url.searchParams.set("c", id);
-      window.history.replaceState(null, "", url.toString());
-    } catch {
-      /* non-fatal */
+  // Discover available models across the user's configured providers for the per-tab selector.
+  useEffect(() => {
+    if (!user?.id || !hasLoadedProviders) {
+      setAvailableModels([]);
+      return;
     }
+    let cancelled = false;
+    api
+      .getAvailableModels()
+      .then((res) => {
+        if (!cancelled) setAvailableModels(res.models || []);
+      })
+      .catch(() => {
+        if (!cancelled) setAvailableModels([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id, hasLoadedProviders, providers.length]);
 
-    try {
-      const [msgs, run] = await Promise.all([
-        api.getMessages(id),
-        api.getConversationRun(id).catch(() => null),
-      ]);
-
-      const chat: ChatMsg[] = msgs
-        .filter((m) => {
-          const r = String(m.role).toLowerCase();
-          return r === "user" || r === "assistant" || r === "system";
-        })
-        .map((m) => {
-          const r = String(m.role).toLowerCase();
+  // 4. Hydrate a specific tab from authoritative backend endpoints (guarded against stale/closed tabs).
+  const hydrateTab = useCallback(
+    async (tabId: string, conversationId: string) => {
+      const requestId = ++hydrateSeqRef.current;
+      setTabsState((prev) =>
+        updateTab(prev, tabId, (tab) => {
+          if (tab.conversationId !== conversationId) return tab;
           return {
-            id: m.id,
-            role: (r === "user" ? "user" : r === "system" ? "system" : "assistant") as ChatMsg["role"],
-            content: m.content,
+            ...tab,
+            hydrating: true,
+            error: null,
+            lastHydrateRequestId: requestId,
           };
-        });
+        })
+      );
 
-      setRunRecord(run);
+      try {
+        const [conv, msgs, run] = await Promise.all([
+          api.getConversation(conversationId).catch(() => null),
+          api.getMessages(conversationId),
+          api.getConversationRun(conversationId).catch(() => null),
+        ]);
 
-      const persistedEvents: ActivityItem[] = (run?.events || [])
-        .filter((ev) => ev.tool)
-        .map((ev, idx) => ({
-          id: `persisted-${ev.seq ?? idx}`,
-          tool: ev.tool,
-          label: toolLabel(ev.tool || "tool", ev.target ? { path: ev.target } : undefined),
-          status: ev.ok === false ? "error" : "done",
-        }));
-      setActivityLog(persistedEvents);
-
-      if (run && run.status === "RUNNING" && !run.resume_available) {
-        const last = run.events?.[run.events.length - 1];
-        setCurrentActivity(last?.tool ? toolLabel(last.tool, { path: last.target }) : "Working…");
-        setMessages([...chat, { id: "pending", role: "assistant", content: "", pending: true }]);
-        setSending(true);
-      } else {
-        setMessages(chat);
-        setSending(false);
-        if (run?.resume_available) setError("This task was interrupted or stopped making progress. Resume will inspect the current project and require approval before any changes.");
-        else if (run?.error) setError(run.error);
+        setTabsState((prev) =>
+          applyHydratedConversation(prev, tabId, requestId, {
+            conversation: conv,
+            messages: msgs,
+            run,
+            projects,
+          })
+        );
+      } catch (err: unknown) {
+        const errMsg = err instanceof Error ? err.message : "Could not load conversation history.";
+        setTabsState((prev) =>
+          updateTab(prev, tabId, (tab) => {
+            if (tab.lastHydrateRequestId !== requestId) return tab;
+            return {
+              ...tab,
+              hydrating: false,
+              hydrated: true,
+              runStatus: "idle",
+              error: errMsg,
+            };
+          })
+        );
       }
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Could not load conversation history.");
-      setSending(false);
-    }
-  }, []);
+    },
+    [projects]
+  );
 
-  // Restore session from `?c=` query parameter on initial load.
+  // 5. Reconcile restored tabs with authoritative backend conversations, projects, and `?c=` deep link.
+  useEffect(() => {
+    if (!user?.id || !conversationsLoaded || !hasLoadedWorkspaces) return;
+    if (reconciledUserIdRef.current === user.id) return;
+    reconciledUserIdRef.current = user.id;
+
+    let deepLinkConvId: string | null = null;
+    try {
+      deepLinkConvId = new URL(window.location.href).searchParams.get("c");
+    } catch {
+      deepLinkConvId = null;
+    }
+
+    const fallbackDefaults = {
+      projectId: activeProject?.id ?? projects[0]?.id ?? null,
+      projectName: activeProject?.name ?? projects[0]?.name ?? null,
+    };
+
+    setTabsState((prev) =>
+      reconcileTabsWithBackend(prev, conversations, projects, deepLinkConvId, fallbackDefaults)
+    );
+  }, [user?.id, conversationsLoaded, hasLoadedWorkspaces, conversations, projects, activeProject]);
+
+  // Keep draft tabs without a project attached to the default activeProject once projects load.
+  useEffect(() => {
+    if (!activeProject) return;
+    setTabsState((prev) => {
+      let changed = false;
+      const nextTabs = prev.tabs.map((tab) => {
+        if (!tab.conversationId && !tab.projectId) {
+          changed = true;
+          return { ...tab, projectId: activeProject.id, projectName: activeProject.name };
+        }
+        return tab;
+      });
+      return changed ? { ...prev, tabs: nextTabs } : prev;
+    });
+  }, [activeProject]);
+
+  // 6. Auto-hydrate the active conversation tab whenever it hasn't been hydrated yet.
   useEffect(() => {
     if (!user?.id) return;
-    const url = new URL(window.location.href);
-    const existing = url.searchParams.get("c");
-    if (existing && !convId) {
-      void hydrateConversation(existing);
+    if (activeTab.conversationId && !activeTab.hydrated && !activeTab.hydrating) {
+      void hydrateTab(activeTab.tabId, activeTab.conversationId);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id]);
+  }, [user?.id, activeTab.tabId, activeTab.conversationId, activeTab.hydrated, activeTab.hydrating, hydrateTab]);
 
-  // Live WebSocket stream for deltas, tool activity, approvals, completions, and errors.
+  // 7. Keep browser `?c=` URL synchronized with active tab & support browser Back/Forward.
+  useEffect(() => {
+    if (!user?.id || reconciledUserIdRef.current !== user.id) return;
+    syncUrlConversationParam(activeTab.conversationId, "replace");
+  }, [user?.id, activeTab.tabId, activeTab.conversationId]);
+
+  useEffect(() => {
+    if (!user?.id) return;
+    const onPopState = () => {
+      try {
+        const paramConvId = new URL(window.location.href).searchParams.get("c");
+        if (!paramConvId) {
+          const draft = tabsStateRef.current.tabs.find((t) => !t.conversationId);
+          if (draft) setTabsState((prev) => selectTab(prev, draft.tabId));
+          return;
+        }
+        const existingTab = tabsStateRef.current.tabs.find((t) => t.conversationId === paramConvId);
+        if (existingTab) {
+          setTabsState((prev) => selectTab(prev, existingTab.tabId));
+          return;
+        }
+        const conv = conversations.find((c) => c.id === paramConvId);
+        if (conv) {
+          setTabsState((prev) => openConversationTab(prev, conv, projects).state);
+        }
+      } catch {
+        /* non-fatal */
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [user?.id, conversations, projects]);
+
+  // 8. Live WebSocket subscription: routes EVERY event strictly by `conversation_id` across all open tabs.
   useEffect(() => {
     if (!user?.id) return;
     wsClient.connect(user.id);
-    const unsub = wsClient.subscribe((msg: Record<string, any>) => {
-      const forThisConv = msg?.conversation_id && msg.conversation_id === convRef.current;
-      if (!forThisConv) return;
+    const unsub = wsClient.subscribe((msg: Record<string, unknown>) => {
+      const convId = typeof msg?.conversation_id === "string" ? msg.conversation_id : null;
+      if (!convId) return;
 
-      if (msg.type === "agent_delta") {
-        streamRef.current += msg.delta || "";
-        const text = streamRef.current;
-        setMessages((prev) => [
-          ...prev.filter((m) => m.id !== "pending"),
-          { id: "pending", role: "assistant", content: text, pending: false },
-        ]);
-      } else if (msg.type === "approval_request") {
-        setApproval({ approval_id: msg.approval_id, proposal: msg.proposal });
-        setCurrentActivity("Waiting for your approval…");
-      } else if (msg.type === "agent_event") {
-        if (msg.event_type === "tool_call") {
-          const label = toolLabel(msg.tool, msg.arguments);
-          setCurrentActivity(label);
-          setActivityOpen(true);
-          setActivityLog((prev) => [
-            ...prev.map((item) => (item.status === "running" ? { ...item, status: "done" as const } : item)),
-            { id: `ev-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, tool: msg.tool, label, status: "running" },
-          ]);
-        } else if (msg.event_type === "completion") {
-          setCurrentActivity(null);
-          setApproval(null);
-          setCancelling(false);
-          setSending(false);
-          setActivityLog((prev) => prev.map((item) => (item.status === "running" ? { ...item, status: "done" as const } : item)));
-          if (msg.content) {
-            const messageId = String(msg.message_id || `done-${Date.now()}`);
-            setMessages((prev) => {
-              const nextMessage: ChatMsg = { id: messageId, role: "assistant", content: msg.content };
-              const existingIndex = prev.findIndex((item) => item.id === messageId);
-              if (existingIndex >= 0) {
-                return prev.map((item, index) => index === existingIndex ? nextMessage : item);
-              }
-              return [...prev.filter((item) => item.id !== "pending"), nextMessage];
-            });
-          }
-          if (convRef.current) {
-            api.getConversationRun(convRef.current).then(setRunRecord).catch(() => {});
-          }
-        } else if (msg.event_type === "error") {
-          setCurrentActivity(null);
-          setApproval(null);
-          setCancelling(false);
-          setSending(false);
-          setActivityLog((prev) => prev.map((item) => (item.status === "running" ? { ...item, status: "error" as const } : item)));
-          setError(msg.content || "The agent run failed.");
-          setMessages((prev) => prev.filter((m) => m.id !== "pending"));
-        }
+      setTabsState((prev) => applyWsEventToTabs(prev, msg));
+
+      if (msg.type === "agent_event" && msg.event_type === "completion") {
+        api
+          .getConversationRun(convId)
+          .then((run) => {
+            setTabsState((prev) =>
+              updateTabByConversationId(prev, convId, (tab) => ({ ...tab, runRecord: run }))
+            );
+          })
+          .catch(() => {});
+        void loadConversations();
       }
     });
     return () => {
       unsub();
     };
-  }, [user?.id]);
+  }, [user?.id, loadConversations]);
+
+  // Global keyboard shortcuts for multi-tab management (Alt+T new tab, Alt+W close tab).
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        if (e.key.toLowerCase() === "t") {
+          e.preventDefault();
+          const res = openNewDraftTab(tabsStateRef.current, getDefaultDraftContext());
+          setTabsState(res.state);
+          if (res.tab) {
+            syncUrlConversationParam(null, "push");
+            requestAnimationFrame(() => textareaRef.current?.focus());
+          }
+        } else if (e.key.toLowerCase() === "w") {
+          e.preventDefault();
+          const current = getActiveTab(tabsStateRef.current);
+          const next = closeTab(tabsStateRef.current, current.tabId, getDefaultDraftContext());
+          setTabsState(next);
+          syncUrlConversationParam(getActiveTab(next).conversationId, "replace");
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [getDefaultDraftContext]);
 
   useEffect(() => {
     if (!mobileSessionsOpen) return;
@@ -570,107 +705,205 @@ export default function AgentStudioPage() {
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
-  }, [messages, approval, activityLog.length]);
+  }, [activeTab.tabId, activeTab.messages.length, activeTab.approval?.approval_id, activeTab.activityLog.length]);
 
-  const startNewSession = () => {
-    if (sending) return;
-    convRef.current = null;
-    streamRef.current = "";
-    setConvId(null);
-    setMessages([]);
-    setActivityLog([]);
-    setRunRecord(null);
-    setApproval(null);
-    setCurrentActivity(null);
-    setError(null);
+  // --- Tab actions ---
+  const handleSelectTab = (tabId: string) => {
+    const target = tabsStateRef.current.tabs.find((t) => t.tabId === tabId);
+    setTabsState((prev) => selectTab(prev, tabId));
+    if (target) {
+      syncUrlConversationParam(target.conversationId, "push");
+    }
+  };
+
+  const handleNewTab = () => {
+    const res = openNewDraftTab(tabsStateRef.current, getDefaultDraftContext());
+    setTabsState(res.state);
     setMobileSessionsOpen(false);
-    try {
-      const url = new URL(window.location.href);
-      url.searchParams.delete("c");
-      window.history.replaceState(null, "", url.toString());
-    } catch {
-      /* non-fatal */
-    }
-    textareaRef.current?.focus();
-  };
-
-  const decideApproval = (approvalId: string, approved: boolean) => {
-    wsClient.send({ type: "approval_decision", approval_id: approvalId, approved });
-    setApproval((cur) => (cur?.approval_id === approvalId ? null : cur));
-    setCurrentActivity(approved ? "Applying approved change…" : "Change rejected — adapting plan…");
-  };
-
-  const handleResume = async () => {
-    const id = convRef.current;
-    if (!id || sending) return;
-    setError(null);
-    setSending(true);
-    setCurrentActivity("Inspecting saved work before resuming…");
-    try {
-      await api.resumeConversation(id);
-      await hydrateConversation(id);
-    } catch (err: unknown) {
-      setSending(false);
-      setCurrentActivity(null);
-      setError(err instanceof Error ? err.message : "Could not resume this task.");
+    if (res.tab) {
+      syncUrlConversationParam(null, "push");
+      requestAnimationFrame(() => textareaRef.current?.focus());
     }
   };
 
-  const handleCancel = () => {
-    const id = convRef.current;
-    if (!id) return;
-    wsClient.send({ type: "cancel", conversation_id: id });
-    setCancelling(true);
-    setApproval(null);
-    setCurrentActivity("Stopping at next safe boundary…");
+  const handleCloseTab = (tabId: string) => {
+    const next = closeTab(tabsStateRef.current, tabId, getDefaultDraftContext());
+    setTabsState(next);
+    syncUrlConversationParam(getActiveTab(next).conversationId, "replace");
   };
 
-  const ensureConversation = async (firstPrompt: string): Promise<string> => {
-    if (convId) return convId;
-    const shortTitle = firstPrompt.trim().slice(0, 64) || "Agent Studio task";
-    const projectId = window.localStorage.getItem("forge.fullstack.projectId") || undefined;
-    const conv = await api.createConversation({
-      project_id: projectId,
-      title: shortTitle,
-      agent_type: mode === "plan_only" ? "planner" : mode === "review" ? "reviewer" : "engineer",
+  const handleOpenHistoryConversation = (conv: Conversation) => {
+    setMobileSessionsOpen(false);
+    const res = openConversationTab(tabsStateRef.current, conv, projects);
+    setTabsState(res.state);
+    if (res.tab) {
+      syncUrlConversationParam(conv.id, "push");
+      if (!res.tab.hydrated && !res.tab.hydrating) {
+        void hydrateTab(res.tab.tabId, conv.id);
+      }
+    }
+  };
+
+  const decideApproval = (tabId: string, conversationId: string | null, approvalId: string, approved: boolean) => {
+    wsClient.send({
+      type: "approval_decision",
+      approval_id: approvalId,
+      conversation_id: conversationId || undefined,
+      approved,
     });
-    setConvId(conv.id);
-    setConversations((prev) => [conv, ...prev.filter((c) => c.id !== conv.id)]);
-    try {
-      const url = new URL(window.location.href);
-      url.searchParams.set("c", conv.id);
-      window.history.replaceState(null, "", url.toString());
-    } catch {
-      /* non-fatal */
-    }
-    return conv.id;
+    setTabsState((prev) =>
+      updateTab(prev, tabId, (tab) => ({
+        ...tab,
+        approval: tab.approval?.approval_id === approvalId ? null : tab.approval,
+        currentActivity: approved ? "Applying approved change…" : "Change rejected — adapting plan…",
+      }))
+    );
   };
 
-  const waitForReply = async (id: string, baseline: number) => {
-    for (let i = 0; i < 80; i++) {
-      await new Promise((r) => setTimeout(r, 1500));
-      if (convRef.current !== id) return true;
+  const handleResume = async (tabId: string, conversationId: string | null) => {
+    if (!conversationId) return;
+    const snapshot = tabsStateRef.current.tabs.find((t) => t.tabId === tabId);
+    if (!snapshot || snapshot.runStatus === "running") return;
+
+    setTabsState((prev) =>
+      updateTab(prev, tabId, (tab) => ({
+        ...tab,
+        error: null,
+        runStatus: "running",
+        currentActivity: "Inspecting saved work before resuming…",
+      }))
+    );
+
+    try {
+      await api.resumeConversation(conversationId);
+      await hydrateTab(tabId, conversationId);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Could not resume this task.";
+      setTabsState((prev) =>
+        updateTab(prev, tabId, (tab) => ({
+          ...tab,
+          runStatus: "failed",
+          currentActivity: null,
+          error: msg,
+        }))
+      );
+    }
+  };
+
+  const handleCancel = (tabId: string, conversationId: string | null) => {
+    if (!conversationId) return;
+    wsClient.send({ type: "cancel", conversation_id: conversationId });
+    setTabsState((prev) =>
+      updateTab(prev, tabId, (tab) => ({
+        ...tab,
+        cancelling: true,
+        approval: null,
+        currentActivity: "Stopping at next safe boundary…",
+      }))
+    );
+  };
+
+  // Fallback poller bound strictly to (targetTabId, targetConvId) — never touches other tabs or closed tabs.
+  const waitForReply = async (targetTabId: string, targetConvId: string, baseline: number): Promise<boolean> => {
+    // Poll every 1.5s for the first 2 minutes, then every 5s for up to 10 more minutes
+    // so slow local CPU models stay visibly running (with Stop available) instead of desyncing.
+    for (let i = 0; i < 200; i++) {
+      const delayMs = i < 80 ? 1500 : 5000;
+      await new Promise((r) => setTimeout(r, delayMs));
+      const currentTab = tabsStateRef.current.tabs.find((t) => t.tabId === targetTabId);
+      // Tab was closed or already transitioned off running via WebSocket completion/error.
+      if (!currentTab || currentTab.conversationId !== targetConvId) return true;
+      if (currentTab.runStatus !== "running") return true;
+
+      if (i === 80) {
+        setTabsState((prev) =>
+          updateTab(prev, targetTabId, (tab) => {
+            if (tab.conversationId !== targetConvId || tab.runStatus !== "running" || tab.approval) return tab;
+            return {
+              ...tab,
+              currentActivity: "Still running in the background (you can switch tabs or press Stop)…",
+            };
+          })
+        );
+      }
+
       try {
-        const msgs = await api.getMessages(id);
+        const [msgs, run] = await Promise.all([
+          api.getMessages(targetConvId),
+          i % 4 === 0 || i >= 80 ? api.getConversationRun(targetConvId).catch(() => null) : Promise.resolve(null),
+        ]);
         const replies = msgs.filter((m: Message) => {
           const r = String(m.role).toLowerCase();
           return r === "assistant" || r === "system";
         });
         if (replies.length > baseline) {
           const latest = replies[replies.length - 1];
-          setMessages((prev) => {
-            const nextMessage: ChatMsg = {
-              id: latest.id,
-              role: String(latest.role).toLowerCase() === "system" ? "system" : "assistant",
-              content: latest.content,
-            };
-            const existingIndex = prev.findIndex((item) => item.id === latest.id);
-            if (existingIndex >= 0) {
-              return prev.map((item, index) => index === existingIndex ? nextMessage : item);
-            }
-            return [...prev.filter((item) => item.id !== "pending"), nextMessage];
-          });
-          api.getConversationRun(id).then(setRunRecord).catch(() => {});
+          const finalRun = run ?? (await api.getConversationRun(targetConvId).catch(() => null));
+          setTabsState((prev) =>
+            updateTab(prev, targetTabId, (tab) => {
+              if (tab.conversationId !== targetConvId) return tab;
+              const nextMessage: StudioChatMsg = {
+                id: latest.id,
+                role: String(latest.role).toLowerCase() === "system" ? "system" : "assistant",
+                content: latest.content,
+              };
+              const existingIdx = tab.messages.findIndex((item) => item.id === latest.id);
+              const nextMessages =
+                existingIdx >= 0
+                  ? tab.messages.map((item, idx) => (idx === existingIdx ? nextMessage : item))
+                  : [...tab.messages.filter((item) => item.id !== "pending"), nextMessage];
+              return {
+                ...tab,
+                messages: nextMessages,
+                runRecord: finalRun ?? tab.runRecord,
+                runStatus: finalRun?.status === "CANCELLED" ? "cancelled" : finalRun?.status === "FAILED" ? "failed" : "completed",
+                streamingText: "",
+                currentActivity: null,
+                approval: null,
+                cancelling: false,
+                activityLog: tab.activityLog.map((item) =>
+                  item.status === "running" ? { ...item, status: "done" as const } : item
+                ),
+              };
+            })
+          );
+          return true;
+        }
+        // Surface any live pending approval discovered via run polling if WS missed it
+        if (run?.pending_approval?.approval_id && run.pending_approval.proposal) {
+          setTabsState((prev) =>
+            updateTab(prev, targetTabId, (tab) => {
+              if (tab.conversationId !== targetConvId || tab.approval) return tab;
+              return {
+                ...tab,
+                approval: {
+                  approval_id: run.pending_approval!.approval_id,
+                  conversation_id: run.pending_approval!.conversation_id,
+                  proposal: run.pending_approval!.proposal as StudioApproval["proposal"],
+                },
+                currentActivity: "Waiting for your approval…",
+              };
+            })
+          );
+        }
+        // If backend run became stale or terminal without a new message, stop polling cleanly
+        if (run && (run.resume_available || (run.status && run.status !== "RUNNING"))) {
+          setTabsState((prev) =>
+            updateTab(prev, targetTabId, (tab) => {
+              if (tab.conversationId !== targetConvId) return tab;
+              return {
+                ...tab,
+                runRecord: run,
+                runStatus: run.status === "CANCELLED" ? "cancelled" : run.status === "FAILED" ? "failed" : "idle",
+                currentActivity: null,
+                cancelling: false,
+                error: run.resume_available
+                  ? "This task was interrupted or stopped making progress. Resume will inspect the current project and require approval before any changes."
+                  : run.error || tab.error,
+                messages: tab.messages.filter((m) => m.id !== "pending"),
+              };
+            })
+          );
           return true;
         }
       } catch {
@@ -681,99 +914,124 @@ export default function AgentStudioPage() {
   };
 
   const handleSend = async () => {
-    const text = prompt.trim();
-    if (!text || sending || !canSubmitTask) return;
+    const targetTab = getActiveTab(tabsStateRef.current);
+    const targetTabId = targetTab.tabId;
+    const text = targetTab.draftText.trim();
+    if (!text || targetTab.runStatus === "running" || !canSubmitTask) return;
 
-    setError(null);
-    setSending(true);
-    setPrompt("");
-    setActivityLog([]);
-    setActivityOpen(true);
-    setCurrentActivity("Planning task…");
+    const boundProjectId = targetTab.projectId || activeProject?.id || undefined;
+    const boundProject = boundProjectId ? projects.find((p) => p.id === boundProjectId) || null : null;
+    const boundIsFullStack = boundProject
+      ? normalizeProjectSettingsForUI(boundProject.settings).is_fullstack
+      : false;
+    const boundWorkMode: StudioWorkMode | undefined = boundIsFullStack ? targetTab.workMode : undefined;
+    const boundAgentMode = targetTab.agentMode;
+    const boundModelId = targetTab.modelId || undefined;
 
-    const userMsg: ChatMsg = { id: `u-${Date.now()}`, role: "user", content: text };
-    streamRef.current = "";
-    setMessages((prev) => [...prev, userMsg, { id: "pending", role: "assistant", content: "", pending: true }]);
+    const userMsg: StudioChatMsg = { id: `u-${Date.now()}`, role: "user", content: text };
+
+    setTabsState((prev) =>
+      updateTab(prev, targetTabId, (tab) => ({
+        ...tab,
+        error: null,
+        runStatus: "running",
+        draftText: "",
+        streamingText: "",
+        activityLog: [],
+        activityOpen: true,
+        currentActivity: "Planning task…",
+        approval: null,
+        cancelling: false,
+        messages: [...tab.messages, userMsg, { id: "pending", role: "assistant", content: "", pending: true }],
+      }))
+    );
 
     try {
-      const id = await ensureConversation(text);
-      convRef.current = id;
-      const existing = await api.getMessages(id).catch(() => [] as Message[]);
+      let convId = targetTab.conversationId;
+      if (!convId) {
+        const shortTitle = text.slice(0, 64) || "Agent Studio task";
+        const conv = await api.createConversation({
+          project_id: boundProjectId,
+          title: shortTitle,
+          model_id: boundModelId,
+          agent_type: agentModeToApiType(boundAgentMode),
+          work_mode: boundWorkMode,
+        });
+        convId = conv.id;
+        setConversations((prev) => [conv, ...prev.filter((c) => c.id !== conv.id)]);
+        // Attach authoritative API conversation (including server title) strictly to targetTabId.
+        setTabsState((prev) => attachConversationToTab(prev, targetTabId, conv, projects));
+        if (tabsStateRef.current.activeTabId === targetTabId) {
+          syncUrlConversationParam(conv.id, "replace");
+        }
+      }
+
+      const existing = await api.getMessages(convId).catch(() => [] as Message[]);
       const baseline = existing.filter((m: Message) => {
         const r = String(m.role).toLowerCase();
         return r === "assistant" || r === "system";
       }).length;
-      await api.sendMessage(id, { content: text, role: "user" });
-      const got = await waitForReply(id, baseline);
+
+      await api.sendMessage(convId, {
+        content: text,
+        role: "user",
+        work_mode: boundWorkMode,
+        model_override: boundModelId,
+      });
+
+      const got = await waitForReply(targetTabId, convId, baseline);
       if (!got) {
-        setMessages((prev) => [
-          ...prev.filter((m) => m.id !== "pending"),
-          {
-            id: `t-${Date.now()}`,
-            role: "system",
-            content:
-              "This task is still running in the background. Live updates will appear here when it completes, or refresh the session to check status.",
-          },
-        ]);
+        const latestRun = await api.getConversationRun(convId).catch(() => null);
+        const stillRunning = Boolean(latestRun && latestRun.status === "RUNNING" && !latestRun.resume_available);
+        setTabsState((prev) =>
+          updateTab(prev, targetTabId, (tab) => {
+            if (tab.conversationId !== convId || tab.runStatus !== "running") return tab;
+            if (stillRunning) {
+              return {
+                ...tab,
+                runRecord: latestRun ?? tab.runRecord,
+                currentActivity: "Still running in the background — live updates will appear here or press Stop.",
+              };
+            }
+            return {
+              ...tab,
+              runRecord: latestRun ?? tab.runRecord,
+              runStatus: "idle",
+              currentActivity: null,
+              cancelling: false,
+              messages: [
+                ...tab.messages.filter((m) => m.id !== "pending"),
+                {
+                  id: `t-${Date.now()}`,
+                  role: "system",
+                  content:
+                    "This task is still running in the background. Live updates will appear here when it completes, or refresh the session to check status.",
+                },
+              ],
+            };
+          })
+        );
       }
     } catch (err: unknown) {
-      setMessages((prev) => prev.filter((m) => m.id !== "pending"));
-      setError(
+      const errMsg =
         err instanceof Error
           ? err.message
-          : "Could not start the task. Verify the backend, local agent, and model provider are ready."
+          : "Could not start the task. Verify the backend, local agent, and model provider are ready.";
+      setTabsState((prev) =>
+        updateTab(prev, targetTabId, (tab) => ({
+          ...tab,
+          runStatus: "failed",
+          streamingText: "",
+          currentActivity: null,
+          cancelling: false,
+          messages: tab.messages.filter((m) => m.id !== "pending"),
+          error: errMsg,
+        }))
       );
     } finally {
-      setSending(false);
-      setCurrentActivity(null);
-      setCancelling(false);
-      textareaRef.current?.focus();
-    }
-  };
-
-  const handleAddFolder = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAddFolderError(null);
-    const trimmedPath = newFolderPath.trim();
-    if (!trimmedPath) {
-      setAddFolderError("Enter the full local folder path on your paired machine.");
-      return;
-    }
-    const targetDevice = activeDevice || devices.find((d) => d.status !== "REVOKED");
-    if (!targetDevice) {
-      setAddFolderError("Connect a local agent first so FORGE knows which machine owns this folder.");
-      return;
-    }
-    const derivedName =
-      newFolderName.trim() ||
-      trimmedPath.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ||
-      "Project";
-    setAddingFolder(true);
-    try {
-      const ws = await createWorkspace({
-        device_id: targetDevice.id,
-        name: derivedName,
-        root_path: trimmedPath,
-      });
-      addToast("success", `Active workspace set to "${ws.name}".`);
-      setNewFolderName("");
-      setNewFolderPath("");
-      setShowAddFolder(false);
-      setFolderMenuOpen(false);
-    } catch (err: unknown) {
-      setAddFolderError(err instanceof Error ? err.message : "Could not add workspace folder.");
-    } finally {
-      setAddingFolder(false);
-    }
-  };
-
-  const handleSelectWorkspace = async (ws: (typeof workspaces)[number]) => {
-    setFolderMenuOpen(false);
-    try {
-      await activateWorkspace(ws);
-      addToast("info", `Switched workspace to "${ws.name}".`);
-    } catch (err: unknown) {
-      addToast("error", err instanceof Error ? err.message : "Could not switch workspace.");
+      if (tabsStateRef.current.activeTabId === targetTabId) {
+        textareaRef.current?.focus();
+      }
     }
   };
 
@@ -784,6 +1042,20 @@ export default function AgentStudioPage() {
     }
   };
 
+  // Map open tabs by conversationId for History badges
+  const openTabByConvId = useMemo(() => {
+    const map = new Map<string, (typeof tabsState.tabs)[number]>();
+    for (const t of tabsState.tabs) {
+      if (t.conversationId) map.set(t.conversationId, t);
+    }
+    return map;
+  }, [tabsState.tabs]);
+
+  const activeProjects = useMemo(
+    () => projects.filter((p) => p.status !== "ARCHIVED"),
+    [projects]
+  );
+
   const renderSessionsList = () => (
     <div className="flex h-full flex-col">
       <div className="p-3 border-b border-border/80 flex items-center justify-between gap-2">
@@ -791,8 +1063,7 @@ export default function AgentStudioPage() {
           type="button"
           variant="secondary"
           size="sm"
-          onClick={startNewSession}
-          disabled={sending}
+          onClick={handleNewTab}
           className="flex-1 justify-start"
         >
           <Plus className="h-3.5 w-3.5 text-ember-hot" />
@@ -813,7 +1084,7 @@ export default function AgentStudioPage() {
       <div className="flex-1 overflow-y-auto p-2 space-y-1">
         {loadingConversations ? (
           <div className="flex items-center gap-2 px-2.5 py-4 text-xs text-slate-400">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
             Loading sessions…
           </div>
         ) : conversationsError ? (
@@ -833,24 +1104,33 @@ export default function AgentStudioPage() {
           </p>
         ) : (
           conversations.map((c) => {
-            const active = c.id === convId;
+            const isActiveConv = c.id === activeTab.conversationId;
+            const openTab = openTabByConvId.get(c.id);
+            const isRunning = openTab?.runStatus === "running";
+            const needsApproval = Boolean(openTab?.approval);
             return (
               <button
                 key={c.id}
                 type="button"
-                onClick={() => {
-                  setMobileSessionsOpen(false);
-                  void hydrateConversation(c.id);
-                }}
+                onClick={() => handleOpenHistoryConversation(c)}
                 className={`w-full text-left rounded-lg px-2.5 py-2 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60 ${
-                  active
+                  isActiveConv
                     ? "bg-surface-elevated text-white border border-border-strong"
                     : "text-slate-400 hover:text-slate-200 hover:bg-surface-elevated/60 border border-transparent"
                 }`}
               >
                 <div className="flex items-center gap-2">
-                  <MessageSquare className={`h-3.5 w-3.5 shrink-0 ${active ? "text-ember-hot" : "text-slate-500"}`} />
+                  {needsApproval ? (
+                    <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-ember-hot" aria-label="Approval required" />
+                  ) : isRunning ? (
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 text-ember-hot animate-spin motion-reduce:animate-none" aria-label="Running" />
+                  ) : (
+                    <MessageSquare className={`h-3.5 w-3.5 shrink-0 ${isActiveConv ? "text-ember-hot" : "text-slate-500"}`} />
+                  )}
                   <span className="text-xs font-medium truncate flex-1">{c.title || "Untitled task"}</span>
+                  {openTab && !isActiveConv && (
+                    <span className="h-1.5 w-1.5 rounded-full bg-ember/70 shrink-0" title="Open in a tab" />
+                  )}
                 </div>
                 {c.updated_at && (
                   <p className="mt-0.5 pl-5.5 text-[11px] text-slate-500">{formatRelativeDate(c.updated_at)}</p>
@@ -890,615 +1170,744 @@ export default function AgentStudioPage() {
 
       {/* Main Agent Workspace */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Compact Workspace & Mode Control Bar */}
-        <div className="shrink-0 border-b border-border bg-surface/50 px-4 py-2.5 sm:px-6 flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2 min-w-0">
-            <button
-              type="button"
-              onClick={() => setMobileSessionsOpen(true)}
-              aria-label="Open task history"
-              className="lg:hidden inline-flex items-center gap-1.5 h-8 rounded-lg border border-border bg-surface-elevated px-2.5 text-xs font-medium text-slate-200 hover:border-border-strong"
-            >
-              <History className="h-3.5 w-3.5 text-slate-400" />
-              <span>History</span>
-            </button>
+        {/* Multi-Tab Strip — integrated directly below app shell and above workspace toolbar */}
+        <StudioTabStrip
+          tabs={tabsState.tabs}
+          activeTabId={tabsState.activeTabId}
+          projects={projects}
+          limitWarning={tabsState.limitWarning}
+          onSelectTab={handleSelectTab}
+          onCloseTab={handleCloseTab}
+          onNewTab={handleNewTab}
+          onDismissLimitWarning={() =>
+            setTabsState((prev) => (prev.limitWarning ? { ...prev, limitWarning: null } : prev))
+          }
+        />
 
-            {/* Workspace selector */}
-            <div className="relative">
+        {/* Compact Workspace & Mode Control Bar (bound to the active tab) */}
+        <div
+          id="studio-tabpanel"
+          role="tabpanel"
+          aria-labelledby={`studio-tab-${activeTab.tabId}`}
+          className="flex min-h-0 flex-1 flex-col overflow-hidden"
+        >
+          <div className="shrink-0 border-b border-border bg-surface/50 px-4 py-2.5 sm:px-6 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
               <button
                 type="button"
-                onClick={() => setFolderMenuOpen((v) => !v)}
-                aria-expanded={folderMenuOpen}
-                aria-haspopup="menu"
-                className={`inline-flex items-center gap-2 h-8 rounded-lg border px-2.5 text-xs font-medium transition cursor-pointer max-w-[240px] sm:max-w-[300px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60 ${
-                  activeWorkspace
-                    ? "border-border-strong bg-surface-elevated text-slate-100 hover:border-ember/40"
-                    : "border-amber-500/35 bg-amber-500/10 text-amber-200 hover:bg-amber-500/15"
-                }`}
+                onClick={() => setMobileSessionsOpen(true)}
+                aria-label="Open task history"
+                className="lg:hidden inline-flex items-center gap-1.5 h-8 rounded-lg border border-border bg-surface-elevated px-2.5 text-xs font-medium text-slate-200 hover:border-border-strong"
               >
-                <FolderOpen className={`h-3.5 w-3.5 shrink-0 ${activeWorkspace ? "text-ember-hot" : "text-amber-300"}`} />
-                <span className="truncate">{activeWorkspace ? activeWorkspace.name : "Select project folder"}</span>
-                <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                <History className="h-3.5 w-3.5 text-slate-400" />
+                <span>History</span>
               </button>
 
-              {folderMenuOpen && (
-                <>
-                  <div className="fixed inset-0 z-20" onClick={() => setFolderMenuOpen(false)} />
-                  <div className="absolute left-0 mt-1.5 z-30 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-border-strong bg-surface-elevated shadow-2xl p-2 space-y-1.5">
-                    <div className="flex items-center justify-between px-2 py-1">
-                      <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
-                        Project folder
-                      </span>
-                      <Link
-                        href="/workspace"
-                        className="text-xs text-iris-bright hover:underline"
-                        onClick={() => setFolderMenuOpen(false)}
-                      >
-                        Browse files
-                      </Link>
-                    </div>
-
-                    {workspaces.length === 0 ? (
-                      <p className="px-2 py-2 text-xs text-slate-400">
-                        No folders registered yet. Add a local folder below.
-                      </p>
-                    ) : (
-                      <div className="max-h-48 overflow-y-auto space-y-1">
-                        {workspaces.map((ws) => {
-                          const isCurrent = activeWorkspace?.id === ws.id;
-                          return (
-                            <button
-                              key={ws.id}
-                              type="button"
-                              onClick={() => void handleSelectWorkspace(ws)}
-                              className={`w-full text-left rounded-lg px-2.5 py-2 transition cursor-pointer ${
-                                isCurrent ? "bg-ember/12 border border-ember/25" : "hover:bg-surface border border-transparent"
-                              }`}
-                            >
-                              <div className="flex items-center gap-2">
-                                <FolderOpen
-                                  className={`h-3.5 w-3.5 shrink-0 ${isCurrent ? "text-ember-hot" : "text-slate-400"}`}
-                                />
-                                <span className="text-xs font-medium text-slate-100 truncate flex-1">{ws.name}</span>
-                                {isCurrent && <Check className="h-3.5 w-3.5 text-ember-hot shrink-0" />}
-                              </div>
-                              <p className="text-[11px] font-mono text-slate-400 truncate pl-5.5 mt-0.5">
-                                {ws.root_path}
-                              </p>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    <div className="border-t border-border pt-1.5">
-                      {!showAddFolder ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setShowAddFolder(true);
-                            setAddFolderError(null);
-                          }}
-                          className="flex items-center gap-2 w-full rounded-lg px-2.5 py-2 text-xs font-medium text-ember-hot hover:bg-surface transition cursor-pointer"
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                          Add project folder…
-                        </button>
-                      ) : (
-                        <form onSubmit={handleAddFolder} className="space-y-2 p-1.5">
-                          <input
-                            type="text"
-                            value={newFolderPath}
-                            onChange={(e) => setNewFolderPath(e.target.value)}
-                            placeholder="D:\projects\my-app"
-                            aria-label="Local folder path"
-                            className="w-full rounded-lg border border-border bg-black/35 px-2.5 py-1.5 text-xs font-mono text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-ember/60"
-                          />
-                          <input
-                            type="text"
-                            value={newFolderName}
-                            onChange={(e) => setNewFolderName(e.target.value)}
-                            placeholder="Label (optional)"
-                            aria-label="Workspace label"
-                            className="w-full rounded-lg border border-border bg-black/35 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-ember/60"
-                          />
-                          {addFolderError && <p className="text-xs text-rose-300">{addFolderError}</p>}
-                          <div className="flex items-center justify-end gap-1.5">
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => {
-                                setShowAddFolder(false);
-                                setAddFolderError(null);
-                              }}
-                            >
-                              Cancel
-                            </Button>
-                            <Button type="submit" size="sm" disabled={addingFolder}>
-                              {addingFolder ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Add folder"}
-                            </Button>
-                          </div>
-                        </form>
-                      )}
-                    </div>
-                  </div>
-                </>
-              )}
-            </div>
-          </div>
-
-          <Link
-            href="/full-stack"
-            title={fullStackProject ? `Using ${fullStackProject.name}` : "Choose a Full Stack project"}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-2.5 text-xs text-slate-300 hover:border-ember/40 hover:text-white"
-          >
-            <Blocks className="h-3.5 w-3.5 text-ember-hot" />
-            <span className="max-w-32 truncate">{fullStackProject ? fullStackProject.name : "Full Stack project"}</span>
-          </Link>
-
-          {/* Mode Segmented Control */}
-          <div
-            role="group"
-            aria-label="Agent execution mode"
-            className="inline-flex items-center rounded-lg border border-border bg-background/70 p-0.5"
-          >
-            {MODES.map((m) => {
-              const selected = mode === m.id;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => setMode(m.id)}
-                  title={m.hint}
-                  className={`px-2.5 py-1 rounded-md text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60 ${
-                    selected
-                      ? "bg-surface-elevated text-white shadow-xs"
-                      : "text-slate-400 hover:text-slate-200"
-                  }`}
-                >
-                  {m.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Scrollable Workspace Content */}
-        <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
-          <div className="mx-auto w-full max-w-3xl space-y-5">
-            {/* Store / API Load Error Banner */}
-            {storeError && (
-              <div
-                role="alert"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200"
-              >
-                <div className="flex items-start gap-2.5">
-                  <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-rose-400" />
-                  <div>
-                    <p className="font-medium text-rose-100">Could not load workspace state</p>
-                    <p className="text-xs text-rose-200/80 mt-0.5">{storeError}</p>
-                  </div>
-                </div>
-                <Button type="button" size="sm" variant="outline" onClick={() => void refreshAll()}>
-                  <RotateCw className="h-3.5 w-3.5" /> Retry
-                </Button>
-              </div>
-            )}
-
-            {/* Contextual Prerequisite Setup Card — shown whenever a required step is missing */}
-            {storesLoaded && missingPrereqs.length > 0 && (
-              <section
-                aria-label="Workspace setup checklist"
-                className="rounded-2xl border border-border-strong bg-surface/90 p-5 space-y-4"
-              >
-                <div className="space-y-1">
-                  <h2 className="text-base font-semibold text-white">Finish setup to run coding tasks</h2>
-                  <p className="text-sm text-slate-400">
-                    Complete the remaining {missingPrereqs.length === 1 ? "step" : `${missingPrereqs.length} steps`}{" "}
-                    so FORGE AI can inspect your files, propose diffs, and run tests safely.
-                  </p>
-                </div>
-
-                <div className="space-y-2.5">
-                  {/* Step 1: Local Agent */}
-                  <div
-                    className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5 ${
-                      agentConnected
-                        ? "border-emerald-500/25 bg-emerald-500/[0.04]"
-                        : "border-border bg-background/50"
-                    }`}
-                  >
-                    <div className="flex items-start gap-3 min-w-0">
-                      {agentConnected ? (
-                        <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
-                      ) : (
-                        <Circle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
-                      )}
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium text-slate-100">1. Connect your local agent</p>
-                        <p className="text-xs text-slate-400 mt-0.5">
-                          {agentConnected
-                            ? `Connected to ${activeDevice?.name}.`
-                            : hasPairedOfflineDevice
-                              ? `"${activeDevice?.name}" is paired but not running. Start the local agent on your machine.`
-                              : "Pair your machine so FORGE AI can read files and run commands inside approved folders."}
-                        </p>
-                      </div>
-                    </div>
-                    {!agentConnected && (
-                      <Button type="button" size="sm" variant="primary" onClick={() => setIsPairingDialogOpen(true)}>
-                        <Laptop className="h-3.5 w-3.5" />
-                        {hasPairedOfflineDevice ? "Reconnect agent" : "Connect agent"}
-                      </Button>
-                    )}
-                  </div>
-
-                  {/* Step 2: Project Folder */}
-                  <div
-                    className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5 ${
-                      hasWorkspace
-                        ? "border-emerald-500/25 bg-emerald-500/[0.04]"
-                        : "border-border bg-background/50"
-                    }`}
-                  >
-                    <div className="flex items-start gap-3 min-w-0">
-                      {hasWorkspace ? (
-                        <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
-                      ) : (
-                        <Circle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
-                      )}
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium text-slate-100">2. Choose a project folder</p>
-                        <p className="text-xs text-slate-400 mt-0.5 truncate">
-                          {hasWorkspace
-                            ? `${activeWorkspace?.name} (${activeWorkspace?.root_path})`
-                            : "Select the local repository folder the agent is allowed to inspect and edit."}
-                        </p>
-                      </div>
-                    </div>
-                    {!hasWorkspace && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => {
-                          setFolderMenuOpen(true);
-                          setShowAddFolder(true);
-                        }}
-                      >
-                        <FolderOpen className="h-3.5 w-3.5" />
-                        Choose folder
-                      </Button>
-                    )}
-                  </div>
-
-                  {/* Step 3: Model Provider */}
-                  <div
-                    className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5 ${
-                      hasModelProvider
-                        ? "border-emerald-500/25 bg-emerald-500/[0.04]"
-                        : "border-border bg-background/50"
-                    }`}
-                  >
-                    <div className="flex items-start gap-3 min-w-0">
-                      {hasModelProvider ? (
-                        <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
-                      ) : (
-                        <Circle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
-                      )}
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium text-slate-100">3. Configure a model provider</p>
-                        <p className="text-xs text-slate-400 mt-0.5">
-                          {hasModelProvider
-                            ? `${enabledProviders.map((p) => p.display_name).join(", ")} enabled.`
-                            : "Add your own API key (encrypted server-side) or connect local Ollama."}
-                        </p>
-                      </div>
-                    </div>
-                    {!hasModelProvider && (
-                      <Link href="/models">
-                        <Button type="button" size="sm" variant="secondary">
-                          <Cpu className="h-3.5 w-3.5" />
-                          Configure model
-                        </Button>
-                      </Link>
-                    )}
-                  </div>
-                </div>
-              </section>
-            )}
-
-            {/* Empty State when ready and no messages yet */}
-            {messages.length === 0 && storesLoaded && missingPrereqs.length === 0 && (
-              <div className="py-10 text-center space-y-6">
-                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-ember/12 border border-ember/25 text-ember-hot">
-                  <Sparkles className="h-6 w-6" />
-                </div>
-                <div className="space-y-2">
-                  <h1 className="font-display text-2xl font-semibold text-white">
-                    What should we build in {activeWorkspace?.name}?
-                  </h1>
-                  <p className="text-sm text-slate-400 max-w-lg mx-auto">
-                    Describe a bug, feature, or refactor. FORGE AI inspects relevant files, proposes reviewable diffs, and runs checks with your approval.
-                  </p>
-                </div>
-
-                <div className="grid gap-2.5 sm:grid-cols-2 text-left">
-                  {EXAMPLES.map((ex) => (
-                    <button
-                      key={ex}
-                      type="button"
-                      onClick={() => {
-                        setPrompt(ex);
-                        textareaRef.current?.focus();
+              {/* Per-tab project context */}
+              <div className="flex items-center gap-1.5 min-w-0">
+                {!activeTab.conversationId && activeProjects.length > 1 ? (
+                  <div className="relative inline-flex items-center">
+                    <FolderOpen
+                      className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-ember-hot"
+                      aria-hidden="true"
+                    />
+                    <select
+                      aria-label="Select project for this draft tab"
+                      value={tabProject?.id || ""}
+                      onChange={(e) => {
+                        const nextProj = activeProjects.find((p) => p.id === e.target.value) || null;
+                        setTabsState((prev) =>
+                          updateTab(prev, activeTab.tabId, (tab) => ({
+                            ...tab,
+                            projectId: nextProj?.id ?? null,
+                            projectName: nextProj?.name ?? null,
+                            projectMissing: false,
+                            workMode: "fullstack",
+                          }))
+                        );
                       }}
-                      className="rounded-xl border border-border bg-surface/70 hover:border-ember/40 hover:bg-surface-elevated p-3.5 text-xs leading-5 text-slate-300 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60"
+                      className="h-8 rounded-lg border border-border-strong bg-surface-elevated pl-8 pr-7 text-xs font-medium text-slate-100 hover:border-ember/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60 max-w-[220px] sm:max-w-[260px] truncate cursor-pointer"
                     >
-                      {ex}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Conversation Messages */}
-            {messages.length > 0 && (
-              <div className="space-y-4">
-                {messages.map((m) =>
-                  m.role === "system" ? (
-                    <div
-                      key={m.id}
-                      className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-4 py-2.5 text-xs leading-5 text-amber-200"
-                    >
-                      {m.content}
-                    </div>
-                  ) : (
-                    <div key={m.id} className={`flex gap-3 ${m.role === "user" ? "flex-row-reverse" : ""}`}>
-                      <div
-                        className={`h-8 w-8 shrink-0 rounded-lg flex items-center justify-center ${
-                          m.role === "user"
-                            ? "bg-iris/15 text-iris-bright border border-iris/25"
-                            : "bg-ember/15 text-ember-hot border border-ember/25"
-                        }`}
-                      >
-                        {m.role === "user" ? <User2 className="h-4 w-4" /> : <Bot className="h-4 w-4" />}
-                      </div>
-                      <div
-                        className={`rounded-2xl px-4 py-3 max-w-[85%] ${
-                          m.role === "user"
-                            ? "bg-iris/12 border border-iris/25 text-slate-100 text-sm leading-6"
-                            : "bg-surface border border-border text-slate-200"
-                        }`}
-                      >
-                        {m.pending ? (
-                          <span className="flex items-center gap-2 text-sm text-slate-300">
-                            <Loader2 className="h-4 w-4 animate-spin text-ember-hot" />
-                            <span>{currentActivity || "Working on your request…"}</span>
-                          </span>
-                        ) : m.role === "assistant" ? (
-                          <MarkdownLite text={m.content} />
-                        ) : (
-                          <p className="whitespace-pre-wrap break-words">{m.content}</p>
-                        )}
-                      </div>
-                    </div>
-                  )
-                )}
-              </div>
-            )}
-
-            {/* Visible Task Activity & Modified Files Summary */}
-            {(activityLog.length > 0 ||
-              runRecord?.resume_available ||
-              (runRecord?.modified_files && runRecord.modified_files.length > 0) ||
-              (runRecord?.executed_commands && runRecord.executed_commands.length > 0)) && (
-              <section
-                aria-label="Task activity"
-                className="rounded-xl border border-border bg-surface/75 overflow-hidden"
-              >
-                <button
-                  type="button"
-                  onClick={() => setActivityOpen((v) => !v)}
-                  aria-expanded={activityOpen}
-                  className="w-full flex items-center justify-between px-4 py-2.5 text-xs font-medium text-slate-300 hover:bg-surface-elevated/60 transition cursor-pointer"
-                >
-                  <span className="flex items-center gap-2">
-                    <Wrench className="h-3.5 w-3.5 text-ember-hot" />
-                    <span>
-                      Task activity ({activityLog.length} step{activityLog.length === 1 ? "" : "s"})
-                    </span>
-                    {sending && <Loader2 className="h-3 w-3 animate-spin text-ember-hot" />}
-                  </span>
-                  {activityOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-                </button>
-
-                {activityOpen && (
-                  <div className="border-t border-border/70 px-4 py-3 space-y-3">
-                    {runRecord?.resume_available && (
-                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/25 bg-amber-500/5 px-3 py-2.5">
-                        <p className="text-xs leading-5 text-amber-100">This run needs a safe resume. Forge will inspect the current files and ask again before edits or commands.</p>
-                        <Button type="button" size="sm" onClick={() => void handleResume()} disabled={sending}>
-                          <RotateCw className="h-3.5 w-3.5" /> Resume task
-                        </Button>
-                      </div>
-                    )}
-                    {activityLog.length > 0 && (
-                      <ol className="space-y-1.5">
-                        {activityLog.map((item) => (
-                          <li key={item.id} className="flex items-center gap-2 text-xs text-slate-300">
-                            {item.status === "running" ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin text-ember-hot shrink-0" />
-                            ) : item.status === "error" ? (
-                              <AlertCircle className="h-3.5 w-3.5 text-rose-400 shrink-0" />
-                            ) : (
-                              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                            )}
-                            <span className="font-mono truncate">{item.label}</span>
-                          </li>
-                        ))}
-                      </ol>
-                    )}
-
-                    {runRecord?.modified_files && runRecord.modified_files.length > 0 && (
-                      <div className="pt-2 border-t border-border/60 space-y-1.5">
-                        <p className="text-[11px] font-medium uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                          <FileCode2 className="h-3.5 w-3.5 text-emerald-400" /> Modified files
-                        </p>
-                        <div className="flex flex-wrap gap-1.5">
-                          {runRecord.modified_files.map((f) => (
-                            <Link
-                              key={f}
-                              href="/workspace"
-                              className="rounded-md border border-border bg-background px-2 py-0.5 text-xs font-mono text-slate-200 hover:border-ember/40"
-                            >
-                              {f}
-                            </Link>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {runRecord?.executed_commands && runRecord.executed_commands.length > 0 && (
-                      <div className="pt-2 border-t border-border/60 space-y-1">
-                        <p className="text-[11px] font-medium uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                          <Terminal className="h-3.5 w-3.5 text-iris-bright" /> Commands run (
-                          {runRecord.executed_commands.length})
-                        </p>
-                      </div>
-                    )}
+                      {activeProjects.map((p) => (
+                        <option key={p.id} value={p.id} className="bg-[#0c0c13] text-slate-100">
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
                   </div>
-                )}
-              </section>
-            )}
-
-            {/* Approval Card */}
-            {approval && (
-              <ApprovalCard approval={approval} onDecide={(ok) => decideApproval(approval.approval_id, ok)} />
-            )}
-          </div>
-        </div>
-
-        {/* Sticky Task Composer */}
-        <div className="shrink-0 border-t border-border bg-surface/85 backdrop-blur-md px-4 py-3 sm:px-6">
-          <div className="mx-auto w-full max-w-3xl space-y-2">
-            {error && (
-              <div
-                role="alert"
-                className="flex items-start justify-between gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200"
-              >
-                <div className="flex items-start gap-2">
-                  <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-rose-400" />
-                  <span>{error}</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setError(null)}
-                  aria-label="Dismiss error"
-                  className="text-rose-300 hover:text-white shrink-0"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            )}
-
-            {storesLoaded && !canSubmitTask && !storeError && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/25 bg-amber-500/[0.07] px-3 py-2 text-xs text-amber-200">
-                <span>
-                  Before sending a task, {missingPrereqs.map((p) => p.label).join(", ")}.
-                </span>
-                {missingPrereqs[0]?.id === "agent" ? (
-                  <button
-                    type="button"
-                    onClick={() => setIsPairingDialogOpen(true)}
-                    className="font-semibold text-amber-100 underline underline-offset-2 cursor-pointer"
-                  >
-                    Connect agent
-                  </button>
-                ) : missingPrereqs[0]?.id === "workspace" ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFolderMenuOpen(true);
-                      setShowAddFolder(true);
-                    }}
-                    className="font-semibold text-amber-100 underline underline-offset-2 cursor-pointer"
-                  >
-                    Choose folder
-                  </button>
                 ) : (
-                  <Link href="/models" className="font-semibold text-amber-100 underline underline-offset-2">
-                    Configure model
+                  <Link
+                    href="/projects"
+                    className={`inline-flex items-center gap-2 h-8 rounded-lg border px-2.5 text-xs font-medium transition max-w-[220px] sm:max-w-[280px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60 ${
+                      tabProjectMissing
+                        ? "border-rose-500/35 bg-rose-500/10 text-rose-200"
+                        : tabProjectName
+                          ? "border-border-strong bg-surface-elevated text-slate-100 hover:border-ember/40"
+                          : "border-amber-500/35 bg-amber-500/10 text-amber-200 hover:bg-amber-500/15"
+                    }`}
+                    title={tabRootPath || "Choose a project"}
+                  >
+                    <FolderOpen
+                      className={`h-3.5 w-3.5 shrink-0 ${
+                        tabProjectMissing
+                          ? "text-rose-400"
+                          : tabProjectName
+                            ? "text-ember-hot"
+                            : "text-amber-300"
+                      }`}
+                    />
+                    <span className="truncate">
+                      {tabProjectMissing
+                        ? `${tabProjectName || "Project"} (unavailable)`
+                        : tabProjectName || "Choose a project"}
+                    </span>
+                  </Link>
+                )}
+
+                {tabProject && (
+                  <Link
+                    href={`/projects/${tabProject.id}`}
+                    className="hidden sm:inline-flex items-center h-8 rounded-lg border border-border px-2 text-xs text-slate-400 hover:text-white hover:border-border-strong transition"
+                    title="Open project details, repository map, memory, and Full Stack settings"
+                  >
+                    Details
                   </Link>
                 )}
               </div>
-            )}
 
-            <div
-              className={`flex items-end gap-2 rounded-xl border bg-background/80 p-2 transition ${
-                canSubmitTask
-                  ? "border-border-strong focus-within:border-ember/60 focus-within:ring-2 focus-within:ring-ember/15"
-                  : "border-border opacity-75"
-              }`}
-            >
-              <textarea
-                ref={textareaRef}
-                value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
-                onKeyDown={onKeyDown}
-                disabled={!canSubmitTask || sending}
-                aria-label="Describe a coding task"
-                placeholder={
-                  canSubmitTask
-                    ? `Describe a task for ${activeWorkspace?.name}…`
-                    : "Complete the setup steps above to send a coding task…"
-                }
-                rows={2}
-                className="flex-1 bg-transparent text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none resize-none px-2 py-1.5 max-h-40 disabled:cursor-not-allowed"
-              />
-              {sending ? (
-                <Button
-                  type="button"
-                  size="md"
-                  variant="danger"
-                  className="shrink-0 h-10 px-4"
-                  onClick={handleCancel}
-                  disabled={cancelling}
-                  aria-label="Stop the running task"
+              {/* Per-tab Full Stack work mode selector */}
+              {isFullStackProject && (
+                <div
+                  role="group"
+                  aria-label="Project work mode"
+                  className="inline-flex items-center rounded-lg border border-border bg-background/70 p-0.5"
                 >
-                  {cancelling ? <Loader2 className="h-4 w-4 animate-spin" /> : <Square className="h-4 w-4" />}
-                  <span className="hidden sm:inline">{cancelling ? "Stopping…" : "Stop"}</span>
-                </Button>
-              ) : (
-                <Button
-                  type="button"
-                  size="md"
-                  className="shrink-0 h-10 px-4"
-                  onClick={() => void handleSend()}
-                  disabled={!canSubmitTask || !prompt.trim()}
-                  aria-label="Send task to the agent"
-                >
-                  <Send className="h-4 w-4" />
-                  <span className="hidden sm:inline">Send</span>
-                </Button>
+                  {(
+                    [
+                      ["fullstack", "Full Stack"],
+                      ["frontend", "Frontend"],
+                      ["backend", "Backend"],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-pressed={activeTab.workMode === id}
+                      onClick={() =>
+                        setTabsState((prev) =>
+                          updateTab(prev, activeTab.tabId, (tab) => ({ ...tab, workMode: id }))
+                        )
+                      }
+                      className={`px-2 py-1 rounded-md text-xs font-medium transition cursor-pointer ${
+                        activeTab.workMode === id
+                          ? "bg-ember/15 text-ember-hot"
+                          : "text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
               )}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 px-1">
-              <span className="inline-flex items-center gap-1.5">
-                <CornerDownLeft className="h-3 w-3" />
-                <span>Enter to send · Shift+Enter for a new line</span>
-              </span>
-              {activeWorkspace && (
-                <span className="font-mono truncate max-w-[260px]" title={activeWorkspace.root_path}>
-                  {activeWorkspace.root_path}
-                </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Per-tab Model Selector */}
+              {availableModels.length > 0 && (
+                <div className="relative inline-flex items-center">
+                  <Cpu
+                    className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-slate-400"
+                    aria-hidden="true"
+                  />
+                  <select
+                    aria-label="Model for this tab"
+                    value={activeTab.modelId || ""}
+                    onChange={(e) => {
+                      const val = e.target.value || null;
+                      setTabsState((prev) =>
+                        updateTab(prev, activeTab.tabId, (tab) => ({ ...tab, modelId: val }))
+                      );
+                    }}
+                    className="h-8 rounded-lg border border-border bg-background/70 pl-8 pr-6 text-xs font-medium text-slate-200 hover:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60 max-w-[180px] sm:max-w-[210px] truncate cursor-pointer"
+                    title="Select a preferred model for this tab (Auto uses the router default)"
+                  >
+                    <option value="" className="bg-[#0c0c13] text-slate-100">
+                      Auto model
+                    </option>
+                    {availableModels.map((m) => (
+                      <option key={m.litellm_id} value={m.litellm_id} className="bg-[#0c0c13] text-slate-100">
+                        {m.model_id} · {m.provider_label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               )}
+
+              {/* Per-tab Agent Mode Segmented Control */}
+              <div
+                role="group"
+                aria-label="Agent execution mode"
+                className="inline-flex items-center rounded-lg border border-border bg-background/70 p-0.5"
+              >
+                {MODES.map((m) => {
+                  const selected = activeTab.agentMode === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() =>
+                        setTabsState((prev) =>
+                          updateTab(prev, activeTab.tabId, (tab) => ({ ...tab, agentMode: m.id }))
+                        )
+                      }
+                      title={m.hint}
+                      className={`px-2.5 py-1 rounded-md text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60 ${
+                        selected
+                          ? "bg-surface-elevated text-white shadow-xs"
+                          : "text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Integrated Files / Git / Terminal Tools Panel Toggle */}
+              <button
+                type="button"
+                onClick={() => setToolsOpen((v) => !v)}
+                aria-pressed={toolsOpen}
+                aria-label="Toggle files, Git, and terminal panel"
+                className={`inline-flex items-center gap-1.5 h-8 rounded-lg border px-2.5 text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60 ${
+                  toolsOpen
+                    ? "border-ember/40 bg-ember/15 text-ember-hot"
+                    : "border-border bg-surface-elevated text-slate-200 hover:border-border-strong"
+                }`}
+              >
+                <PanelRight className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Tools</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Scrollable Workspace Content */}
+          <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
+            <div className="mx-auto w-full max-w-3xl space-y-5">
+              {/* Store / API Load Error Banner */}
+              {storeError && (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200"
+                >
+                  <div className="flex items-start gap-2.5">
+                    <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-rose-400" />
+                    <div>
+                      <p className="font-medium text-rose-100">Could not load workspace state</p>
+                      <p className="text-xs text-rose-200/80 mt-0.5">{storeError}</p>
+                    </div>
+                  </div>
+                  <Button type="button" size="sm" variant="outline" onClick={() => void refreshAll()}>
+                    <RotateCw className="h-3.5 w-3.5" /> Retry
+                  </Button>
+                </div>
+              )}
+
+              {/* Missing / Archived Project Warning for Saved Conversation */}
+              {tabProjectMissing && (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-100"
+                >
+                  <div className="flex items-start gap-2.5">
+                    <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-300" />
+                    <div>
+                      <p className="font-semibold text-amber-100">Project unavailable for this conversation</p>
+                      <p className="text-amber-200/85 mt-0.5">
+                        The project linked to this tab was deleted or archived. To protect your other projects, Forge
+                        will not redirect this conversation automatically. Open a new tab to continue in an active project.
+                      </p>
+                    </div>
+                  </div>
+                  <Button type="button" size="sm" variant="secondary" onClick={handleNewTab}>
+                    <Plus className="h-3.5 w-3.5" /> New tab
+                  </Button>
+                </div>
+              )}
+
+              {/* Contextual Prerequisite Setup Card */}
+              {storesLoaded && !readiness.allReady && (
+                <section
+                  aria-label="Workspace setup checklist"
+                  className="rounded-2xl border border-border-strong bg-surface/90 p-5 space-y-4"
+                >
+                  <div className="space-y-1">
+                    <h2 className="text-base font-semibold text-white">Finish setup to run coding tasks</h2>
+                    <p className="text-sm text-slate-400">
+                      Complete the remaining{" "}
+                      {readiness.missingItems.length === 1 ? "step" : `${readiness.missingItems.length} steps`} so Forge
+                      can inspect your project, propose diffs, and run commands safely.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    <div
+                      className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5 ${
+                        agentConnected
+                          ? "border-emerald-500/25 bg-emerald-500/[0.04]"
+                          : "border-border bg-background/50"
+                      }`}
+                    >
+                      <div className="flex items-start gap-3 min-w-0">
+                        {agentConnected ? (
+                          <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
+                        ) : (
+                          <Circle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+                        )}
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-slate-100">1. Connect your device</p>
+                          <p className="text-xs text-slate-400 mt-0.5">{readiness.device.detail}</p>
+                        </div>
+                      </div>
+                      {!agentConnected && (
+                        <Button type="button" size="sm" variant="primary" onClick={() => setIsPairingDialogOpen(true)}>
+                          <Laptop className="h-3.5 w-3.5" />
+                          {hasPairedOfflineDevice ? "Reconnect device" : "Connect device"}
+                        </Button>
+                      )}
+                    </div>
+
+                    <div
+                      className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5 ${
+                        hasModelProvider
+                          ? "border-emerald-500/25 bg-emerald-500/[0.04]"
+                          : "border-border bg-background/50"
+                      }`}
+                    >
+                      <div className="flex items-start gap-3 min-w-0">
+                        {hasModelProvider ? (
+                          <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
+                        ) : (
+                          <Circle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+                        )}
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-slate-100">2. Configure models</p>
+                          <p className="text-xs text-slate-400 mt-0.5">{readiness.model.detail}</p>
+                        </div>
+                      </div>
+                      {!hasModelProvider && (
+                        <Link href="/models">
+                          <Button type="button" size="sm" variant="secondary">
+                            <Cpu className="h-3.5 w-3.5" />
+                            Configure models
+                          </Button>
+                        </Link>
+                      )}
+                    </div>
+
+                    <div
+                      className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5 ${
+                        hasWorkspace
+                          ? "border-emerald-500/25 bg-emerald-500/[0.04]"
+                          : "border-border bg-background/50"
+                      }`}
+                    >
+                      <div className="flex items-start gap-3 min-w-0">
+                        {hasWorkspace ? (
+                          <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
+                        ) : (
+                          <Circle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+                        )}
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-slate-100">3. Choose a project</p>
+                          <p className="text-xs text-slate-400 mt-0.5 break-all">{readiness.project.detail}</p>
+                        </div>
+                      </div>
+                      {!hasWorkspace && (
+                        <Link href="/projects">
+                          <Button type="button" size="sm" variant="secondary">
+                            <FolderOpen className="h-3.5 w-3.5" />
+                            Choose project
+                          </Button>
+                        </Link>
+                      )}
+                    </div>
+                  </div>
+                </section>
+              )}
+
+              {/* Hydrating state for a saved conversation tab */}
+              {activeTab.hydrating && activeTab.messages.length === 0 && (
+                <div className="flex items-center justify-center gap-2 py-12 text-sm text-slate-400">
+                  <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none text-ember-hot" />
+                  <span>Loading conversation…</span>
+                </div>
+              )}
+
+              {/* Empty State when ready and no messages yet */}
+              {!activeTab.hydrating && activeTab.messages.length === 0 && storesLoaded && readiness.allReady && !tabProjectMissing && (
+                <div className="py-10 text-center space-y-6">
+                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-ember/12 border border-ember/25 text-ember-hot">
+                    <Sparkles className="h-6 w-6" />
+                  </div>
+                  <div className="space-y-2">
+                    <h1 className="font-display text-2xl font-semibold text-white">
+                      What should we build in {tabProjectName}?
+                    </h1>
+                    <p className="text-sm text-slate-400 max-w-lg mx-auto">
+                      Describe a bug, feature, or refactor. FORGE AI inspects relevant files, proposes reviewable diffs, and runs checks with your approval.
+                    </p>
+                  </div>
+
+                  <div className="grid gap-2.5 sm:grid-cols-2 text-left">
+                    {EXAMPLES.map((ex) => (
+                      <button
+                        key={ex}
+                        type="button"
+                        onClick={() => {
+                          setTabsState((prev) =>
+                            updateTab(prev, activeTab.tabId, (tab) => ({ ...tab, draftText: ex }))
+                          );
+                          textareaRef.current?.focus();
+                        }}
+                        className="rounded-xl border border-border bg-surface/70 hover:border-ember/40 hover:bg-surface-elevated p-3.5 text-xs leading-5 text-slate-300 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60"
+                      >
+                        {ex}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Conversation Messages */}
+              {activeTab.messages.length > 0 && (
+                <div className="space-y-4">
+                  {activeTab.messages.map((m) =>
+                    m.role === "system" ? (
+                      <div
+                        key={m.id}
+                        className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-4 py-2.5 text-xs leading-5 text-amber-200"
+                      >
+                        {m.content}
+                      </div>
+                    ) : (
+                      <div key={m.id} className={`flex gap-3 ${m.role === "user" ? "flex-row-reverse" : ""}`}>
+                        <div
+                          className={`h-8 w-8 shrink-0 rounded-lg flex items-center justify-center ${
+                            m.role === "user"
+                              ? "bg-iris/15 text-iris-bright border border-iris/25"
+                              : "bg-ember/15 text-ember-hot border border-ember/25"
+                          }`}
+                        >
+                          {m.role === "user" ? <User2 className="h-4 w-4" /> : <Bot className="h-4 w-4" />}
+                        </div>
+                        <div
+                          className={`rounded-2xl px-4 py-3 max-w-[85%] ${
+                            m.role === "user"
+                              ? "bg-iris/12 border border-iris/25 text-slate-100 text-sm leading-6"
+                              : "bg-surface border border-border text-slate-200"
+                          }`}
+                        >
+                          {m.pending ? (
+                            <span className="flex items-center gap-2 text-sm text-slate-300">
+                              <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none text-ember-hot" />
+                              <span>{activeTab.currentActivity || "Working on your request…"}</span>
+                            </span>
+                          ) : m.role === "assistant" ? (
+                            <MarkdownLite text={m.content} />
+                          ) : (
+                            <p className="whitespace-pre-wrap break-words">{m.content}</p>
+                          )}
+                        </div>
+                      </div>
+                    )
+                  )}
+                </div>
+              )}
+
+              {/* Visible Task Activity & Modified Files Summary */}
+              {(activeTab.activityLog.length > 0 ||
+                activeTab.runRecord?.resume_available ||
+                (activeTab.runRecord?.modified_files && activeTab.runRecord.modified_files.length > 0) ||
+                (activeTab.runRecord?.executed_commands && activeTab.runRecord.executed_commands.length > 0)) && (
+                <section
+                  aria-label="Task activity"
+                  className="rounded-xl border border-border bg-surface/75 overflow-hidden"
+                >
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setTabsState((prev) =>
+                        updateTab(prev, activeTab.tabId, (tab) => ({ ...tab, activityOpen: !tab.activityOpen }))
+                      )
+                    }
+                    aria-expanded={activeTab.activityOpen}
+                    className="w-full flex items-center justify-between px-4 py-2.5 text-xs font-medium text-slate-300 hover:bg-surface-elevated/60 transition cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Wrench className="h-3.5 w-3.5 text-ember-hot" />
+                      <span>
+                        Task activity ({activeTab.activityLog.length} step{activeTab.activityLog.length === 1 ? "" : "s"})
+                      </span>
+                      {sending && <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none text-ember-hot" />}
+                    </span>
+                    {activeTab.activityOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                  </button>
+
+                  {activeTab.activityOpen && (
+                    <div className="border-t border-border/70 px-4 py-3 space-y-3">
+                      {activeTab.runRecord?.resume_available && (
+                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/25 bg-amber-500/5 px-3 py-2.5">
+                          <p className="text-xs leading-5 text-amber-100">
+                            This run needs a safe resume. Forge will inspect the current files and ask again before edits or commands.
+                          </p>
+                          <Button
+                            type="button"
+                            size="sm"
+                            onClick={() => void handleResume(activeTab.tabId, activeTab.conversationId)}
+                            disabled={sending || tabProjectMissing}
+                          >
+                            <RotateCw className="h-3.5 w-3.5" /> Resume task
+                          </Button>
+                        </div>
+                      )}
+                      {activeTab.activityLog.length > 0 && (
+                        <ol className="space-y-1.5">
+                          {activeTab.activityLog.map((item) => (
+                            <li key={item.id} className="flex items-center gap-2 text-xs text-slate-300">
+                              {item.status === "running" ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none text-ember-hot shrink-0" />
+                              ) : item.status === "error" ? (
+                                <AlertCircle className="h-3.5 w-3.5 text-rose-400 shrink-0" />
+                              ) : (
+                                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                              )}
+                              <span className="font-mono truncate">{item.label}</span>
+                            </li>
+                          ))}
+                        </ol>
+                      )}
+
+                      {activeTab.runRecord?.modified_files && activeTab.runRecord.modified_files.length > 0 && (
+                        <div className="pt-2 border-t border-border/60 space-y-1.5">
+                          <p className="text-[11px] font-medium uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                            <FileCode2 className="h-3.5 w-3.5 text-emerald-400" /> Modified files
+                          </p>
+                          <div className="flex flex-wrap gap-1.5">
+                            {activeTab.runRecord.modified_files.map((f) => (
+                              <Link
+                                key={f}
+                                href="/workspace"
+                                className="rounded-md border border-border bg-background px-2 py-0.5 text-xs font-mono text-slate-200 hover:border-ember/40"
+                              >
+                                {f}
+                              </Link>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {activeTab.runRecord?.executed_commands && activeTab.runRecord.executed_commands.length > 0 && (
+                        <div className="pt-2 border-t border-border/60 space-y-1">
+                          <p className="text-[11px] font-medium uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                            <Terminal className="h-3.5 w-3.5 text-iris-bright" /> Commands run (
+                            {activeTab.runRecord.executed_commands.length})
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {/* Per-tab Approval Card */}
+              {activeTab.approval && (
+                <ApprovalCard
+                  approval={activeTab.approval}
+                  onDecide={(ok) =>
+                    decideApproval(
+                      activeTab.tabId,
+                      activeTab.conversationId,
+                      activeTab.approval!.approval_id,
+                      ok
+                    )
+                  }
+                />
+              )}
+            </div>
+          </div>
+
+          {/* Sticky Task Composer (bound to active tab's draftText and run status) */}
+          <div className="shrink-0 border-t border-border bg-surface/85 backdrop-blur-md px-4 py-3 sm:px-6">
+            <div className="mx-auto w-full max-w-3xl space-y-2">
+              {activeTab.error && (
+                <div
+                  role="alert"
+                  className="flex items-start justify-between gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200"
+                >
+                  <div className="flex items-start gap-2">
+                    <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-rose-400" />
+                    <span>{activeTab.error}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setTabsState((prev) =>
+                        updateTab(prev, activeTab.tabId, (tab) => ({ ...tab, error: null }))
+                      )
+                    }
+                    aria-label="Dismiss error"
+                    className="text-rose-300 hover:text-white shrink-0"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {storesLoaded && !canSubmitTask && !storeError && !tabProjectMissing && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/25 bg-amber-500/[0.07] px-3 py-2 text-xs text-amber-200">
+                  <span>
+                    Required before sending:{" "}
+                    {readiness.missingItems.map((p) => p.label.toLowerCase()).join(", ")}.
+                  </span>
+                  <div className="flex flex-wrap items-center gap-3">
+                    {readiness.missingItems.map((item) =>
+                      item.id === "device" ? (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => setIsPairingDialogOpen(true)}
+                          className="font-semibold text-amber-100 underline underline-offset-2 cursor-pointer"
+                        >
+                          {item.actionLabel}
+                        </button>
+                      ) : (
+                        <Link
+                          key={item.id}
+                          href={item.href || "/"}
+                          className="font-semibold text-amber-100 underline underline-offset-2"
+                        >
+                          {item.actionLabel}
+                        </Link>
+                      )
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div
+                className={`flex items-end gap-2 rounded-xl border bg-background/80 p-2 transition ${
+                  canSubmitTask
+                    ? "border-border-strong focus-within:border-ember/60 focus-within:ring-2 focus-within:ring-ember/15"
+                    : "border-border opacity-75"
+                }`}
+              >
+                <textarea
+                  ref={textareaRef}
+                  value={activeTab.draftText}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    setTabsState((prev) =>
+                      updateTab(prev, activeTab.tabId, (tab) => ({ ...tab, draftText: value }))
+                    );
+                  }}
+                  onKeyDown={onKeyDown}
+                  disabled={!canSubmitTask || sending}
+                  aria-label="Describe a coding task"
+                  placeholder={
+                    tabProjectMissing
+                      ? "This conversation's project is unavailable. Open a new tab with an active project…"
+                      : canSubmitTask
+                        ? `Describe a task for ${tabProjectName}…`
+                        : "Complete the missing prerequisites above to send a task…"
+                  }
+                  rows={2}
+                  className="flex-1 bg-transparent text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none resize-none px-2 py-1.5 max-h-40 disabled:cursor-not-allowed"
+                />
+                {sending ? (
+                  <Button
+                    type="button"
+                    size="md"
+                    variant="danger"
+                    className="shrink-0 h-10 px-4"
+                    onClick={() => handleCancel(activeTab.tabId, activeTab.conversationId)}
+                    disabled={activeTab.cancelling || !activeTab.conversationId}
+                    aria-label="Stop the running task"
+                  >
+                    {activeTab.cancelling ? (
+                      <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
+                    ) : (
+                      <Square className="h-4 w-4" />
+                    )}
+                    <span className="hidden sm:inline">{activeTab.cancelling ? "Stopping…" : "Stop"}</span>
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    size="md"
+                    className="shrink-0 h-10 px-4"
+                    onClick={() => void handleSend()}
+                    disabled={!canSubmitTask || !activeTab.draftText.trim()}
+                    aria-label="Send task to the agent"
+                  >
+                    <Send className="h-4 w-4" />
+                    <span className="hidden sm:inline">Send</span>
+                  </Button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 px-1">
+                <span className="inline-flex items-center gap-1.5">
+                  <CornerDownLeft className="h-3 w-3" />
+                  <span>Enter to send · Shift+Enter for a new line</span>
+                </span>
+                {tabWorkstreamPath && (
+                  <span className="font-mono truncate max-w-[300px]" title={tabWorkstreamPath}>
+                    {isFullStackProject && activeTab.workMode !== "fullstack" ? `${activeTab.workMode}: ` : ""}
+                    {tabWorkstreamPath}
+                  </span>
+                )}
+              </div>
             </div>
           </div>
         </div>
       </div>
+
+      {/* Desktop docked Tools Panel (Files, Git, Terminal) — scoped to active tab's project & workstream */}
+      {toolsOpen && (
+        <div className="hidden xl:flex h-full shrink-0">
+          <StudioToolsDrawer
+            open={toolsOpen}
+            onClose={() => setToolsOpen(false)}
+            workspaceId={tabWorkspaceId}
+            rootPath={tabRootPath}
+            activeWorkstreamPath={tabWorkstreamPath}
+            agentConnected={agentConnected}
+          />
+        </div>
+      )}
+
+      {/* Tablet / Mobile slide-over Tools Drawer */}
+      {toolsOpen && (
+        <div className="fixed inset-0 z-40 flex justify-end xl:hidden" role="dialog" aria-modal="true" aria-label="Project tools">
+          <div
+            aria-hidden="true"
+            className="fixed inset-0 bg-black/70 backdrop-blur-xs"
+            onClick={() => setToolsOpen(false)}
+          />
+          <div className="relative z-10 h-full w-full max-w-md">
+            <StudioToolsDrawer
+              open={toolsOpen}
+              onClose={() => setToolsOpen(false)}
+              workspaceId={tabWorkspaceId}
+              rootPath={tabRootPath}
+              activeWorkstreamPath={tabWorkstreamPath}
+              agentConnected={agentConnected}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

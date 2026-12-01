@@ -3,6 +3,7 @@ import asyncio
 import logging
 import os
 import json
+import subprocess
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,6 +12,7 @@ from uuid import UUID
 
 from app.core.database import get_db, AsyncSessionLocal
 from app.core.deps import get_current_user
+from app.core.project_settings import VALID_WORK_MODES, build_project_task_context
 from app.models.user import User
 from app.models.device import Device
 from app.models.conversation import Conversation, Message, MessageRole
@@ -26,6 +28,36 @@ router = APIRouter()
 STALE_RUN_SECONDS = 600
 
 
+def _report_agent_lifecycle(action: str, project: str, task_id: str = "", detail: str = "") -> str:
+    """Best-effort report from this Forge run to the shared device JSONL ledger."""
+    if os.name != "nt":
+        return ""
+    script = os.environ.get("SPIDEYY_AGENT_REPORT_SCRIPT", r"D:\spideyy\agent-report.ps1")
+    if not os.path.isfile(script):
+        return ""
+    args = [
+        "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+        "-File", script, "-Action", action, "-Agent", "Forge AI",
+        "-Project", project or "Forge AI", "-Task", "Forge AI engineering run",
+    ]
+    if task_id:
+        args.extend(["-TaskId", task_id])
+    if detail:
+        args.extend(["-Detail", detail[:400]])
+    try:
+        result = subprocess.run(args, capture_output=True, text=True, timeout=8, check=False)
+        if result.returncode != 0:
+            logger.info("Shared agent-ledger report failed (%s)", "nonzero_exit")
+            return ""
+        if action == "start":
+            for line in result.stdout.splitlines():
+                if line.startswith("task_id="):
+                    return line.split("=", 1)[1].split()[0]
+    except Exception as exc:
+        logger.info("Shared agent-ledger report unavailable (%s)", type(exc).__name__)
+    return ""
+
+
 def _run_is_stale(run) -> bool:
     updated = getattr(run, "updated_at", None) or getattr(run, "started_at", None)
     if updated is None:
@@ -35,6 +67,33 @@ def _run_is_stale(run) -> bool:
     return (datetime.now(timezone.utc) - updated).total_seconds() >= STALE_RUN_SECONDS
 
 
+def _encode_agent_type(agent_type: str | None, work_mode: str | None) -> str:
+    """Persist optional work_mode alongside agent_type without a schema migration."""
+    base = (agent_type or "planner").split(":", 1)[0].strip() or "planner"
+    mode = (work_mode or "").strip().lower()
+    if mode in VALID_WORK_MODES:
+        return f"{base}:{mode}"
+    return base
+
+
+def _extract_work_mode(agent_type: str | None) -> str | None:
+    """Extract persisted work_mode from Conversation.agent_type if present."""
+    raw = (agent_type or "").strip().lower()
+    if ":" in raw:
+        _, suffix = raw.split(":", 1)
+        if suffix in VALID_WORK_MODES:
+            return suffix
+    if raw in VALID_WORK_MODES:
+        return raw
+    return None
+
+
+def _to_conversation_response(conv: Conversation) -> ConversationResponse:
+    resp = ConversationResponse.model_validate(conv)
+    resp.work_mode = _extract_work_mode(conv.agent_type)  # type: ignore[assignment]
+    return resp
+
+
 async def run_agent_workflow(
     conversation_id: str,
     user_id: str,
@@ -42,6 +101,7 @@ async def run_agent_workflow(
     project_id: str = None,
     model_id: str = None,
     resume_mode: bool = False,
+    work_mode: str = None,
 ):
     """Background task to run LangGraph cycle and stream back to database and client."""
     import uuid as _uuid
@@ -88,53 +148,44 @@ async def run_agent_workflow(
             except (ValueError, TypeError):
                 project = None
             if project is None:
-                logger.warning("Ignoring unavailable project context for user %s", user_uuid)
+                logger.warning("Project %s unavailable for user %s; refusing silent redirect", project_id, user_uuid)
+                err_text = (
+                    "The project associated with this conversation is no longer available "
+                    "(it may have been deleted or archived). Open a new tab with an active project instead."
+                )
+                err_msg = Message(
+                    conversation_id=conv_uuid,
+                    role=MessageRole.SYSTEM,
+                    content=err_text,
+                )
+                db.add(err_msg)
+                await db.commit()
+                await connection_manager.send_to_user(str(user_id), {
+                    "type": "agent_event",
+                    "event_type": "error",
+                    "conversation_id": str(conversation_id),
+                    "content": err_text,
+                })
+                from app.agents import run_store
+                await run_store.start_run(conversation_id, user_id, prompt)
+                await run_store.finish_run(conversation_id, status="FAILED", error=err_text)
+                connection_manager.finish_active_run(str(conversation_id))
+                return
             else:
                 workspace_path = project.root_path
 
-        project_settings = (project.settings or {}) if project else {}
-        full_stack = project_settings.get("full_stack", {}) if isinstance(project_settings, dict) else {}
-        if not isinstance(full_stack, dict):
-            full_stack = {}
-        project_memory = str(full_stack.get("shared_memory") or "").strip()
+        project_memory = ""
         project_instructions = ""
-        if full_stack.get("enabled"):
-            role = str(full_stack.get("default_role") or "fullstack").lower()
-            if role not in {"frontend", "backend", "fullstack"}:
-                role = "fullstack"
-            role_configs = {
-                "frontend": full_stack.get("frontend") if isinstance(full_stack.get("frontend"), dict) else {},
-                "backend": full_stack.get("backend") if isinstance(full_stack.get("backend"), dict) else {},
-            }
-            selected_roles = ("frontend",) if role == "frontend" else ("backend",) if role == "backend" else ("frontend", "backend")
-            if role in {"frontend", "backend"} and project:
-                project_root = os.path.abspath(project.root_path)
-                configured_path = str(role_configs[role].get("path") or ".")
-                candidate_root = os.path.abspath(os.path.join(project_root, configured_path))
-                try:
-                    if os.path.commonpath([project_root, candidate_root]) == project_root:
-                        workspace_path = candidate_root
-                    else:
-                        logger.warning("Full Stack workstream path escapes the project root; using project root")
-                except ValueError:
-                    logger.warning("Full Stack workstream path is on another drive; using project root")
-            role_sections = []
-            for role_name in selected_roles:
-                cfg = role_configs[role_name]
-                role_sections.append(
-                    f"{role_name.upper()} WORKSTREAM\n"
-                    f"Root: {'. (workspace is scoped to this workstream)' if role == role_name and role in {'frontend', 'backend'} else (cfg.get('path') or '.') }\n"
-                    f"System prompt: {cfg.get('system_prompt') or '(none configured)'}\n"
-                    f"Build environment (run commands only after approval):\n"
-                    f"install={cfg.get('install_command') or '(not set)'}\n"
-                    f"dev={cfg.get('dev_command') or '(not set)'}\n"
-                    f"build={cfg.get('build_command') or '(not set)'}\n"
-                    f"test={cfg.get('test_command') or '(not set)'}"
-                )
-            project_instructions = (
-                f"Project: {project.name if project else 'Full Stack project'}\n"
-                f"Selected work mode: {role}\n\n" + "\n\n".join(role_sections)
+        if project is not None:
+            ctx = build_project_task_context(
+                project_name=project.name,
+                project_root=project.root_path,
+                raw_settings=project.settings if isinstance(project.settings, dict) else {},
+                requested_work_mode=work_mode,
             )
+            workspace_path = ctx["workspace_path"]
+            project_instructions = ctx["project_instructions"]
+            project_memory = ctx["project_memory"]
 
         # Resolve project privacy. LOCAL_ONLY forbids cloud contact, including discovery.
         privacy_mode = str(getattr(project.privacy_mode, "value", project.privacy_mode)).upper() if project and project.privacy_mode else "CLOUD_ASSISTED"
@@ -281,20 +332,19 @@ async def run_agent_workflow(
             "max_retries": 2,
         }
 
-        # Register a cancel handle so a WS `cancel` for this conversation can stop the run.
-        connection_manager.get_cancel_event(str(conversation_id))
+        # Register an owner-bound cancel handle and active-run marker for this conversation.
+        connection_manager.register_active_run(str(conversation_id), str(user_id))
+        connection_manager.get_cancel_event(str(conversation_id), user_id=str(user_id))
 
         # Persist the run so its status + activity stream survive a page refresh.
         from app.agents import run_store
         await run_store.start_run(conversation_id, user_id, prompt)
-        if jarvis_bridge and project_name:
-            try:
-                await jarvis_bridge.publish_event("agent.started", project_name, {
-                    "run_id": str(conversation_id), "workspace": os.path.basename(os.path.normpath(workspace_path)),
-                })
-            except Exception as exc:
-                logger.info("JARVIS activity event unavailable (%s)", type(exc).__name__)
-
+        ledger_project = project_name or (
+            os.path.basename(os.path.normpath(workspace_path)) if workspace_path else ""
+        ) or "Forge AI"
+        ledger_task_id = await asyncio.to_thread(
+            _report_agent_lifecycle, "start", ledger_project, "", "Forge AI run started"
+        )
         # Run state graph
         try:
             final_state = await engineering_graph.ainvoke(initial_state)
@@ -398,19 +448,15 @@ async def run_agent_workflow(
                 verification_passed=final_state.get("verification_passed"),
                 error=verification_error,
             )
-            if jarvis_bridge and project_name:
-                try:
-                    event_type = "task.completed" if final_state.get("status") == "COMPLETED" else "task.failed"
-                    await jarvis_bridge.publish_event(event_type, project_name, {
-                        "run_id": str(conversation_id),
-                        "run_status": final_state.get("status"),
-                        "verification_status": verification_status or "unreported",
-                        "files_changed": list(final_state.get("modified_files") or [])[:40],
-                        "commands_run": len(final_state.get("executed_commands") or []),
-                    })
-                except Exception as exc:
-                    logger.info("JARVIS completion event unavailable (%s)", type(exc).__name__)
-
+            if ledger_task_id:
+                lifecycle_action = "done" if final_state.get("status") == "COMPLETED" else "blocked"
+                await asyncio.to_thread(
+                    _report_agent_lifecycle,
+                    lifecycle_action,
+                    ledger_project,
+                    ledger_task_id,
+                    f"Run {str(final_state.get('status') or 'finished').lower()}; verification={verification_status or 'unreported'}",
+                )
         except Exception as e:
             err_msg = Message(
                 conversation_id=conv_uuid,
@@ -428,15 +474,14 @@ async def run_agent_workflow(
                 "content": f"Engineering agent error: {str(e)}",
             })
             await run_store.finish_run(conversation_id, status="FAILED", error=str(e))
-            if jarvis_bridge and project_name:
-                try:
-                    await jarvis_bridge.publish_event("task.failed", project_name, {
-                        "run_id": str(conversation_id), "run_status": "FAILED", "error_type": type(e).__name__,
-                    })
-                except Exception as bridge_exc:
-                    logger.info("JARVIS failure event unavailable (%s)", type(bridge_exc).__name__)
+            if ledger_task_id:
+                await asyncio.to_thread(
+                    _report_agent_lifecycle, "blocked", ledger_project, ledger_task_id,
+                    f"Run failed: {type(e).__name__}",
+                )
         finally:
             connection_manager.clear_cancel(str(conversation_id))
+            connection_manager.finish_active_run(str(conversation_id))
 
 
 @router.post("/", response_model=ConversationResponse, status_code=status.HTTP_201_CREATED)
@@ -459,12 +504,12 @@ async def create_conversation(
         project_id=data.project_id,
         title=data.title or "New Conversation",
         model_id=data.model_id,
-        agent_type=data.agent_type or "planner",
+        agent_type=_encode_agent_type(data.agent_type, data.work_mode),
     )
     db.add(conversation)
     await db.commit()
     await db.refresh(conversation)
-    return conversation
+    return _to_conversation_response(conversation)
 
 
 @router.get("/", response_model=list[ConversationResponse])
@@ -482,7 +527,7 @@ async def list_conversations(
         .limit(limit)
         .offset(offset)
     )
-    return result.scalars().all()
+    return [_to_conversation_response(c) for c in result.scalars().all()]
 
 
 @router.get("/{conversation_id}", response_model=ConversationResponse)
@@ -501,7 +546,7 @@ async def get_conversation(
     conversation = result.scalar_one_or_none()
     if not conversation:
         raise HTTPException(status_code=404, detail="Conversation not found")
-    return conversation
+    return _to_conversation_response(conversation)
 
 
 @router.get("/{conversation_id}/messages", response_model=list[MessageResponse])
@@ -550,11 +595,19 @@ async def get_conversation_run(
 
     from app.agents.run_store import get_run
     run = await get_run(conversation_id)
+    pending_approval = connection_manager.get_pending_approval(
+        str(conversation_id),
+        user_id=str(current_user.id),
+    )
     if run is None:
         return {"status": None, "events": [], "modified_files": [], "executed_commands": [],
-                "verification_passed": None, "error": None, "final_text": None}
+                "verification_passed": None, "error": None, "final_text": None,
+                "pending_approval": pending_approval}
     run_status = getattr(run.status, "value", run.status)
-    resume_available = run_status in {"FAILED", "CANCELLED"} or (run_status == "RUNNING" and _run_is_stale(run))
+    is_live = connection_manager.is_run_active(str(conversation_id))
+    resume_available = run_status in {"FAILED", "CANCELLED"} or (
+        run_status == "RUNNING" and not is_live and _run_is_stale(run)
+    )
     return {
         "conversation_id": str(run.conversation_id),
         "status": run_status,
@@ -568,6 +621,7 @@ async def get_conversation_run(
         "final_text": run.final_text,
         "started_at": run.started_at.isoformat() if run.started_at else None,
         "completed_at": run.completed_at.isoformat() if run.completed_at else None,
+        "pending_approval": pending_approval,
     }
 
 
@@ -596,11 +650,24 @@ async def create_message(
     except ValueError:
         role_enum = MessageRole.USER
 
+    if role_enum == MessageRole.USER and connection_manager.is_run_active(str(conversation_id)):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A task is already running in this conversation. Wait for it to finish or stop it before sending another message.",
+        )
+
+    effective_work_mode = data.work_mode or _extract_work_mode(conversation.agent_type)
+    if data.work_mode:
+        conversation.agent_type = _encode_agent_type(conversation.agent_type, data.work_mode)
+    if data.model_override:
+        conversation.model_id = data.model_override
+    effective_model_id = data.model_override or conversation.model_id
+
     message = Message(
         conversation_id=conversation_id,
         role=role_enum,
         content=data.content,
-        model_used=data.model_override,
+        model_used=effective_model_id,
     )
     db.add(message)
     await db.commit()
@@ -608,13 +675,16 @@ async def create_message(
 
     # Dispatch agent graph in background if message is from user
     if role_enum == MessageRole.USER:
+        connection_manager.register_active_run(str(conversation_id), str(current_user.id))
         background_tasks.add_task(
             run_agent_workflow,
             str(conversation_id),
             str(current_user.id),
             data.content,
             str(conversation.project_id) if conversation.project_id else None,
-            conversation.model_id,
+            effective_model_id,
+            False,
+            effective_work_mode,
         )
 
     return message
@@ -678,6 +748,7 @@ async def resume_interrupted_conversation(
         str(conversation.project_id) if conversation.project_id else None,
         conversation.model_id,
         True,
+        _extract_work_mode(conversation.agent_type),
     )
     return {"status": "RUNNING", "conversation_id": str(conversation_id)}
 

@@ -1,12 +1,13 @@
 "use client";
 
-import React, { useEffect } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { Sidebar } from "@/components/layout/sidebar";
 import { Topbar } from "@/components/layout/topbar";
 import { DevicePairingModal } from "@/components/devices/device-pairing-modal";
 import { AppBootstrap } from "@/components/providers/app-bootstrap";
 import { AuthScreen } from "@/components/auth/auth-screen";
+import { ForgeSessionIntro } from "@/components/layout/forge-intro";
 import { Toaster } from "@/components/ui/toaster";
 import { Button } from "@/components/ui/button";
 import { useAuthStore } from "@/stores/auth-store";
@@ -14,13 +15,50 @@ import { useDeviceStore } from "@/stores/device-store";
 import { useSystemStore } from "@/stores/system-store";
 import { useUIStore } from "@/stores/ui-store";
 import { wsClient } from "@/lib/ws";
-import { Loader2, WifiOff, RotateCw, Flame } from "lucide-react";
+import { WifiOff, RotateCw, Flame } from "lucide-react";
 
 export const AppShell = ({ children }: { children: React.ReactNode }) => {
   const pathname = usePathname();
   const { user, isAuthenticated } = useAuthStore();
   const { backendStatus, authReady, lastError, requestRetry } = useSystemStore();
   const { addToast, mobileNavOpen, setMobileNavOpen } = useUIStore();
+
+  // Play the branded Forge intro once on initial page start (~1.5s) and again right after
+  // signing in (~1.6s), while data/session checks run in parallel. Skips hold delay under
+  // prefers-reduced-motion and never replays on routine route changes.
+  const [introActive, setIntroActive] = useState(true);
+  const [introSubtitle, setIntroSubtitle] = useState("Preparing your workspace…");
+  const prevAuthRef = useRef<boolean | null>(null);
+
+  useEffect(() => {
+    const reduced =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (reduced) {
+      setIntroActive(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setIntroActive(false), 1500);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!authReady) return;
+    const wasAuthed = prevAuthRef.current;
+    prevAuthRef.current = isAuthenticated;
+
+    // Trigger post-login intro only on an actual false -> true sign-in transition.
+    if (wasAuthed === false && isAuthenticated) {
+      const reduced =
+        typeof window !== "undefined" &&
+        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      if (reduced) return;
+      setIntroSubtitle("Entering Forge…");
+      setIntroActive(true);
+      const timer = window.setTimeout(() => setIntroActive(false), 1600);
+      return () => window.clearTimeout(timer);
+    }
+  }, [authReady, isAuthenticated]);
 
   // Close mobile navigation drawer on route change.
   useEffect(() => {
@@ -93,7 +131,7 @@ export const AppShell = ({ children }: { children: React.ReactNode }) => {
   }, [user?.id, isAuthenticated, addToast]);
 
   // Full-bleed routes (Agent Studio) manage their own internal scroll and padding.
-  const isFullBleedRoute = pathname === "/" || pathname === "/agent-studio";
+  const isFullBleedRoute = pathname === "/agent-studio";
 
   let content: React.ReactNode;
 
@@ -131,15 +169,8 @@ export const AppShell = ({ children }: { children: React.ReactNode }) => {
         </div>
       </main>
     );
-  } else if (!authReady) {
-    content = (
-      <main className="grid min-h-screen place-items-center bg-[#09090d] px-4 text-slate-300">
-        <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/[0.03] px-5 py-4 text-sm">
-          <Loader2 className="h-4 w-4 animate-spin text-orange-400" />
-          Checking your Forge session…
-        </div>
-      </main>
-    );
+  } else if (!authReady || introActive) {
+    content = <ForgeSessionIntro subtitle={introSubtitle} />;
   } else if (!isAuthenticated || !user) {
     content = <AuthScreen />;
   } else {

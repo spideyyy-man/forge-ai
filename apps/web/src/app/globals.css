@@ -119,6 +119,55 @@
   animation: var(--animate-ember-pulse);
 }
 
+@keyframes forge-f-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(56px) scale(0.68);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes forge-orge-reveal {
+  0% {
+    opacity: 0;
+    transform: translateX(-18px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes forge-sub-reveal {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.forge-intro-f {
+  animation: forge-f-rise 0.72s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.forge-intro-orge {
+  animation: forge-orge-reveal 0.56s cubic-bezier(0.22, 1, 0.36, 1) 0.48s both;
+}
+
+.forge-intro-sub {
+  animation: forge-sub-reveal 0.45s cubic-bezier(0.22, 1, 0.36, 1) 0.85s both;
+}
+
+.forge-intro-glow {
+  animation: forge-sub-reveal 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.15s both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.001ms !important;

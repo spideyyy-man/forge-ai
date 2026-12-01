@@ -789,6 +789,17 @@ export default function WorkspacePage() {
 
   return (
     <div className="max-w-7xl mx-auto space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-ember/25 bg-ember/5 px-4 py-3 text-xs text-slate-200">
+        <span>File browsing, diffs, Git checkpoints, and terminal tools are now integrated inside Agent Studio, and project folders are managed in Projects.</span>
+        <div className="flex items-center gap-3 shrink-0">
+          <Link href="/projects" className="font-semibold text-slate-200 hover:text-white underline underline-offset-2">
+            Projects
+          </Link>
+          <Link href="/agent-studio" className="font-semibold text-ember-hot hover:underline">
+            Open Agent Studio →
+          </Link>
+        </div>
+      </div>
       {/* Header bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-border">
         <div>

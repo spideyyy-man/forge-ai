@@ -2,7 +2,14 @@
 
 > Your personal autonomous software engineer.
 
-A multi-model autonomous AI coding agent platform that provides an alternative coding environment with support for multiple AI model providers, intelligent model selection and fallback, real local filesystem access, autonomous multi-step coding, codebase understanding, terminal execution, automated testing and debugging, persistent project memory, and multiple specialized agents.
+A self-hostable, BYOK (Bring Your Own Key) autonomous AI coding agent platform with hybrid cloud/local model routing (including strict Local-Only mode via Ollama), Multi-Tab Agent Studio, Full Stack project workstream scoping, real local filesystem access, approval-gated diffs and terminal execution, non-destructive Git checkpoints, and persistent project memory.
+
+## Key Capabilities
+
+- **Multi-Tab Agent Studio:** Run multiple coding sessions concurrently in isolated tabs (per-tab project context, Full Stack work mode, agent mode, preferred model, drafts, streaming output, approvals, and cancellation) with user-scoped persistence and `?c=` deep-link restore.
+- **Full Stack Project Context:** Configure `frontend` and `backend` workstream paths, role instructions, build/test command guidance, and shared project memory; switch between `Full Stack`, `Frontend`, and `Backend` modes per tab.
+- **Approval-Gated Local Execution:** Every file edit, shell command, and Git commit is previewed as a reviewable diff or command card before touching disk.
+- **BYOK & Local-Only Routing:** Use your own cloud provider keys or local Ollama models with strict provider allowlist enforcement (never silently falling back to unconfigured cloud providers).
 
 ## Architecture
 
@@ -62,8 +69,12 @@ See [docs/configuration.md](docs/configuration.md) for development defaults vs. 
 # Run all services
 .\scripts\dev.ps1
 
-# Run backend, local-agent, and frontend checks (-Build and -Lint optional)
+# Run backend, local-agent, and frontend typechecks (-Build and -Lint optional)
 .\scripts\test.ps1
+
+# Run frontend unit tests (Node 22+)
+cd apps/web
+node --experimental-strip-types --test src/lib/__tests__/studio-tabs.test.mjs src/lib/__tests__/project-defaults.test.mjs
 
 # Setup development environment
 .\scripts\setup.ps1

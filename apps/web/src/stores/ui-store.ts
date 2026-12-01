@@ -24,7 +24,7 @@ interface UIState {
 }
 
 export const useUIStore = create<UIState>((set) => ({
-  sidebarCollapsed: false,
+  sidebarCollapsed: true,
   mobileNavOpen: false,
   activeTab: "overview",
   isPairingDialogOpen: false,

@@ -214,17 +214,17 @@ class ModelRouter:
 
         Never allows fallback to escape ``local_only`` or ``allowed_providers``.
         """
-        active_providers = list(configured_keys.keys())
+        active_providers = [p.upper() for p in configured_keys.keys() if p]
         effective_allowlist = (
             [p.upper() for p in allowed_providers if p]
             if allowed_providers
-            else None
+            else (active_providers if (active_providers and not local_only) else None)
         )
 
         resolved = list(candidates) if candidates is not None else self.get_candidate_models(
             policy=RouterPolicy.LOCAL_ONLY if local_only else policy,
             requires_tools=requires_tools,
-            configured_providers=effective_allowlist or (active_providers if active_providers else None),
+            configured_providers=effective_allowlist,
         )
         if not resolved and not effective_allowlist and not local_only:
             resolved = list(MODEL_REGISTRY.values())

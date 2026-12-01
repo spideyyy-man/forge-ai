@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -196,6 +197,9 @@ export default function ModelsPage() {
   };
 
   const configuredCount = accounts.length;
+  const enabledCount = accounts.filter((a) => a.is_enabled).length;
+  const { activeProject, activeWorkspace } = useDeviceStore();
+  const hasProjectSelected = !!(activeProject || activeWorkspace);
 
   return (
     <div className="max-w-6xl mx-auto space-y-6">
@@ -203,15 +207,24 @@ export default function ModelsPage() {
         <div>
           <h1 className="text-xl font-bold text-white tracking-tight flex items-center gap-2">
             <Cpu className="h-5 w-5 text-ember" />
-            Model Providers
+            Models
           </h1>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Bring your own keys. Stored encrypted on your machine, never sent to the browser.
+            Configured once for your account and shared across all projects. Keys stay encrypted server-side.
           </p>
         </div>
-        <Badge variant="outline" className="text-[11px]">
-          {configuredCount} connected
-        </Badge>
+        <div className="flex items-center gap-2">
+          <Badge variant={enabledCount > 0 ? "success" : "outline"} className="text-[11px]">
+            {enabledCount > 0 ? `${enabledCount} enabled` : `${configuredCount} configured`}
+          </Badge>
+          {enabledCount > 0 && (
+            <Link href={hasProjectSelected ? "/agent-studio" : "/projects"}>
+              <Button size="sm" variant="primary">
+                {hasProjectSelected ? "Start building →" : "Next: Choose a project →"}
+              </Button>
+            </Link>
+          )}
+        </div>
       </div>
 
       {/* Search + top-level status feedback */}
