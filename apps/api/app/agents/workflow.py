@@ -71,6 +71,9 @@ async def planner_node(state: AgentExecutionState) -> Dict[str, Any]:
         and (not local_only or item.get("provider") == "OLLAMA")
     ]
 
+    configured_keys = state.get("configured_keys") or {}
+    allowed_providers = ["OLLAMA"] if local_only else (list(configured_keys.keys()) or None)
+
     plan: List[str] = []
     plan_source = "fallback"
     try:
@@ -96,9 +99,10 @@ async def planner_node(state: AgentExecutionState) -> Dict[str, Any]:
                 },
             ],
             policy=RouterPolicy.LOCAL_ONLY if local_only else RouterPolicy.QUALITY,
-            configured_keys=state.get("configured_keys") or {},
+            configured_keys=configured_keys,
             candidates=candidates or None,
             local_only=local_only,
+            allowed_providers=allowed_providers,
             preferred_model=state.get("preferred_model"),
             max_context_chars=14000,
         )
@@ -199,6 +203,7 @@ async def coding_node(state: AgentExecutionState) -> Dict[str, Any]:
             for c in discovered_candidates
         ] or None
     configured_keys = state.get("configured_keys") or {}
+    allowed_providers = ["OLLAMA"] if local_only else (list(configured_keys.keys()) or None)
 
     async def complete(messages, tools):
         """Call the router (with tools when available) and surface the message object."""
@@ -209,6 +214,7 @@ async def coding_node(state: AgentExecutionState) -> Dict[str, Any]:
             configured_keys=configured_keys,
             candidates=candidates,
             local_only=local_only,
+            allowed_providers=allowed_providers,
             preferred_model=state.get("preferred_model"),
         )
         if not res.get("success"):

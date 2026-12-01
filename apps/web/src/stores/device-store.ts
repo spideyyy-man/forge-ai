@@ -28,6 +28,7 @@ interface DeviceState {
   registerDevice: (name: string, device_type?: string) => Promise<Device>;
   createWorkspace: (data: { device_id: string; name: string; root_path: string }) => Promise<Workspace>;
   activateWorkspace: (workspace: Workspace) => Promise<void>;
+  selectProject: (project: Project) => Promise<void>;
   pairDevice: (pairing_code: string, device_id: string) => Promise<void>;
   revokeDevice: (id: string) => Promise<void>;
   setActiveDevice: (device: Device | null) => void;
@@ -191,6 +192,29 @@ export const useDeviceStore = create<DeviceState>((set, get) => ({
         workspacesError: message,
       });
       throw err;
+    }
+  },
+
+  selectProject: async (project) => {
+    set({ activeProject: project });
+    const matchingWs = get().workspaces.find((w) => w.id === project.workspace_id);
+    if (matchingWs && !matchingWs.is_active) {
+      try {
+        await get().activateWorkspace(matchingWs);
+      } catch {
+        /* workspace error already stored */
+      }
+    }
+    try {
+      const updated = await api.updateProject(project.id, {
+        settings: { last_used_at: new Date().toISOString() },
+      });
+      set((state) => ({
+        activeProject: updated,
+        projects: state.projects.map((p) => (p.id === updated.id ? updated : p)),
+      }));
+    } catch {
+      /* non-fatal last_used_at stamp */
     }
   },
 

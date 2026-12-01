@@ -21,6 +21,9 @@ import {
   WorkspaceGitDiffResponse,
   WorkspaceCheckpointResponse,
   WorkspaceRollbackResponse,
+  DeviceFoldersResponse,
+  DeviceFolderCreateResponse,
+  ProjectHistoryResponse,
 } from "@/types";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
@@ -247,9 +250,29 @@ class ApiClient {
     });
   }
 
+  // Device scoped folder discovery & creation
+  async listDeviceFolders(deviceId: string, path?: string): Promise<DeviceFoldersResponse> {
+    const qs = path ? `?path=${encodeURIComponent(path)}` : "";
+    return this.request(`/devices/${deviceId}/folders${qs}`);
+  }
+
+  async createDeviceFolder(
+    deviceId: string,
+    data: { parent_path: string; folder_name: string; confirmed: boolean; children?: string[] }
+  ): Promise<DeviceFolderCreateResponse> {
+    return this.request(`/devices/${deviceId}/folders`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  }
+
   // Projects
   async getProjects(): Promise<Project[]> {
     return this.request("/projects/");
+  }
+
+  async getProject(id: string): Promise<Project> {
+    return this.request(`/projects/${id}`);
   }
 
   async createProject(data: {
@@ -266,11 +289,26 @@ class ApiClient {
     });
   }
 
-  async updateProject(id: string, data: { settings?: Record<string, any>; name?: string; description?: string }): Promise<Project> {
+  async updateProject(
+    id: string,
+    data: { settings?: Record<string, any>; name?: string; description?: string; privacy_mode?: string }
+  ): Promise<Project> {
     return this.request(`/projects/${id}`, {
       method: "PATCH",
       body: JSON.stringify(data),
     });
+  }
+
+  async deleteProject(id: string): Promise<void> {
+    return this.request(`/projects/${id}`, { method: "DELETE" });
+  }
+
+  async refreshProjectMap(id: string): Promise<Project> {
+    return this.request(`/projects/${id}/map`, { method: "POST" });
+  }
+
+  async getProjectHistory(id: string): Promise<ProjectHistoryResponse> {
+    return this.request(`/projects/${id}/history`);
   }
 
   // Providers
@@ -314,12 +352,26 @@ class ApiClient {
     return this.request(`/providers/${id}/models`);
   }
 
+  async getAvailableModels(): Promise<{ models: import("@/types").AvailableModelOption[] }> {
+    return this.request("/providers/available-models");
+  }
+
   // Conversations & Messages
   async getConversations(): Promise<Conversation[]> {
     return this.request("/conversations/");
   }
 
-  async createConversation(data: { project_id?: string; title?: string; model_id?: string; agent_type?: string }): Promise<Conversation> {
+  async getConversation(conversationId: string): Promise<Conversation> {
+    return this.request(`/conversations/${conversationId}`);
+  }
+
+  async createConversation(data: {
+    project_id?: string;
+    title?: string;
+    model_id?: string;
+    agent_type?: string;
+    work_mode?: "fullstack" | "frontend" | "backend";
+  }): Promise<Conversation> {
     return this.request("/conversations/", {
       method: "POST",
       body: JSON.stringify(data),
@@ -363,7 +415,15 @@ class ApiClient {
     });
   }
 
-  async sendMessage(conversationId: string, data: { content: string; role?: string }): Promise<Message> {
+  async sendMessage(
+    conversationId: string,
+    data: {
+      content: string;
+      role?: string;
+      work_mode?: "fullstack" | "frontend" | "backend";
+      model_override?: string;
+    }
+  ): Promise<Message> {
     return this.request(`/conversations/${conversationId}/messages`, {
       method: "POST",
       body: JSON.stringify(data),

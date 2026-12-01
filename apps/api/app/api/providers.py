@@ -80,6 +80,78 @@ async def list_providers(
     return result.scalars().all()
 
 
+@router.get("/available-models")
+async def list_available_models(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Discover chat-capable models across the current user's enabled providers."""
+    import asyncio
+    from app.providers.discovery import discover_models
+    from app.providers.router import assemble_candidates
+
+    DB_TO_REGISTRY = {"GOOGLE": "GEMINI", "NVIDIA": "NVIDIA_NIM"}
+    result = await db.execute(
+        select(ProviderAccount).where(
+            ProviderAccount.user_id == current_user.id,
+            ProviderAccount.is_enabled == True,
+        )
+    )
+    providers = result.scalars().all()
+    if not providers:
+        return {"models": []}
+
+    metas = []
+    configured_providers = set()
+    display_by_reg: dict[str, str] = {}
+    for p in providers:
+        db_type = str(getattr(p.provider_type, "value", p.provider_type)).upper()
+        reg_name = DB_TO_REGISTRY.get(db_type, db_type)
+        key = ""
+        if db_type != "OLLAMA":
+            if not p.encrypted_api_key:
+                continue
+            try:
+                key = decrypt_api_key(p.encrypted_api_key)
+            except Exception:
+                continue
+        configured_providers.add(reg_name)
+        display_by_reg[reg_name] = p.display_name or reg_name
+        metas.append((db_type, reg_name, key, getattr(p, "base_url", None)))
+
+    if not metas:
+        return {"models": []}
+
+    results = await asyncio.gather(
+        *[discover_models(dbt, key, burl) for (dbt, reg, key, burl) in metas],
+        return_exceptions=True,
+    )
+    avail: dict[str, set[str]] = {}
+    discovered_ok: set[str] = set()
+    all_discovered: list[dict] = []
+    for (dbt, reg, key, burl), res in zip(metas, results):
+        if isinstance(res, Exception) or not res:
+            continue
+        discovered_ok.add(reg)
+        avail.setdefault(reg, set())
+        for item in res:
+            avail[reg].add(item["model_id"])
+            all_discovered.append(item)
+
+    candidates = assemble_candidates(configured_providers, avail, discovered_ok, all_discovered, limit=40)
+    return {
+        "models": [
+            {
+                "model_id": c["model_id"],
+                "litellm_id": c["litellm_id"],
+                "provider": c["provider"],
+                "provider_label": display_by_reg.get(c["provider"], c["provider"]),
+            }
+            for c in candidates
+        ]
+    }
+
+
 @router.get("/{provider_id}", response_model=ProviderResponse)
 async def get_provider(
     provider_id: UUID,

@@ -100,14 +100,20 @@ async def handle_user_message(data: dict, user_id: str):
     elif msg_type == "approval_decision":
         approval_id = data.get("approval_id")
         approved = bool(data.get("approved"))
-        matched = connection_manager.resolve_approval(approval_id, approved, user_id=user_id)
+        conversation_id = data.get("conversation_id")
+        matched = connection_manager.resolve_approval(
+            approval_id,
+            approved,
+            user_id=user_id,
+            conversation_id=str(conversation_id) if conversation_id else None,
+        )
         if not matched:
             logger.info(f"Approval decision for unknown/expired id {approval_id} from user {user_id}")
 
     elif msg_type == "cancel":
         conversation_id = data.get("conversation_id")
         if conversation_id:
-            matched = connection_manager.request_cancel(str(conversation_id))
+            matched = connection_manager.request_cancel(str(conversation_id), user_id=user_id)
             logger.info(f"Cancel requested by {user_id} for {conversation_id} (matched={matched})")
 
     else:

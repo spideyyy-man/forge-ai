@@ -1,13 +1,19 @@
 """Device management routes."""
 import asyncio
+import ntpath
+import posixpath
+import re
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
-from fastapi import APIRouter, Depends, HTTPException, status
+from typing import List, Optional
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from uuid import UUID
 
+from app.agents.tool_dispatcher import execute_remote_tool
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.deps import get_current_user
@@ -256,3 +262,164 @@ async def update_device_workspace_approval(
         data.action,
         data.path,
     )
+
+
+_SAFE_FOLDER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,119}$")
+
+
+class DeviceFolderCreateRequest(BaseModel):
+    parent_path: str = Field(..., min_length=1, max_length=1024)
+    folder_name: str = Field(..., min_length=1, max_length=120)
+    confirmed: bool = False
+    children: List[str] = Field(default_factory=list)
+
+
+def _join_device_path(parent: str, child: str) -> str:
+    if "\\" in parent or re.match(r"^[A-Za-z]:", parent):
+        return ntpath.normpath(ntpath.join(parent, child))
+    return posixpath.normpath(posixpath.join(parent, child))
+
+
+@router.get("/{device_id}/folders")
+async def list_device_folders(
+    device_id: UUID,
+    path: Optional[str] = Query(default=None),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """List approved folder roots or subdirectories inside an approved root on the connected local agent."""
+    device = await _get_owned_device(device_id, current_user, db)
+    dev_id = str(device.id)
+    if not connection_manager.is_device_connected(dev_id):
+        raise HTTPException(status_code=503, detail="Local agent is disconnected. Start the local agent and try again.")
+
+    approvals = await _request_workspace_approval(dev_id, str(current_user.id), "list")
+    approved_roots: List[str] = approvals.get("approved_workspaces", [])
+
+    if not path or not path.strip():
+        return {
+            "device_id": dev_id,
+            "current_path": None,
+            "approved_workspaces": approved_roots,
+            "folders": [
+                {
+                    "name": root.replace("\\", "/").rstrip("/").split("/")[-1] or root,
+                    "path": root,
+                }
+                for root in approved_roots
+            ],
+        }
+
+    target = path.strip()
+    try:
+        res = await execute_remote_tool(
+            dev_id,
+            "list_directory",
+            {"path": target},
+            user_id=str(current_user.id),
+            timeout_seconds=30,
+        )
+    except ConnectionError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except TimeoutError as exc:
+        raise HTTPException(status_code=504, detail=str(exc)) from exc
+
+    if isinstance(res, dict) and not res.get("success", True):
+        err = str(res.get("error") or "Could not list folder.")
+        code = 403 if any(k in err.lower() for k in ("outside approved", "traversal", "symlink", "permission")) else 400
+        raise HTTPException(status_code=code, detail=err)
+
+    entries = res.get("entries", []) if isinstance(res, dict) else []
+    folders = [
+        {
+            "name": e["name"],
+            "path": _join_device_path(target, e["name"]),
+        }
+        for e in entries
+        if e.get("type") == "directory" and not e.get("skipped")
+    ]
+    return {
+        "device_id": dev_id,
+        "current_path": target,
+        "approved_workspaces": approved_roots,
+        "folders": sorted(folders, key=lambda f: f["name"].lower()),
+    }
+
+
+@router.post("/{device_id}/folders", status_code=status.HTTP_201_CREATED)
+async def create_device_folder(
+    device_id: UUID,
+    data: DeviceFolderCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Create a new project folder (and optional child workstream folders) inside an approved parent folder."""
+    if not data.confirmed:
+        raise HTTPException(
+            status_code=409,
+            detail="Explicit confirmation of the exact target path is required before creating a folder.",
+        )
+
+    folder_name = data.folder_name.strip()
+    if (
+        not _SAFE_FOLDER_NAME_RE.match(folder_name)
+        or "/" in folder_name
+        or "\\" in folder_name
+        or ".." in folder_name
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="Folder name must be a simple folder name without path separators or '..'.",
+        )
+
+    clean_children: List[str] = []
+    for child in data.children:
+        c = child.strip()
+        if not c:
+            continue
+        if not _SAFE_FOLDER_NAME_RE.match(c) or "/" in c or "\\" in c or ".." in c:
+            raise HTTPException(status_code=422, detail=f"Invalid child folder name: {c}")
+        clean_children.append(c)
+
+    device = await _get_owned_device(device_id, current_user, db)
+    dev_id = str(device.id)
+    if not connection_manager.is_device_connected(dev_id):
+        raise HTTPException(status_code=503, detail="Local agent is disconnected. Start the local agent and try again.")
+
+    target_path = _join_device_path(data.parent_path.strip(), folder_name)
+    try:
+        res = await execute_remote_tool(
+            dev_id,
+            "create_directory",
+            {"path": target_path},
+            user_id=str(current_user.id),
+            timeout_seconds=30,
+        )
+    except ConnectionError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except TimeoutError as exc:
+        raise HTTPException(status_code=504, detail=str(exc)) from exc
+
+    if isinstance(res, dict) and not res.get("success", True):
+        err = str(res.get("error") or "Could not create folder.")
+        code = 403 if any(k in err.lower() for k in ("outside approved", "traversal", "symlink", "permission")) else 400
+        raise HTTPException(status_code=code, detail=err)
+
+    created_children: List[str] = []
+    for child in clean_children:
+        child_path = _join_device_path(target_path, child)
+        child_res = await execute_remote_tool(
+            dev_id,
+            "create_directory",
+            {"path": child_path},
+            user_id=str(current_user.id),
+            timeout_seconds=30,
+        )
+        if isinstance(child_res, dict) and child_res.get("success", True):
+            created_children.append(child_path)
+
+    return {
+        "success": True,
+        "path": target_path,
+        "children_created": created_children,
+    }

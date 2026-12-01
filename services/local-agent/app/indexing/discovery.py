@@ -105,13 +105,80 @@ class ProjectDiscovery:
         if (root / "go.mod").exists():
             detected_frameworks.append("Go Modules")
 
+        # Discover real top-level folders, entry points, and test locations on disk.
+        top_folders: List[str] = []
+        try:
+            for item in sorted(root.iterdir(), key=lambda p: p.name.lower()):
+                if item.is_dir() and item.name not in IGNORED_DIRS and not item.name.startswith("."):
+                    top_folders.append(item.name)
+        except Exception:
+            pass
+
+        entry_candidates = [
+            "package.json",
+            "src/index.ts",
+            "src/index.tsx",
+            "src/main.ts",
+            "src/main.tsx",
+            "src/app/page.tsx",
+            "src/app/layout.tsx",
+            "index.html",
+            "main.py",
+            "app.py",
+            "run.py",
+            "app/main.py",
+            "manage.py",
+            "pyproject.toml",
+            "requirements.txt",
+            "Cargo.toml",
+            "src/main.rs",
+            "go.mod",
+            "main.go",
+            "frontend/package.json",
+            "backend/main.py",
+            "backend/app/main.py",
+            "backend/package.json",
+        ]
+        entry_points = [rel for rel in entry_candidates if (root / rel).is_file()]
+
+        test_locations: List[str] = []
+        for current_root, dirs, files in os.walk(root):
+            dirs[:] = [d for d in dirs if d not in IGNORED_DIRS]
+            rel_dir = os.path.relpath(current_root, root).replace("\\", "/")
+            depth = 0 if rel_dir == "." else rel_dir.count("/") + 1
+            if depth > 3:
+                dirs[:] = []
+                continue
+            dir_name = os.path.basename(current_root).lower()
+            if rel_dir != "." and dir_name in {"tests", "test", "__tests__", "e2e", "spec"}:
+                test_locations.append(rel_dir)
+                continue
+            for file in files:
+                lower = file.lower()
+                if (
+                    lower.startswith("test_") and lower.endswith(".py")
+                    or lower.endswith("_test.py")
+                    or ".test." in lower
+                    or ".spec." in lower
+                    or lower.endswith("_test.go")
+                ):
+                    rel_file = file if rel_dir == "." else f"{rel_dir}/{file}"
+                    test_locations.append(rel_file)
+                    if len(test_locations) >= 40:
+                        break
+            if len(test_locations) >= 40:
+                break
+
         sorted_languages = sorted(languages_count.items(), key=lambda x: x[1], reverse=True)
 
         return {
             "success": True,
             "root_path": str(root),
             "total_source_files": total_files,
+            "folders": top_folders[:50],
+            "entry_points": entry_points[:30],
+            "test_locations": sorted(set(test_locations))[:40],
             "languages": [{"language": lang, "file_count": count} for lang, count in sorted_languages],
-            "frameworks": list(set(detected_frameworks)),
+            "frameworks": sorted(set(detected_frameworks)),
             "dependencies_sample": list(dependencies.keys())[:30],
         }

@@ -1,5 +1,5 @@
-import { redirect } from "next/navigation";
+import { OverviewScreen } from "@/components/overview/overview-screen";
 
 export default function HomePage() {
-  redirect("/agent-studio");
+  return <OverviewScreen />;
 }

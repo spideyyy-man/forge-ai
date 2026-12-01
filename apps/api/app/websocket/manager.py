@@ -17,10 +17,14 @@ class ConnectionManager:
         self.user_connections: Dict[str, WebSocket] = {}
         self.device_connections: Dict[str, WebSocket] = {}
         self.pending_requests: Dict[str, dict] = {}
-        # approval_id -> {"future": Future} awaiting a user approve/reject decision.
+        # approval_id -> {"future": Future, "user_id": str, "conversation_id": str, "proposal": dict}
         self.pending_approvals: Dict[str, dict] = {}
         # conversation_id -> Event; set when the user asks to stop that run.
         self.cancel_events: Dict[str, "asyncio.Event"] = {}
+        # conversation_id -> owner user_id; enforces user authorization on WS cancel.
+        self.cancel_owners: Dict[str, str] = {}
+        # conversation_id -> owner user_id for currently executing runs.
+        self.active_runs: Dict[str, str] = {}
 
     async def connect_user(self, websocket: WebSocket, user_id: str, *, already_accepted: bool = False):
         """Accept (if needed) and register an authenticated user WebSocket connection."""
@@ -109,29 +113,76 @@ class ConnectionManager:
             if future and not future.done():
                 future.set_exception(ConnectionError(f"Local agent {device_id} disconnected"))
 
-    # --- Run cancellation (cooperative) ---------------------------------------
-    def get_cancel_event(self, conversation_id: str) -> "asyncio.Event":
-        """Return (creating if needed) the cancel Event for a conversation's run."""
-        event = self.cancel_events.get(conversation_id)
-        if event is None:
-            event = asyncio.Event()
-            self.cancel_events[conversation_id] = event
-        return event
-
-    def request_cancel(self, conversation_id: str) -> bool:
-        """Signal a running task to stop. Returns True if a run was registered to cancel."""
-        event = self.cancel_events.get(conversation_id)
-        if event is None:
+    # --- Active run tracking (per conversation) -------------------------------
+    def register_active_run(self, conversation_id: str, user_id: str) -> bool:
+        """Mark a conversation run as active. Returns False if that conversation is already running."""
+        cid = str(conversation_id)
+        if cid in self.active_runs:
             return False
-        event.set()
+        self.active_runs[cid] = str(user_id)
         return True
 
+    def is_run_active(self, conversation_id: str) -> bool:
+        """Return True if a run is currently executing for this conversation."""
+        return str(conversation_id) in self.active_runs
+
+    def finish_active_run(self, conversation_id: str):
+        """Clear the active run marker for a conversation."""
+        self.active_runs.pop(str(conversation_id), None)
+
+    # --- Run cancellation (cooperative, conversation-scoped) ------------------
+    def get_cancel_event(self, conversation_id: str, *, user_id: Optional[str] = None) -> "asyncio.Event":
+        """Return (creating if needed) the cancel Event for a conversation's run."""
+        cid = str(conversation_id)
+        event = self.cancel_events.get(cid)
+        if event is None:
+            event = asyncio.Event()
+            self.cancel_events[cid] = event
+        if user_id is not None:
+            self.cancel_owners[cid] = str(user_id)
+        return event
+
+    def request_cancel(self, conversation_id: str, *, user_id: Optional[str] = None) -> bool:
+        """Signal a running task to stop. Returns True if a run was registered to cancel.
+
+        When ``user_id`` is provided and the run has a recorded owner, cross-user
+        cancellation attempts are rejected. Also fail-closes any pending approval
+        belonging solely to this conversation so cancellation unblocks immediately.
+        """
+        cid = str(conversation_id)
+        event = self.cancel_events.get(cid)
+        if event is None:
+            return False
+        owner = self.cancel_owners.get(cid)
+        if user_id is not None and owner is not None and owner != str(user_id):
+            logger.warning(
+                "Rejected cross-user cancel request for conversation %s by user %s",
+                cid,
+                user_id,
+            )
+            return False
+        event.set()
+        self._fail_conversation_approvals(cid)
+        return True
+
+    def _fail_conversation_approvals(self, conversation_id: str):
+        """Reject (fail-closed) any pending approvals belonging to one conversation."""
+        cid = str(conversation_id)
+        for approval_id, info in list(self.pending_approvals.items()):
+            if info.get("conversation_id") != cid:
+                continue
+            future = info.get("future")
+            if future and not future.done():
+                future.set_result(False)
+
     def is_cancelled(self, conversation_id: str) -> bool:
-        event = self.cancel_events.get(conversation_id)
+        event = self.cancel_events.get(str(conversation_id))
         return bool(event and event.is_set())
 
     def clear_cancel(self, conversation_id: str):
-        self.cancel_events.pop(conversation_id, None)
+        cid = str(conversation_id)
+        self.cancel_events.pop(cid, None)
+        self.cancel_owners.pop(cid, None)
 
     async def mark_device_disconnected(self, device_id: str, websocket: Optional[WebSocket] = None):
         """Remove the socket and persist DISCONNECTED + last_seen in the DB."""
@@ -223,12 +274,17 @@ class ConnectionManager:
         approval_id = str(uuid.uuid4())
         loop = asyncio.get_running_loop()
         future: asyncio.Future = loop.create_future()
-        self.pending_approvals[approval_id] = {"future": future, "user_id": user_id}
+        self.pending_approvals[approval_id] = {
+            "future": future,
+            "user_id": str(user_id),
+            "conversation_id": str(conversation_id),
+            "proposal": proposal,
+        }
 
         await self.send_to_user(user_id, {
             "type": "approval_request",
             "approval_id": approval_id,
-            "conversation_id": conversation_id,
+            "conversation_id": str(conversation_id),
             "proposal": proposal,
         })
 
@@ -240,22 +296,54 @@ class ConnectionManager:
         finally:
             self.pending_approvals.pop(approval_id, None)
 
+    def get_pending_approval(
+        self,
+        conversation_id: str,
+        *,
+        user_id: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Return the active pending approval for a conversation (for refresh/tab restore)."""
+        cid = str(conversation_id)
+        for approval_id, info in list(self.pending_approvals.items()):
+            if info.get("conversation_id") != cid:
+                continue
+            if user_id is not None and info.get("user_id") != str(user_id):
+                continue
+            future = info.get("future")
+            if future is not None and future.done():
+                continue
+            return {
+                "approval_id": approval_id,
+                "conversation_id": cid,
+                "proposal": info.get("proposal"),
+            }
+        return None
+
     def resolve_approval(
         self,
         approval_id: str,
         approved: bool,
         *,
         user_id: Optional[str] = None,
+        conversation_id: Optional[str] = None,
     ) -> bool:
         """Resolve a pending approval future from a user's decision. Returns True if matched."""
         info = self.pending_approvals.get(approval_id)
         if not info:
             return False
-        if user_id is not None and info.get("user_id") != user_id:
+        if user_id is not None and info.get("user_id") != str(user_id):
             logger.warning(
                 "Rejected cross-user approval decision for %s by user %s",
                 approval_id,
                 user_id,
+            )
+            return False
+        if conversation_id is not None and info.get("conversation_id") != str(conversation_id):
+            logger.warning(
+                "Rejected cross-conversation approval decision for %s (expected %s, got %s)",
+                approval_id,
+                info.get("conversation_id"),
+                conversation_id,
             )
             return False
         future = info.get("future")

@@ -121,6 +121,7 @@ class ForgeAgent:
         self.tool_registry.register("git_checkout", self.git_ops.checkout)
         self.tool_registry.register("git_commit", self.git_ops.commit)
         self.tool_registry.register("git_create_checkpoint", self.git_ops.create_checkpoint)
+        self.tool_registry.register("git_list_checkpoints", self.git_ops.list_checkpoints)
         self.tool_registry.register("git_rollback", self.git_ops.rollback)
 
         # Search tools

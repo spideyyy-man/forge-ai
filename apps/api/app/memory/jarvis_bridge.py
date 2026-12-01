@@ -1,7 +1,8 @@
-"""Optional local bridge to JARVIS shared memory and agent events.
+"""Optional local bridge to JARVIS scoped shared memory.
 
 Disabled unless a local JARVIS URL and Forge agent credential are available. It never
 falls back to a public endpoint and never blocks a Forge run when JARVIS is offline.
+Agent progress stays in the existing activity ledger and Forge run store.
 """
 from __future__ import annotations
 
@@ -87,12 +88,6 @@ class JarvisBridge:
             for row in active[:8]:
                 sections.append(f"- {str(row.get('app', 'Agent'))[:60]} on {str(row.get('project', project))[:100]}: {row.get('status')}")
         return "\n".join(sections)[:7000]
-
-    async def publish_event(self, event_type: str, project: str, payload: dict | None = None) -> dict:
-        event_payload = {"project": project, **(payload or {})}
-        return await self._post("/api/agent/v1/events", {
-            "event_type": event_type, "task_id": "", "payload": event_payload,
-        })
 
     async def propose_memory(self, content: str, project: str, *, kind: str = "fact",
                              confidence: float = 0.7, tags: list[str] | None = None,

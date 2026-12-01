@@ -2,7 +2,10 @@
 from pydantic import BaseModel, Field
 from uuid import UUID
 from datetime import datetime
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Literal
+
+
+WorkMode = Literal["fullstack", "frontend", "backend"]
 
 
 class ConversationCreate(BaseModel):
@@ -10,6 +13,7 @@ class ConversationCreate(BaseModel):
     title: Optional[str] = None
     model_id: Optional[str] = None
     agent_type: Optional[str] = "general"
+    work_mode: Optional[WorkMode] = None
 
 
 class ConversationResponse(BaseModel):
@@ -19,6 +23,7 @@ class ConversationResponse(BaseModel):
     title: Optional[str] = None
     model_id: Optional[str] = None
     agent_type: Optional[str] = None
+    work_mode: Optional[WorkMode] = None
     status: str
     created_at: datetime
     updated_at: Optional[datetime] = None
@@ -30,6 +35,7 @@ class MessageCreate(BaseModel):
     role: str = Field(default="user")
     content: str = Field(..., min_length=1)
     model_override: Optional[str] = None
+    work_mode: Optional[WorkMode] = None
 
 
 class MessageResponse(BaseModel):

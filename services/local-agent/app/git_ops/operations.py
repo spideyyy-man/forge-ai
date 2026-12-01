@@ -80,6 +80,33 @@ class GitOperations:
                 return meta
         return None
 
+    async def list_checkpoints(self, repo_path: str, limit: int = 20, **kwargs) -> Dict[str, Any]:
+        """List saved FORGE checkpoints (distinct from regular Git commits)."""
+        self.validator.validate(repo_path)
+        try:
+            repo = self._get_repo(repo_path)
+            ckpt_dir = Path(repo.git_dir) / "forge-checkpoints"
+            if not ckpt_dir.exists():
+                return {"success": True, "checkpoints": []}
+            items = []
+            for meta_file in ckpt_dir.glob("*.json"):
+                try:
+                    meta = json.loads(meta_file.read_text(encoding="utf-8"))
+                    items.append({
+                        "checkpoint_id": str(meta.get("checkpoint_id", meta_file.stem)),
+                        "hash": str(meta.get("snapshot_commit", ""))[:8],
+                        "full_hash": str(meta.get("snapshot_commit", "")),
+                        "message": str(meta.get("message", "FORGE Checkpoint")),
+                        "created_at": meta.get("created_at"),
+                        "branch": meta.get("branch"),
+                    })
+                except Exception:
+                    continue
+            items.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
+            return {"success": True, "checkpoints": items[: max(1, min(limit, 50))]}
+        except Exception as e:
+            return {"success": False, "error": str(e), "checkpoints": []}
+
     async def status(self, repo_path: str, **kwargs) -> Dict[str, Any]:
         """Get git status."""
         self.validator.validate(repo_path)

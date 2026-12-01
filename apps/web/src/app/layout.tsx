@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import "./globals.css";
 import { AppShell } from "@/components/layout/app-shell";
 
@@ -23,7 +24,9 @@ export default function RootLayout({
         />
       </head>
       <body className="antialiased app-ambient text-foreground">
-        <AppShell>{children}</AppShell>
+        <Suspense fallback={null}>
+          <AppShell>{children}</AppShell>
+        </Suspense>
       </body>
     </html>
   );

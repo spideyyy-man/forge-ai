@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import Link from "next/link";
 import { useDeviceStore } from "@/stores/device-store";
 import { useUIStore } from "@/stores/ui-store";
 import { api } from "@/lib/api";
@@ -227,9 +228,18 @@ export const DevicePairingModal = () => {
 
               {/* Live pairing result — polls the backend so the user gets real confirmation. */}
               {connected ? (
-                <div className="flex items-center gap-2 p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 text-xs">
-                  <CheckCircle className="h-4 w-4 shrink-0" />
-                  <span>Agent connected — you&apos;re all set. You can close this.</span>
+                <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 text-xs">
+                  <div className="flex items-center gap-2">
+                    <CheckCircle className="h-4 w-4 shrink-0" />
+                    <span>Device connected. Next step: configure a model.</span>
+                  </div>
+                  <Link
+                    href="/models"
+                    onClick={handleClose}
+                    className="font-semibold text-emerald-200 underline underline-offset-2 hover:text-white"
+                  >
+                    Configure models →
+                  </Link>
                 </div>
               ) : (
                 <div className="flex items-center justify-center gap-2 text-[11px] text-slate-400">
@@ -265,7 +275,7 @@ export const DevicePairingModal = () => {
                 <details className="text-[11px] text-slate-500">
                   <summary className="cursor-pointer hover:text-slate-400">Prefer to run it manually?</summary>
                   <code className="block font-mono bg-black/40 p-2 rounded text-slate-300 select-all overflow-x-auto mt-1.5">
-                    cd "{agentDir}"{"\n"}.\venv\Scripts\python.exe run.py --pair {generatedPairingCode} --device-id {deviceId}
+                    {`cd "${agentDir}"\n.\\venv\\Scripts\\python.exe run.py --pair ${generatedPairingCode} --device-id ${deviceId}`}
                   </code>
                 </details>
               </div>
