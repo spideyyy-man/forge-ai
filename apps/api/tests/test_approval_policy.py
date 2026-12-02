@@ -132,3 +132,82 @@ async def test_default_policy_gates_writes():
         emit=_noop, device_connected=True, policy=None,  # default -> writes gated
     )
     assert len(approvals) == 1 and approvals[0]["kind"] == "edit"
+
+
+async def test_file_write_is_blocked_when_prewrite_checkpoint_unavailable():
+    turns = iter([
+        _Msg(tool_calls=[_TC("c1", "apply_edit", path="/ws/a.py", content="approved")]),
+        _Msg(content="done"),
+    ])
+    writes = []
+    events = []
+
+    async def complete(messages, tools):
+        return {"success": True, "message": next(turns)}
+
+    async def exec_tool(name, args):
+        if name == "apply_edit" and args.get("dry_run"):
+            return {
+                "success": True, "diff": "+approved", "additions": 1,
+                "deletions": 0, "created": False,
+                "original_sha256": "preview-hash", "expected_exists": True,
+            }
+        writes.append((name, dict(args)))
+        return {"success": True, "old_content": "old", "created": False}
+
+    async def approve(proposal):
+        return True
+
+    async def emit(event):
+        events.append(event)
+
+    async def unavailable_checkpoint():
+        return None
+
+    result = await run_engineering_loop(
+        description="edit a.py", repo_context="", workspace_path="/ws",
+        complete=complete, exec_tool=exec_tool, request_approval=approve,
+        emit=emit, device_connected=True, before_first_write=unavailable_checkpoint,
+    )
+    assert writes == []
+    assert result["modified_files"] == []
+    assert any(event.get("event_type") == "write_blocked" for event in events)
+
+
+async def test_file_write_proceeds_only_after_checkpoint_is_created():
+    turns = iter([
+        _Msg(tool_calls=[_TC("c1", "apply_edit", path="/ws/a.py", content="approved")]),
+        _Msg(content="done"),
+    ])
+    writes = []
+    checkpoint_calls = []
+
+    async def complete(messages, tools):
+        return {"success": True, "message": next(turns)}
+
+    async def exec_tool(name, args):
+        writes.append((name, dict(args)))
+        if args.get("dry_run"):
+            return {
+                "success": True, "diff": "+approved", "additions": 1,
+                "deletions": 0, "created": False,
+                "original_sha256": "preview-hash", "expected_exists": True,
+            }
+        return {"success": True, "old_content": "old", "created": False}
+
+    async def approve(proposal):
+        return True
+
+    async def create_checkpoint():
+        checkpoint_calls.append(True)
+        return "checkpoint-123"
+
+    result = await run_engineering_loop(
+        description="edit a.py", repo_context="", workspace_path="/ws",
+        complete=complete, exec_tool=exec_tool, request_approval=approve,
+        emit=_noop, device_connected=True, before_first_write=create_checkpoint,
+    )
+    assert checkpoint_calls == [True]
+    assert len(writes) == 2
+    assert writes[1][1]["expected_sha256"] == "preview-hash"
+    assert "/ws/a.py" in result["modified_files"]

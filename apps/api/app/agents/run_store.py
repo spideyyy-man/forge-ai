@@ -34,6 +34,16 @@ def slim_event(event: Dict[str, Any]) -> Dict[str, Any]:
         out["tool"] = event["tool"]
     if "ok" in event:
         out["ok"] = event["ok"]
+    if "checkpoint_id" in event and event["checkpoint_id"]:
+        out["checkpoint_id"] = str(event["checkpoint_id"])
+    # Skill telemetry stores IDs and provenance only, never instruction bodies.
+    if out["type"] == "skills_activated":
+        skill_ids = event.get("skill_ids")
+        if isinstance(skill_ids, list):
+            out["skill_ids"] = [str(value)[:80] for value in skill_ids[:4] if isinstance(value, str)]
+        sources = event.get("sources")
+        if isinstance(sources, list):
+            out["sources"] = [str(value)[:40] for value in sources[:4] if isinstance(value, str)]
     args = event.get("arguments")
     if isinstance(args, dict):
         out["target"] = (

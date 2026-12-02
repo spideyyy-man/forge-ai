@@ -27,7 +27,7 @@ async def test_verification_skipped_when_no_files_changed(monkeypatch, base_stat
 
 
 async def test_verification_skipped_when_no_framework(monkeypatch, base_state):
-    async def fake_exec(device_id, tool, args):
+    async def fake_exec(device_id, tool, args, **kwargs):
         return {"success": False, "error": "No test framework detected", "status": "no_tests"}
 
     monkeypatch.setattr(wf, "execute_remote_tool", fake_exec)
@@ -37,12 +37,17 @@ async def test_verification_skipped_when_no_framework(monkeypatch, base_state):
 
 
 async def test_verification_fails_and_captures_output(monkeypatch, base_state):
-    async def fake_exec(device_id, tool, args):
+    async def fake_exec(device_id, tool, args, **kwargs):
         assert tool == "run_tests"
+        if args.get("dry_run"):
+            return {"success": True, "dry_run": True, "test_command": "pytest"}
         return {"success": False, "exit_code": 1, "test_command": "pytest",
                 "stdout": "collected 2 items\n", "stderr": "E   assert 1 == 2\n"}
 
     monkeypatch.setattr(wf, "execute_remote_tool", fake_exec)
+    from app.websocket.manager import connection_manager
+    async def approve(*args): return True
+    monkeypatch.setattr(connection_manager, "request_user_approval", approve)
     out = await wf.verification_node(base_state)
     assert out["verification_passed"] is False
     assert out["status"] == "FAILED"
@@ -64,10 +69,15 @@ async def test_verification_transport_failure_is_unverified_and_not_repaired(mon
 
 
 async def test_verification_passes_on_green_tests(monkeypatch, base_state):
-    async def fake_exec(device_id, tool, args):
+    async def fake_exec(device_id, tool, args, **kwargs):
+        if args.get("dry_run"):
+            return {"success": True, "dry_run": True, "test_command": "pytest"}
         return {"success": True, "exit_code": 0, "test_command": "pytest", "stdout": "2 passed\n"}
 
     monkeypatch.setattr(wf, "execute_remote_tool", fake_exec)
+    from app.websocket.manager import connection_manager
+    async def approve(*args): return True
+    monkeypatch.setattr(connection_manager, "request_user_approval", approve)
     out = await wf.verification_node(base_state)
     assert out["verification_passed"] is True
     assert out["verification_status"] == "passed"
@@ -116,3 +126,67 @@ async def test_planner_uses_explicit_fallback_when_model_is_unavailable(monkeypa
     assert out["plan_source"] == "fallback"
     assert len(out["plan"]) == 5
     assert "fallback checklist" in out["messages"][0]["content"]
+
+
+async def test_generic_verification_requires_approval_for_discovered_command(monkeypatch, base_state):
+    calls = []
+    async def fake_exec(device_id, tool, args, **kwargs):
+        calls.append((tool, dict(args)))
+        if args.get("dry_run"):
+            return {"success": True, "dry_run": True, "test_command": "npm test"}
+        return {"success": True, "exit_code": 0, "test_command": "npm test"}
+
+    approvals = []
+    async def approve(user_id, conversation_id, proposal):
+        approvals.append(proposal)
+        return False
+
+    monkeypatch.setattr(wf, "execute_remote_tool", fake_exec)
+    from app.websocket.manager import connection_manager
+    monkeypatch.setattr(connection_manager, "request_user_approval", approve)
+    out = await wf.verification_node(base_state)
+    assert out["verification_status"] == "skipped"
+    assert len(calls) == 1 and calls[0][1]["dry_run"] is True
+    assert approvals[0]["command"] == "npm test"
+    assert approvals[0]["purpose"] == "verification"
+
+
+async def test_generic_verification_executes_only_after_approval(monkeypatch, base_state):
+    calls = []
+    async def fake_exec(device_id, tool, args, **kwargs):
+        calls.append(dict(args))
+        if args.get("dry_run"):
+            return {"success": True, "dry_run": True, "test_command": "pytest"}
+        return {"success": True, "exit_code": 0, "test_command": "pytest"}
+
+    async def approve(*args):
+        return True
+
+    monkeypatch.setattr(wf, "execute_remote_tool", fake_exec)
+    from app.websocket.manager import connection_manager
+    monkeypatch.setattr(connection_manager, "request_user_approval", approve)
+    out = await wf.verification_node(base_state)
+    assert out["verification_status"] == "passed"
+    assert len(calls) == 2
+    assert calls[1]["test_command"] == "pytest"
+    assert "dry_run" not in calls[1]
+
+
+async def test_generic_verification_honors_command_exec_auto_policy(monkeypatch, base_state):
+    base_state["approval_policy"] = {"command_exec": "auto"}
+    calls = []
+    async def fake_exec(device_id, tool, args, **kwargs):
+        calls.append(dict(args))
+        if args.get("dry_run"):
+            return {"success": True, "dry_run": True, "test_command": "pytest"}
+        return {"success": True, "exit_code": 0}
+
+    async def unexpected_approval(*args):
+        pytest.fail("auto command policy must not request approval")
+
+    monkeypatch.setattr(wf, "execute_remote_tool", fake_exec)
+    from app.websocket.manager import connection_manager
+    monkeypatch.setattr(connection_manager, "request_user_approval", unexpected_approval)
+    out = await wf.verification_node(base_state)
+    assert out["verification_status"] == "passed"
+    assert len(calls) == 2

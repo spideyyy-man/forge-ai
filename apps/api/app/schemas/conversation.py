@@ -6,6 +6,7 @@ from typing import Optional, List, Dict, Any, Literal
 
 
 WorkMode = Literal["fullstack", "frontend", "backend"]
+AgentMode = Literal["autonomous", "review", "plan_only"]
 
 
 class ConversationCreate(BaseModel):
@@ -36,6 +37,7 @@ class MessageCreate(BaseModel):
     content: str = Field(..., min_length=1)
     model_override: Optional[str] = None
     work_mode: Optional[WorkMode] = None
+    agent_mode: Optional[AgentMode] = None
 
 
 class MessageResponse(BaseModel):

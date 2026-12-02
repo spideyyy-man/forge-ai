@@ -20,12 +20,14 @@ This document describes FORGE AI's implemented security controls, known limitati
 - All filesystem, Git, and terminal `cwd` paths are canonically validated against explicitly approved workspace roots (`PathValidator.resolve_and_validate`).
 - Rejects null bytes/control chars, `..` traversal segments, UNC paths (`\\server\share`, `//...`), Windows device namespaces (`\\?\`, `\\.\`), Windows Alternate Data Streams (`file:stream`), Windows reserved device names (`CON`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`), and file or parent-directory symlink escapes (including nonexistent nested targets).
 - Protected patterns (`.env`, `.env.*`, `*.pem`, `*.key`, `id_rsa*`, `id_ed25519*`, `*.pfx`, `*.p12`) are checked against both raw and canonical paths.
-- **Residual limitation:** Canonical validation narrows but cannot eliminate OS-level TOCTOU races on Windows where `pathlib` lacks atomic `openat(..., O_NOFOLLOW)` directory-fd semantics.
+- Agent file writes use a same-directory temporary file plus atomic replacement; the final path is revalidated immediately before replacement. Edit approvals carry the previewed file SHA-256 (and existence state), and application aborts if the file changed after preview.
+- **Residual limitation:** Canonical validation and atomic replacement narrow but cannot eliminate parent-directory TOCTOU races on Windows where `pathlib` lacks atomic `openat(..., O_NOFOLLOW)` directory-fd semantics.
 
 ## 3. Terminal Security *(Implemented & Tested — Defense-in-Depth, NOT an OS Sandbox)*
 
 - Commands execute through the platform shell (`asyncio.create_subprocess_shell`) to preserve Windows developer workflows.
 - `CommandPolicy` classifies commands across 5 risk tiers (`SAFE`, `LOW`, `MEDIUM`, `HIGH`, `CRITICAL`), evaluating chained segments (`&&`, `||`, `;`, `|`, newlines) at maximum risk and flooring redirections/subshells at `MEDIUM`.
+- Generic verification first performs non-executing test-command discovery, then routes the exact discovered command through the shared `command_exec` approval policy before execution. Configured verification commands use the same policy resolver; the high-risk command floor still applies.
 - `CommandExecutor` validates `cwd` against `PathValidator`, strips sensitive environment variables (`SECRET`, `TOKEN`, `API_KEY`, `PASSWORD`, `DATABASE_URL`, etc.), bounds stdout/stderr capture with truncation reporting, and recursively terminates process trees (`psutil`) on timeout or end-to-end cancellation (`cancel_execution`).
 - **Residual limitation:** Regex/segment classification and environment filtering are defense-in-depth, NOT an OS sandbox (containers, Job Objects, or restricted Windows tokens are out of v0.1 scope).
 
@@ -44,5 +46,8 @@ This document describes FORGE AI's implemented security controls, known limitati
 
 ## 6. Network & Planned Controls
 
-- **Implemented:** CORS restricted to configured `CORS_ORIGINS`; authenticated user & device WebSockets.
+- **Implemented:** CORS restricted to configured `CORS_ORIGINS`; authenticated user & device WebSockets. Device tool responses are bound to the authenticated device's pending correlation request, and execution-stream recipients are derived from the device's database owner rather than payload-supplied user IDs.
+- Cancellation fails any pending approval for the same conversation immediately; approval waits remain fail-closed.
 - **Planned (Post-v0.1):** Per-endpoint API rate limiting, message replay nonces, and OS-level process sandboxing.
+- File edits are fail-closed when a pre-write Git checkpoint cannot be created: Forge refuses the write and returns an actionable error instead of relying only on post-write undo buffers. This requires an initialized, usable Git repository for write-enabled engineering tasks.
+- The local-agent acceptance suite exercises a real temporary Git repository through checkpoint, preview, hash-bound apply, and rollback; it is not a substitute for a full browser/device/provider deployment smoke test.

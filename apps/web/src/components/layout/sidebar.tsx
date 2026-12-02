@@ -13,6 +13,7 @@ import {
   Bot,
   FolderKanban,
   Cpu,
+  Blocks,
   Settings,
   Pin,
   PinOff,
@@ -25,6 +26,7 @@ const NAV_ITEMS = [
   { label: "Overview", href: "/", icon: LayoutDashboard, match: (p: string) => p === "/" || p === "/dashboard" },
   { label: "Projects", href: "/projects", icon: FolderKanban, match: (p: string) => p === "/projects" || p.startsWith("/projects/") },
   { label: "Agent Studio", href: "/agent-studio", icon: Bot, match: (p: string) => p === "/agent-studio" },
+  { label: "Skills", href: "/skills", icon: Blocks, match: (p: string) => p === "/skills" || p.startsWith("/skills/") },
   { label: "Models", href: "/models", icon: Cpu, match: (p: string) => p === "/models" },
   { label: "Settings", href: "/settings", icon: Settings, match: (p: string) => p === "/settings" },
 ];

@@ -19,13 +19,16 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install dependencies
-        run: pip install -r requirements.txt pytest pytest-asyncio aiosqlite httpx
-      - name: Run API test suite
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest pytest-asyncio httpx
+      - name: Run pytest
         run: python -m pytest -q
 
   local-agent-tests:
     name: Local Agent (pytest)
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     defaults:
       run:
         working-directory: services/local-agent
@@ -35,12 +38,15 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install dependencies
-        run: pip install -r requirements.txt pytest pytest-asyncio
-      - name: Run Local Agent security & unit tests
-        run: python -m pytest -q
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest pytest-asyncio
+      - name: Run pytest
+        run: python -m pytest -q --basetemp=.pytest_tmp
 
   web-checks:
-    name: Web Frontend (typecheck, lint, build)
+    name: Frontend (lint, typecheck, unit tests, build)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -50,13 +56,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: npm
+          cache: "npm"
           cache-dependency-path: apps/web/package-lock.json
       - name: Install dependencies
         run: npm ci
-      - name: TypeScript typecheck
-        run: npx tsc --noEmit
       - name: ESLint
         run: npm run lint
+      - name: TypeScript typecheck
+        run: npx tsc --noEmit
+      - name: Frontend unit tests
+        run: node --experimental-strip-types --test src/lib/__tests__/studio-tabs.test.mjs src/lib/__tests__/project-defaults.test.mjs
       - name: Production build
         run: npm run build

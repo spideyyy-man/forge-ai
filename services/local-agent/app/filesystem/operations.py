@@ -2,7 +2,9 @@
 import os
 import stat
 import difflib
+import hashlib
 import logging
+import tempfile
 from pathlib import Path
 from typing import Optional, Dict, Any, List
 from datetime import datetime, timezone
@@ -11,6 +13,58 @@ from app.security.path_validator import PathValidator
 from app.security.audit import AuditLogger
 
 logger = logging.getLogger(__name__)
+
+
+def _atomic_write_text(
+    path: Path,
+    content: str,
+    *,
+    expected_sha256: Optional[str] = None,
+    expected_exists: Optional[bool] = None,
+) -> None:
+    """Write beside the destination and atomically replace the final path.
+
+    This avoids following a last-component symlink during the final write. Parent
+    directory replacement races remain an OS-level limitation on Windows.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    current_exists = path.exists()
+    if expected_exists is not None and current_exists != expected_exists:
+        raise RuntimeError("File existence changed after approval preview; request a fresh diff.")
+    if expected_sha256 is not None:
+        current_hash = hashlib.sha256(path.read_bytes()).hexdigest() if current_exists else None
+        if current_hash != expected_sha256:
+            raise RuntimeError("File changed after approval preview; request a fresh diff.")
+    existing_mode = None
+    try:
+        existing_mode = stat.S_IMODE(path.stat().st_mode)
+    except FileNotFoundError:
+        pass
+    fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.forge-", suffix=".tmp", dir=str(path.parent))
+    temp_path = Path(temp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if existing_mode is not None:
+            os.chmod(temp_path, existing_mode)
+        # Recheck immediately before replace to narrow the validation/write race.
+        current_exists = path.exists()
+        if expected_exists is not None and current_exists != expected_exists:
+            raise RuntimeError("File existence changed after approval preview; request a fresh diff.")
+        if expected_sha256 is not None:
+            current_hash = hashlib.sha256(path.read_bytes()).hexdigest() if current_exists else None
+            if current_hash != expected_sha256:
+                raise RuntimeError("File changed after approval preview; request a fresh diff.")
+        os.replace(temp_path, path)
+    except Exception:
+        try:
+            temp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
 
 # Directories to skip during listing
 IGNORED_DIRS = {".git", "node_modules", "__pycache__", ".next", "venv", ".venv", "dist", "build", ".tox", ".pytest_cache"}
@@ -135,7 +189,7 @@ class FileSystemOperations:
 
         try:
             existed = p.exists()
-            p.write_text(content, encoding="utf-8")
+            _atomic_write_text(p, content)
             self.audit.log("write_file", path, True, {"existed": existed, "size": len(content)})
             return {"success": True, "path": path, "size": len(content), "created": not existed}
         except Exception as e:
@@ -147,6 +201,8 @@ class FileSystemOperations:
         content: str,
         dry_run: bool = False,
         create_parents: bool = True,
+        expected_sha256: Optional[str] = None,
+        expected_exists: Optional[bool] = None,
         **kwargs,
     ) -> Dict[str, Any]:
         """Apply an edit that replaces a file's full contents, returning a unified diff.
@@ -166,6 +222,8 @@ class FileSystemOperations:
             return {"success": False, "error": f"Protected file: {path}"}
         p = self.validator.resolve_and_validate(path)
         existed = p.exists()
+        if expected_exists is not None and existed != expected_exists:
+            return {"success": False, "stale_preview": True, "error": "File existence changed after preview; request a fresh diff."}
         if existed and not p.is_file():
             return {"success": False, "error": f"Not a file: {path}"}
 
@@ -179,8 +237,13 @@ class FileSystemOperations:
             except Exception as e:
                 return {"success": False, "error": f"Could not read existing file: {e}"}
 
+        current_sha256 = hashlib.sha256(p.read_bytes()).hexdigest() if existed else None
+        if not dry_run and expected_sha256 is not None and current_sha256 != expected_sha256:
+            return {"success": False, "stale_preview": True, "error": "File changed after approval preview; request a fresh diff."}
         diff_info = compute_unified_diff(old_content, content, path)
         result = {
+            "original_sha256": current_sha256,
+            "expected_exists": existed,
             "success": True,
             "path": path,
             "dry_run": dry_run,
@@ -199,7 +262,9 @@ class FileSystemOperations:
             return {"success": False, "error": f"Parent directory does not exist: {p.parent}"}
 
         try:
-            p.write_text(content, encoding="utf-8")
+            _atomic_write_text(
+                p, content, expected_sha256=expected_sha256, expected_exists=expected_exists,
+            )
             self.audit.log("apply_edit", path, True, {"existed": existed, "size": len(content),
                                                       "additions": diff_info["additions"],
                                                       "deletions": diff_info["deletions"]})
@@ -215,6 +280,7 @@ class FileSystemOperations:
         new_text: str,
         expected_replacements: int = 1,
         dry_run: bool = False,
+        expected_sha256: Optional[str] = None,
         **kwargs,
     ) -> Dict[str, Any]:
         """Replace an exact text block after a caller-approved preview.
@@ -236,6 +302,10 @@ class FileSystemOperations:
         if size > self.max_file_size:
             return {"success": False, "error": f"File too large to edit: {size} bytes (max: {self.max_file_size})"}
         try:
+            raw_original = p.read_bytes()
+            current_sha256 = hashlib.sha256(raw_original).hexdigest()
+            if not dry_run and expected_sha256 is not None and current_sha256 != expected_sha256:
+                return {"success": False, "stale_preview": True, "error": "File changed after approval preview; request a fresh diff."}
             original = p.read_text(encoding="utf-8", errors="replace")
         except Exception as e:
             return {"success": False, "error": f"Could not read existing file: {e}"}
@@ -253,6 +323,7 @@ class FileSystemOperations:
             "path": path,
             "dry_run": dry_run,
             "created": False,
+            "original_sha256": current_sha256,
             "old_content": original,
             "unchanged": original == updated,
             "matches": count,
@@ -261,7 +332,7 @@ class FileSystemOperations:
         if dry_run or original == updated:
             return result
         try:
-            p.write_text(updated, encoding="utf-8")
+            _atomic_write_text(p, updated, expected_sha256=expected_sha256, expected_exists=True)
             self.audit.log("replace_in_file", path, True, {
                 "matches": count,
                 "size": len(updated),
@@ -304,7 +375,7 @@ class FileSystemOperations:
 
         try:
             p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(original_content, encoding="utf-8")
+            _atomic_write_text(p, original_content)
             self.audit.log("revert_file", path, True, {"action": "restore", "size": len(original_content)})
             return {"success": True, "path": path, "reverted": True, "action": "restored"}
         except Exception as e:
@@ -321,7 +392,7 @@ class FileSystemOperations:
 
         try:
             p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(content, encoding="utf-8")
+            _atomic_write_text(p, content)
             self.audit.log("create_file", path, True)
             return {"success": True, "path": path}
         except Exception as e:

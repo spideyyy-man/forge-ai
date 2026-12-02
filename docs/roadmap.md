@@ -84,16 +84,20 @@ Ship a narrow end-to-end coding workflow that is safe and understandable. Do not
 
 **Exit gate:** an external developer can install, use, understand, and safely report issues against the release.
 
-## Post-v0.1 — Only after the core is stable
+## Post-v0.1 — Forge Intelligence Program
 
-Potential follow-on work:
-- Better codebase indexing and symbol-aware retrieval.
-- Stronger project memory with explicit user control.
-- More model providers and capability-aware routing.
-- Improved streaming and context management.
-- Optional multi-agent workflows for tasks that justify them.
-- Cross-platform local-agent support.
-- Optional deployment workflows with explicit approvals.
+**Architecture source:** [docs/forge-intelligence-spec.md](forge-intelligence-spec.md). This is a staged target, not a claim that the capabilities are already implemented. Preserve the v0.1 exit gates above; do not let advanced intelligence work destabilize the dependable core.
+
+1. **I-1 — Routing correctness and telemetry:** verify model IDs/capabilities; preserve hard privacy/provider/capability/budget filters; classify task categories; expose per-call routing traces; establish fixed-model baselines.
+2. **I-2 — Hybrid Skill Intelligence:** curated built-in skills + user-created skills + reviewed community imports; progressive disclosure; provenance/trust/version metadata; imported scripts remain behind normal tool approval.
+3. **I-3 — Hybrid Project Map maintenance:** watcher/Git-driven incremental updates plus periodic full reconciliation; provenance, freshness, parser coverage, and recovery states.
+4. **I-4 — Graph-aware retrieval:** symbol/reference/dependency relationships, API/data/UI contracts, lexical + semantic retrieval, evidence-grounded context assembly and impact-based test selection.
+5. **I-5 — Adaptive escalation and Quality Intelligence:** evidence-based model escalation, bounded recovery budgets, reviewer/verification stages only where benchmarks show benefit, and AUTO comparison against fixed-model baselines.
+6. **I-6 — Advanced coordination:** consider parallel specialist agents only after single-agent state, file-conflict control, cancellation, auditability, and recovery are robust.
+
+**Owner decisions accepted:** D-010 Adaptive AUTO routing; D-011 Hybrid Skills; D-012 Hybrid Project Map. See `docs/decisions.md`.
+
+**Program rule:** each stage needs focused tests and a measurable exit gate. Prioritize correctness and task success over model count, agent count, or UI complexity.
 
 ## Priority rule
 

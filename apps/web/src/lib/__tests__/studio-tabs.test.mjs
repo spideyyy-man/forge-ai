@@ -351,3 +351,32 @@ test("attachConversationToTab updates tab title from authoritative API conversat
   assert.equal(getActiveTab(state).conversationId, CONV_1.id);
   assert.equal(getActiveTab(state).title, "Server Canonical Title");
 });
+
+test("WS checkpoint_created and batch_edit approval route cleanly to matching tab", () => {
+  let state = openConversationTab(createInitialStudioTabsState(), CONV_1, [PROJ_A]).state;
+  const tabId = state.activeTabId;
+
+  state = applyWsEventToTabs(state, {
+    type: "agent_event",
+    event_type: "checkpoint_created",
+    conversation_id: CONV_1.id,
+    checkpoint_id: "cp-1234abcd",
+  });
+  assert.equal(state.tabs.find((t) => t.tabId === tabId).runRecord?.checkpoint_id, "cp-1234abcd");
+
+  state = applyWsEventToTabs(state, {
+    type: "approval_request",
+    conversation_id: CONV_1.id,
+    approval_id: "apr-batch-1",
+    proposal: {
+      kind: "batch_edit",
+      edits: [
+        { path: "frontend/app.js", diff: "+ok", additions: 1, deletions: 0 },
+        { path: "backend/server.py", diff: "+ok", additions: 1, deletions: 0 },
+      ],
+    },
+  });
+  const tab = state.tabs.find((t) => t.tabId === tabId);
+  assert.equal(tab.approval?.proposal.kind, "batch_edit");
+  assert.equal(tab.approval?.proposal.edits.length, 2);
+});

@@ -242,6 +242,27 @@ def build_project_task_context(
 
     shared_memory = format_shared_memory(normalized)
 
+    verification_commands: List[Dict[str, str]] = []
+    if is_fullstack:
+        role_configs = {
+            "frontend": fs.get("frontend") if isinstance(fs.get("frontend"), dict) else {},
+            "backend": fs.get("backend") if isinstance(fs.get("backend"), dict) else {},
+        }
+        roles_for_verify = (effective_mode,) if effective_mode in ("frontend", "backend") else ("backend", "frontend")
+        for role_name in roles_for_verify:
+            cfg = role_configs[role_name]
+            rel_path = _clean_str(cfg.get("relative_path")) or role_name
+            role_cwd, _ = resolve_workstream_workspace_path(project_root, rel_path)
+            test_cmd = _clean_str(cfg.get("test_command"))
+            build_cmd = _clean_str(cfg.get("build_command"))
+            if test_cmd or build_cmd:
+                verification_commands.append({
+                    "role": role_name,
+                    "cwd": role_cwd,
+                    "test_command": test_cmd,
+                    "build_command": build_cmd,
+                })
+
     return {
         "workspace_path": workspace_path,
         "work_mode": effective_mode if is_fullstack else "default",
@@ -249,4 +270,5 @@ def build_project_task_context(
         "project_memory": shared_memory,
         "scope_warning": scope_warning,
         "normalized_settings": normalized,
+        "verification_commands": verification_commands,
     }

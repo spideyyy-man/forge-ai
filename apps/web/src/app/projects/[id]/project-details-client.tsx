@@ -13,6 +13,7 @@ import {
   ProjectHistoryResponse,
   ProjectMemory,
   RepositoryMap,
+  SkillCatalogItem,
   WorkstreamConfig,
 } from "@/types";
 import {
@@ -40,6 +41,8 @@ import {
   FileCode2,
   FlaskConical,
   BookOpen,
+  Sparkles,
+  Plus,
 } from "lucide-react";
 
 function mapBadgeVariant(state: IndexingState | string) {
@@ -86,6 +89,17 @@ export default function ProjectDetailsClient() {
   const [memorySaved, setMemorySaved] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
+  const [skills, setSkills] = useState<SkillCatalogItem[]>([]);
+  const [enabledSkillIds, setEnabledSkillIds] = useState<string[]>([]);
+  const [globalSkillIds, setGlobalSkillIds] = useState<string[]>([]);
+  const [skillSearch, setSkillSearch] = useState("");
+  const [skillImporting, setSkillImporting] = useState(false);
+  const [replaceImportedSkill, setReplaceImportedSkill] = useState(false);
+  const [loadingSkills, setLoadingSkills] = useState(false);
+  const [savingSkills, setSavingSkills] = useState(false);
+  const [skillsSaved, setSkillsSaved] = useState(false);
+  const [skillsError, setSkillsError] = useState<string | null>(null);
+
   const hydrateFromProject = useCallback((p: Project) => {
     setProject(p);
     const normalized = normalizeProjectSettingsForUI(p.settings);
@@ -109,6 +123,22 @@ export default function ProjectDetailsClient() {
     }
   }, [projectId, hydrateFromProject]);
 
+  const loadSkills = useCallback(async () => {
+    if (!projectId) return;
+    setLoadingSkills(true);
+    setSkillsError(null);
+    try {
+      const catalog = await api.getSkills(projectId);
+      setSkills(catalog.skills || []);
+      setEnabledSkillIds(catalog.enabled_skill_ids || []);
+      setGlobalSkillIds(catalog.global_enabled_skill_ids || []);
+    } catch (err: unknown) {
+      setSkillsError(err instanceof Error ? err.message : "Could not load the skill catalogue.");
+    } finally {
+      setLoadingSkills(false);
+    }
+  }, [projectId]);
+
   const loadHistory = useCallback(async () => {
     if (!projectId) return;
     setLoadingHistory(true);
@@ -125,7 +155,8 @@ export default function ProjectDetailsClient() {
   useEffect(() => {
     void loadProject();
     void loadHistory();
-  }, [loadProject, loadHistory]);
+    void loadSkills();
+  }, [loadProject, loadHistory, loadSkills]);
 
   const handleRefreshMap = async () => {
     if (!project) return;
@@ -181,6 +212,72 @@ export default function ProjectDetailsClient() {
     }
   };
 
+  const toggleSkill = (skillId: string, checked: boolean) => {
+    setSkillsSaved(false);
+    setEnabledSkillIds((current) => checked
+      ? [...current, skillId]
+      : current.filter((id) => id !== skillId));
+  };
+
+  const toggleGlobalSkill = async (skillId: string, checked: boolean) => {
+    const previous = globalSkillIds;
+    const next = checked ? [...previous, skillId] : previous.filter((id) => id !== skillId);
+    setGlobalSkillIds(next);
+    setSkillsError(null);
+    try {
+      await api.updateGlobalSkillPreferences(next);
+      setSkills((current) => current.map((skill) => ({ ...skill, globally_enabled: next.includes(skill.skill_id) })));
+    } catch (err: unknown) {
+      setGlobalSkillIds(previous);
+      setSkillsError(err instanceof Error ? err.message : "Could not save global skill preferences.");
+    }
+  };
+
+  const handleReviewSkill = async (skillId: string, decision: "reviewed" | "unreviewed" | "rejected") => {
+    setSkillsError(null);
+    try {
+      await api.reviewSkill(skillId, decision, projectId);
+      await loadSkills();
+    } catch (err: unknown) {
+      setSkillsError(err instanceof Error ? err.message : "Could not update skill review status.");
+    }
+  };
+
+  const handleImportSkill = async (file?: File) => {
+    if (!file) return;
+    setSkillImporting(true);
+    setSkillsError(null);
+    try {
+      await api.importSkillArchive(file, replaceImportedSkill);
+      await loadSkills();
+    } catch (err: unknown) {
+      setSkillsError(err instanceof Error ? err.message : "Could not import skill archive.");
+    } finally {
+      setSkillImporting(false);
+    }
+  };
+
+  const handleSaveSkills = async () => {
+    if (!project) return;
+    setSavingSkills(true);
+    setSkillsError(null);
+    setSkillsSaved(false);
+    try {
+      const result = await api.updateProjectSkills(project.id, enabledSkillIds);
+      setEnabledSkillIds(result.enabled_skill_ids);
+      setSkills((current) => current.map((skill) => ({
+        ...skill,
+        enabled: result.enabled_skill_ids.includes(skill.skill_id),
+      })));
+      setSkillsSaved(true);
+      addToast("success", "Project skills saved. Relevant enabled skills will load automatically for matching tasks.");
+    } catch (err: unknown) {
+      setSkillsError(err instanceof Error ? err.message : "Could not save project skills.");
+    } finally {
+      setSavingSkills(false);
+    }
+  };
+
   const handleSaveMemoryAndInstructions = async () => {
     if (!project) return;
     setSavingMemory(true);
@@ -233,6 +330,16 @@ export default function ProjectDetailsClient() {
     : ((project.settings?.indexing_state as IndexingState) || (repoMap ? "ready" : "queued"));
   const indexingError = project.settings?.indexing_error as string | undefined;
   const isSelected = activeProject?.id === project.id;
+  const curatedSkillIds = new Set([
+    "refactoring-ui", "ux-heuristics", "hooked-ux",
+    "frontend-design", "ios-hig-design", "design-sprint",
+  ]);
+  const visibleSkills = skills
+    .filter((skill) => skillSearch.trim()
+      ? `${skill.name} ${skill.skill_id} ${skill.description}`.toLowerCase().includes(skillSearch.toLowerCase())
+      : curatedSkillIds.has(skill.skill_id) || enabledSkillIds.includes(skill.skill_id))
+    .sort((a, b) => Number(enabledSkillIds.includes(b.skill_id)) - Number(enabledSkillIds.includes(a.skill_id))
+      || a.name.localeCompare(b.name));
 
   return (
     <div className="mx-auto w-full max-w-5xl space-y-6 animate-in pb-8">
@@ -585,6 +692,111 @@ export default function ProjectDetailsClient() {
             <Button type="button" size="sm" variant="primary" disabled={savingFullstack} onClick={() => void handleSaveFullStack()}>
               {savingFullstack ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
               Save Full Stack settings
+            </Button>
+          </div>
+        </div>
+      </section>
+
+      {/* Project skill runtime */}
+      <section className="rounded-2xl border border-border bg-surface/80 p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <Sparkles className="h-4 w-4 text-ember-hot mt-0.5" />
+            <div>
+              <h2 className="text-base font-semibold text-white">Project skills</h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Enable skills for this project. Forge loads at most four only when their activation guidance matches the task.
+              </p>
+            </div>
+          </div>
+          <Badge variant="outline">{enabledSkillIds.length} enabled</Badge>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-1">
+            <p className="text-[11px] text-slate-500">Import a reviewed ZIP containing SKILL.md and optional references/*.md. Executable files are rejected.</p>
+            <label className="inline-flex items-center gap-1.5 text-[10px] text-slate-400">
+              <input type="checkbox" checked={replaceImportedSkill} onChange={(e) => setReplaceImportedSkill(e.target.checked)} className="accent-orange-500" /> Replace existing package with same skill ID
+            </label>
+          </div>
+          <label className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-xs text-slate-200 cursor-pointer hover:bg-background/70">
+            {skillImporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+            Import skill ZIP
+            <input type="file" accept=".zip,application/zip" className="sr-only" disabled={skillImporting} onChange={(e) => { void handleImportSkill(e.target.files?.[0]); e.currentTarget.value = ""; }} />
+          </label>
+        </div>
+        <input
+          type="search"
+          value={skillSearch}
+          onChange={(e) => setSkillSearch(e.target.value)}
+          placeholder="Search the installed skill library…"
+          aria-label="Search installed skills"
+          className="w-full rounded-lg border border-border bg-background/70 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-ember/60"
+        />
+
+        {loadingSkills ? (
+          <div className="flex items-center gap-2 py-4 text-xs text-slate-400">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" /> Discovering installed skills…
+          </div>
+        ) : skillsError ? (
+          <div role="alert" className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
+            {skillsError}
+            <button type="button" onClick={() => void loadSkills()} className="ml-2 underline">Retry</button>
+          </div>
+        ) : visibleSkills.length === 0 ? (
+          <p className="py-4 text-xs text-slate-500">
+            {skills.length === 0 ? "No valid SKILL.md packages were discovered in the configured skill roots." : "No skills match this search."}
+          </p>
+        ) : (
+          <div className="max-h-[420px] space-y-2 overflow-y-auto pr-1">
+            {visibleSkills.map((skill) => (
+              <label key={skill.skill_id} className="flex items-start gap-3 rounded-xl border border-border bg-background/40 p-3 cursor-pointer hover:bg-background/70">
+                <input
+                  type="checkbox"
+                  checked={enabledSkillIds.includes(skill.skill_id)}
+                  onChange={(e) => toggleSkill(skill.skill_id, e.target.checked)}
+                  className="mt-0.5 accent-orange-500"
+                />
+                <span className="min-w-0 flex-1 space-y-1">
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-semibold text-slate-100">{skill.name}</span>
+                    <span className="text-[10px] text-slate-500 font-mono">{skill.skill_id}</span>
+                    {skill.version && <Badge variant="outline" className="text-[9px]">v{skill.version}</Badge>}
+                  </span>
+                  <span className="block text-[11px] leading-relaxed text-slate-400">{skill.description}</span>
+                  <span className="block text-[10px] text-slate-500">
+                    Source: {skill.source} · {skill.license || "License unspecified"} · {skill.trust_status}
+                  </span>
+                  <span className="flex flex-wrap items-center gap-3 pt-1">
+                    <label className="inline-flex items-center gap-1.5 text-[10px] text-slate-400">
+                      <input type="checkbox" checked={globalSkillIds.includes(skill.skill_id)} onChange={(e) => void toggleGlobalSkill(skill.skill_id, e.target.checked)} className="accent-orange-500" /> Enable globally
+                    </label>
+                    {skill.trust_status === "reviewed" ? (
+                      <button type="button" onClick={() => void handleReviewSkill(skill.skill_id, "unreviewed")} className="text-[10px] text-amber-300 hover:underline">Revoke review</button>
+                    ) : skill.trust_status === "rejected" ? (
+                      <button type="button" onClick={() => void handleReviewSkill(skill.skill_id, "unreviewed")} className="text-[10px] text-amber-300 hover:underline">Clear rejection</button>
+                    ) : (
+                      <>
+                        <button type="button" onClick={() => void handleReviewSkill(skill.skill_id, "reviewed")} className="text-[10px] text-emerald-300 hover:underline">Mark reviewed</button>
+                        <button type="button" onClick={() => void handleReviewSkill(skill.skill_id, "rejected")} className="text-[10px] text-rose-300 hover:underline">Reject skill</button>
+                      </>
+                    )}
+                  </span>
+                </span>
+              </label>
+            ))}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
+          <p className="max-w-2xl text-[11px] text-slate-500">
+            Skills are untrusted reference guidance. They cannot bypass Forge approvals or security rules; skill scripts are never auto-executed.
+          </p>
+          <div className="flex items-center gap-2 shrink-0">
+            {skillsSaved && <span className="inline-flex items-center gap-1 text-xs text-emerald-400"><CheckCircle2 className="h-3.5 w-3.5" /> Saved</span>}
+            <Button type="button" size="sm" variant="primary" disabled={savingSkills || loadingSkills} onClick={() => void handleSaveSkills()}>
+              {savingSkills ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+              Save skills
             </Button>
           </div>
         </div>

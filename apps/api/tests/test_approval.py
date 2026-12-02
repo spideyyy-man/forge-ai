@@ -47,3 +47,21 @@ async def test_approval_resolved_by_decision():
 def test_resolve_unknown_approval_returns_false():
     cm = ConnectionManager()
     assert cm.resolve_approval("does-not-exist", True) is False
+
+
+async def test_cancel_rejects_pending_approval_immediately():
+    cm = ConnectionManager()
+    ws = FakeWS()
+    cm.user_connections["user-1"] = ws
+    cancel_event = cm.get_cancel_event("conv-cancel", user_id="user-1")
+
+    approval_task = asyncio.create_task(
+        cm.request_user_approval("user-1", "conv-cancel", {"kind": "command"}, timeout_seconds=30)
+    )
+    await asyncio.sleep(0)
+    assert len(cm.pending_approvals) == 1
+
+    assert cm.request_cancel("conv-cancel", user_id="user-1") is True
+    assert cancel_event.is_set()
+    assert await asyncio.wait_for(approval_task, timeout=0.1) is False
+    assert cm.pending_approvals == {}
