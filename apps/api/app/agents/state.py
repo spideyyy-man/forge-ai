@@ -9,18 +9,25 @@ class AgentExecutionState(TypedDict):
     user_id: str
     device_id: Optional[str]
     workspace_path: str
+    project_root: Optional[str]
     project_name: Optional[str]
+    agent_mode: Optional[str]  # autonomous | review | plan_only (enforced in trusted backend code)
     configured_keys: Optional[Dict[str, Any]]  # provider -> list[str] of keys (rotation)
     privacy_mode: Optional[str]  # CLOUD_ASSISTED | LOCAL_ONLY (enforced outside the model)
     approval_policy: Optional[Dict[str, str]]  # op-class -> auto|approve (enforced in the loop)
+    verification_commands: Optional[List[Dict[str, str]]]
     repo_context: Optional[str]
     project_memory: Optional[str]
     project_instructions: Optional[str]
+    skill_instructions: Optional[str]
+    active_skills: Optional[List[str]]
     evidence: Annotated[List[Dict[str, Any]], operator.add]
     model_candidates: Optional[List[Dict[str, str]]]
+    preferred_model: Optional[str]
     model_used: Optional[str]
     provider: Optional[str]
     fallback_attempts: Optional[int]
+    forge_checkpoint_id: Optional[str]
     description: str
     status: str
     plan: List[str]

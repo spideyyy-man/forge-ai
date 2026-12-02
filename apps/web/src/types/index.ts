@@ -33,6 +33,8 @@ export interface RunEvent {
   tool?: string;
   ok?: boolean;
   target?: string;
+  skill_ids?: string[];
+  sources?: string[];
 }
 
 export type RunStatus = "RUNNING" | "COMPLETED" | "CANCELLED" | "FAILED" | null;
@@ -56,6 +58,7 @@ export interface RunRecord {
   started_at?: string | null;
   completed_at?: string | null;
   pending_approval?: PendingApprovalRecord | null;
+  checkpoint_id?: string | null;
 }
 
 export interface SymbolHit {
@@ -103,6 +106,28 @@ export interface Workspace {
 
 export type PrivacyMode = "CLOUD_ASSISTED" | "LOCAL_ONLY" | "CONFIGURABLE";
 export type ProjectStatus = "ACTIVE" | "ARCHIVED" | "INDEXING";
+
+export interface SkillCatalogItem {
+  skill_id: string;
+  name: string;
+  description: string;
+  version?: string | null;
+  license?: string | null;
+  source: string;
+  trust_status: string;
+  sha256: string;
+  enabled: boolean;
+  globally_enabled?: boolean;
+  review_decision?: string | null;
+}
+
+export interface SkillCatalogResponse {
+  skills: SkillCatalogItem[];
+  enabled_skill_ids: string[];
+  global_enabled_skill_ids?: string[];
+  activation: string;
+  max_active_per_task: number;
+}
 
 export interface Project {
   id: string;
@@ -410,4 +435,359 @@ export interface ProjectHistoryResponse {
   git_commits: GitCommitEntry[];
   forge_checkpoints: ForgeCheckpointEntry[];
   error?: string | null;
+}
+
+// ── Global Skill Intelligence Ecosystem (/api/v1/*) ──────────────────────────
+
+export type SkillTrustStatus = "unreviewed" | "reviewed" | "rejected" | "stale_review" | "blocked";
+export type SkillOwnership = "managed" | "adopted" | "unmanaged";
+export type SkillSeverity = "clean" | "info" | "low" | "medium" | "high" | "critical";
+export type SkillRecommendationOutcome =
+  | "recommend"
+  | "already_installed"
+  | "duplicate"
+  | "not_relevant"
+  | "incompatible"
+  | "review_required"
+  | "insufficient_evidence";
+
+export interface SkillIntelInstallationSummary {
+  installation_id: string;
+  agent_id: string;
+  ownership: SkillOwnership;
+  installed_sha256?: string | null;
+  verified: boolean;
+  status: string;
+}
+
+export interface SkillIntelSkill {
+  skill_id: string;
+  name: string;
+  description: string;
+  category: string;
+  latest_version?: string | null;
+  latest_sha256?: string | null;
+  trust_status: SkillTrustStatus;
+  source_type: string;
+  source_location: string;
+  license: string;
+  compatibility: string[];
+  required_tools: string[];
+  created_at: string;
+  updated_at: string;
+  installations?: SkillIntelInstallationSummary[];
+}
+
+export interface SkillIntelVersion {
+  version_id: string;
+  skill_id: string;
+  sha256: string;
+  revision: number;
+  declared_version?: string | null;
+  source_commit?: string | null;
+  source_id?: string | null;
+  storage_path?: string | null;
+  file_count: number;
+  total_bytes: number;
+  has_scripts: boolean;
+  license: string;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface SkillIntelFinding {
+  code: string;
+  severity: SkillSeverity;
+  message: string;
+  path?: string | null;
+  line?: number | null;
+}
+
+export interface SkillIntelSecurityReview {
+  review_id: string;
+  skill_id: string;
+  version_sha256: string;
+  trust_status: SkillTrustStatus;
+  severity: SkillSeverity;
+  findings: SkillIntelFinding[];
+  script_inventory: string[];
+  dependencies: string[];
+  network_references: string[];
+  report_path?: string | null;
+  reviewer: string;
+  notes: string;
+  created_at: string;
+}
+
+export interface SkillIntelAgent {
+  agent_id: string;
+  display_name: string;
+  detected: boolean;
+  root_path: string;
+  capabilities: Record<string, unknown>;
+  last_checked_at: string;
+  installation_counts?: {
+    total: number;
+    managed: number;
+    adopted: number;
+    unmanaged: number;
+  };
+}
+
+export interface SkillIntelInstallation {
+  installation_id: string;
+  skill_id: string;
+  agent_id: string;
+  destination_path: string;
+  ownership: SkillOwnership;
+  installed_version?: string | null;
+  installed_sha256?: string | null;
+  is_symlink: boolean;
+  backup_path?: string | null;
+  verified: boolean;
+  status: string;
+  installed_at: string;
+  updated_at: string;
+}
+
+export interface SkillIntelInstallPlan {
+  skill_id: string;
+  version_sha256: string;
+  declared_version?: string | null;
+  agent_id: string;
+  destination_path: string;
+  source_storage_path: string;
+  ownership: SkillOwnership;
+  action: "install" | "update" | "adopt" | "skip" | "blocked";
+  conflict?: string | null;
+  existing_files: string[];
+  backup_required: boolean;
+  intended_changes: string[];
+  warnings: string[];
+}
+
+export interface SkillIntelUpdateCheck {
+  check_id: string;
+  skill_id: string;
+  installed_sha256?: string | null;
+  latest_sha256?: string | null;
+  installed_version?: string | null;
+  latest_version?: string | null;
+  update_available: boolean;
+  changed_files: string[];
+  compatibility_changed: boolean;
+  review_invalidated: boolean;
+  checked_at: string;
+}
+
+export interface SkillIntelRecommendation {
+  recommendation_id: string;
+  skill_id: string;
+  outcome: SkillRecommendationOutcome;
+  score: number;
+  reasons: string[];
+  project_id?: string | null;
+  task_text?: string | null;
+  created_at: string;
+}
+
+export interface SkillIntelEvaluationCase {
+  case_id: string;
+  evaluation_id: string;
+  variant: "baseline" | "with_skill" | "alternative";
+  task_prompt: string;
+  success: boolean;
+  patch_correct: boolean;
+  regression: boolean;
+  tool_calls_valid: boolean;
+  activation_precision: number;
+  activation_recall: number;
+  context_bytes: number;
+  latency_ms: number;
+  token_count: number;
+  human_interventions: number;
+  details: Record<string, unknown>;
+}
+
+export interface SkillIntelEvaluationVariantMetrics {
+  cases: number;
+  task_success_rate: number;
+  patch_correctness_rate: number;
+  regression_rate: number;
+  tool_call_validity_rate: number;
+  activation_precision: number;
+  activation_recall: number;
+  avg_context_bytes: number;
+  avg_latency_ms: number;
+  avg_token_estimate: number;
+  avg_human_interventions: number;
+  skill_id?: string;
+  missing_observations?: number;
+  avg_tokens?: number;
+  tokens_measured_by_provider?: boolean;
+  cost_usd?: number | null;
+  measured?: Record<string, unknown>;
+  heuristic_estimates?: Record<string, unknown>;
+}
+
+export interface SkillIntelEvaluation {
+  evaluation_id: string;
+  skill_id: string;
+  version_sha256: string;
+  model: string;
+  provider: string;
+  fixture_name: string;
+  status: string;
+  sample_size: number;
+  metrics: {
+    evaluation_mode?: "deterministic_static" | "live_ollama" | "live_byok" | string;
+    baseline?: SkillIntelEvaluationVariantMetrics;
+    with_skill?: SkillIntelEvaluationVariantMetrics;
+    alternative?: SkillIntelEvaluationVariantMetrics;
+    delta?: {
+      task_success_rate: number;
+      patch_correctness_rate: number;
+      regression_rate: number;
+      context_bytes_overhead: number;
+      token_estimate_overhead: number;
+      latency_ms_delta?: number;
+    };
+  };
+  limitations: string[];
+  cases: SkillIntelEvaluationCase[];
+  created_at: string;
+  completed_at?: string | null;
+}
+
+export interface SkillIntelCollection {
+  collection_id: string;
+  name: string;
+  description: string;
+  scope: "global" | "project" | "agent";
+  skill_ids: string[];
+  metadata: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SkillIntelOperationLog {
+  log_id: string;
+  operation: string;
+  actor: string;
+  status: string;
+  summary: string;
+  skill_id?: string | null;
+  agent_id?: string | null;
+  details: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface SkillIntelCrossRootDivergentItem {
+  skill_id: string;
+  scope?: string;
+  copy_count: number;
+  unique_hashes: number;
+  divergent: boolean;
+  unmanaged_count?: number;
+  agent_copy_count?: number;
+  source_only_copy_count?: number;
+  recommendation: string;
+  copies?: Array<{
+    copy_id: string;
+    source_location: string;
+    agent_id?: string | null;
+    copy_path: string;
+    sha256?: string | null;
+    ownership: string;
+    is_symlink?: boolean;
+  }>;
+}
+
+export interface SkillIntelDivergenceSummary {
+  duplicated_count: number;
+  divergent_count: number;
+  divergent: Array<{
+    skill_id: string;
+    copy_count: number;
+    unique_hashes: number;
+    divergent: boolean;
+    recommendation: string;
+    copies: Array<{
+      installation_id: string;
+      agent_id: string;
+      destination_path: string;
+      ownership: string;
+      installed_sha256?: string | null;
+    }>;
+  }>;
+  logical_skills_count?: number;
+  immutable_versions_count?: number;
+  multi_version_skills_count?: number;
+  agent_installations_count?: number;
+  unmanaged_installations_count?: number;
+  source_root_copies_count?: number;
+  agent_duplicated_count?: number;
+  agent_divergent_count?: number;
+  cross_root_duplicated_count?: number;
+  cross_root_divergent_count?: number;
+  cross_root_divergent?: SkillIntelCrossRootDivergentItem[];
+}
+
+export interface SkillIntelOverview {
+  home: string;
+  supported_adapters: string[];
+  total_skills: number;
+  total_versions: number;
+  total_installations: number;
+  trust_breakdown: Record<SkillTrustStatus, number>;
+  ownership_breakdown: Record<SkillOwnership, number>;
+  agents_detected: number;
+  agents_total: number;
+  agents: Array<{
+    agent_id: string;
+    display_name: string;
+    detected: boolean;
+    root_path: string;
+  }>;
+  duplicated_skills: number;
+  divergent_skills: number;
+  agent_divergent_skills?: number;
+  cross_root_duplicated_skills?: number;
+  cross_root_divergent_skills?: number;
+  multi_version_skills?: number;
+  source_root_copies?: number;
+  updates_available: number;
+  security_reviews_count: number;
+  evaluations_count: number;
+  sources_count: number;
+  collections_count: number;
+  recent_operations: SkillIntelOperationLog[];
+}
+
+export interface SkillIntelInspectResponse {
+  skill: SkillIntelSkill;
+  versions: SkillIntelVersion[];
+  security_reviews: SkillIntelSecurityReview[];
+  installations: SkillIntelInstallation[];
+  evaluations: SkillIntelEvaluation[];
+  latest_update_check?: SkillIntelUpdateCheck | null;
+  skill_md_preview?: string | null;
+}
+
+export interface SkillIntelSearchResult {
+  skill_id: string;
+  name: string;
+  description?: string;
+  category?: string;
+  source_type: string;
+  source_location: string;
+  latest_version?: string | null;
+  latest_sha256?: string | null;
+  trust_status: SkillTrustStatus;
+  license?: string;
+  installed_locally: boolean;
+  installed_agents?: string[];
+  package_ref?: string | null;
+  repository?: string;
+  installs_hint?: string;
 }

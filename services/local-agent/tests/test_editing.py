@@ -139,3 +139,96 @@ async def test_git_checkpoint_and_rollback(tmp_path: Path):
     assert rb["success"] is True
     assert tracked.read_text(encoding="utf-8") == "print('v1')\n"
     assert repo.head.commit.hexsha == base.hexsha
+
+
+async def test_apply_edit_rejects_file_changed_since_preview(tmp_path: Path):
+    import hashlib
+    fs = _fs(tmp_path)
+    target = tmp_path / "mod.py"
+    target.write_text("original\n", encoding="utf-8")
+    preview = await fs.apply_edit(str(target), "approved\n", dry_run=True)
+    assert preview["success"] is True
+    assert preview["original_sha256"] == hashlib.sha256(target.read_bytes()).hexdigest()
+
+    target.write_text("concurrent change\n", encoding="utf-8")
+    applied = await fs.apply_edit(
+        str(target), "approved\n", dry_run=False,
+        expected_sha256=preview["original_sha256"], expected_exists=True,
+    )
+    assert applied["success"] is False
+    assert applied["stale_preview"] is True
+    assert target.read_text(encoding="utf-8") == "concurrent change\n"
+
+
+async def test_apply_edit_rejects_file_created_after_preview(tmp_path: Path):
+    fs = _fs(tmp_path)
+    target = tmp_path / "new.py"
+    preview = await fs.apply_edit(str(target), "approved\n", dry_run=True)
+    assert preview["expected_exists"] is False
+    target.write_text("someone else's file\n", encoding="utf-8")
+    applied = await fs.apply_edit(
+        str(target), "approved\n", dry_run=False,
+        expected_sha256=None, expected_exists=False,
+    )
+    assert applied["success"] is False and applied["stale_preview"] is True
+    assert target.read_text(encoding="utf-8") == "someone else's file\n"
+
+
+async def test_replace_in_file_rejects_file_changed_since_preview(tmp_path: Path):
+    fs = _fs(tmp_path)
+    target = tmp_path / "mod.py"
+    target.write_text("value = 1\n", encoding="utf-8")
+    preview = await fs.replace_in_file(
+        str(target), "value = 1", "value = 2", dry_run=True,
+    )
+    target.write_text("value = 3\n", encoding="utf-8")
+    applied = await fs.replace_in_file(
+        str(target), "value = 1", "value = 2",
+        expected_sha256=preview["original_sha256"],
+    )
+    assert applied["success"] is False and applied["stale_preview"] is True
+    assert target.read_text(encoding="utf-8") == "value = 3\n"
+
+
+async def test_checkpoint_preview_approve_apply_and_rollback_end_to_end(tmp_path: Path):
+    """Exercise the real Git checkpoint + preview + apply + rollback chain."""
+    from git import Repo
+
+    repo = Repo.init(tmp_path)
+    with repo.config_writer() as config:
+        config.set_value("user", "name", "Forge E2E")
+        config.set_value("user", "email", "e2e@forge.local")
+
+    target = tmp_path / "app.py"
+    target.write_text("value = 'before'\n", encoding="utf-8")
+    repo.index.add(["app.py"])
+    repo.index.commit("baseline")
+
+    fs = _fs(tmp_path)
+    git_ops = GitOperations(
+        PathValidator([str(tmp_path)]),
+        AuditLogger(log_path=tmp_path / "git-audit.jsonl"),
+    )
+
+    checkpoint = await git_ops.create_checkpoint(str(tmp_path), "Forge E2E before write")
+    assert checkpoint["success"] is True
+    checkpoint_id = checkpoint["checkpoint_id"]
+
+    # Preview is read-only and contains the content fingerprint to which approval binds.
+    preview = await fs.apply_edit(str(target), "value = 'approved'\n", dry_run=True)
+    assert preview["success"] is True
+    assert target.read_text(encoding="utf-8") == "value = 'before'\n"
+
+    # Simulate approval, then apply only against the exact previewed content.
+    applied = await fs.apply_edit(
+        str(target), "value = 'approved'\n", dry_run=False,
+        expected_sha256=preview["original_sha256"],
+        expected_exists=preview["expected_exists"],
+    )
+    assert applied["success"] is True
+    assert target.read_text(encoding="utf-8") == "value = 'approved'\n"
+
+    # Real rollback restores the checkpointed workspace state.
+    rollback = await git_ops.rollback(str(tmp_path), checkpoint_id)
+    assert rollback["success"] is True
+    assert target.read_text(encoding="utf-8") == "value = 'before'\n"

@@ -63,6 +63,7 @@ import {
   ShieldAlert,
   Wrench,
   PanelRight,
+  Undo2,
 } from "lucide-react";
 
 const MODES: readonly { id: StudioAgentMode; label: string; hint: string }[] = [
@@ -235,13 +236,21 @@ function ApprovalCard({
   approval: StudioApproval;
   onDecide: (approved: boolean) => void;
 }) {
+  const [selectedBatchIdx, setSelectedBatchIdx] = useState(0);
   const p = approval.proposal;
+  const batchEdits = p.kind === "batch_edit" && Array.isArray(p.edits) ? p.edits : [];
+  const activeBatchEdit = batchEdits[Math.min(selectedBatchIdx, Math.max(0, batchEdits.length - 1))];
+  const batchTotalAdd = batchEdits.reduce((sum, e) => sum + (e.additions ?? 0), 0);
+  const batchTotalDel = batchEdits.reduce((sum, e) => sum + (e.deletions ?? 0), 0);
+
   const title =
-    p.kind === "edit"
-      ? `${p.created ? "Create" : "Edit"} ${p.path}`
-      : p.kind === "command"
-        ? "Run terminal command"
-        : "Commit git changes";
+    p.kind === "batch_edit"
+      ? `Review ${batchEdits.length} file changes`
+      : p.kind === "edit"
+        ? `${p.created ? "Create" : "Edit"} ${p.path}`
+        : p.kind === "command"
+          ? "Run terminal command"
+          : "Commit git changes";
 
   return (
     <div
@@ -262,15 +271,49 @@ function ApprovalCard({
             <span className="text-rose-300">−{p.deletions ?? 0}</span>
           </span>
         )}
+        {p.kind === "batch_edit" && (
+          <span className="text-xs font-mono shrink-0">
+            <span className="text-emerald-300">+{batchTotalAdd}</span>{" "}
+            <span className="text-rose-300">−{batchTotalDel}</span>
+          </span>
+        )}
       </div>
 
       <p className="text-xs text-slate-300">
-        {p.kind === "edit"
-          ? "Review the proposed diff below before applying it to your local workspace."
-          : p.kind === "command"
-            ? "Review this command carefully before allowing the local agent to execute it."
-            : "Review the commit message before creating a local git commit."}
+        {p.kind === "batch_edit"
+          ? "Review all proposed file diffs below before applying them together to your local workspace."
+          : p.kind === "edit"
+            ? "Review the proposed diff below before applying it to your local workspace."
+            : p.kind === "command"
+              ? "Review this command carefully before allowing the local agent to execute it."
+              : "Review the commit message before creating a local git commit."}
       </p>
+
+      {p.kind === "batch_edit" && batchEdits.length > 0 && (
+        <div className="space-y-2">
+          <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Proposed file diffs">
+            {batchEdits.map((ed, idx) => (
+              <button
+                key={`${ed.path || idx}-${idx}`}
+                type="button"
+                role="tab"
+                aria-selected={idx === selectedBatchIdx}
+                onClick={() => setSelectedBatchIdx(idx)}
+                className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-mono transition cursor-pointer ${
+                  idx === selectedBatchIdx
+                    ? "border-ember/50 bg-ember/15 text-white"
+                    : "border-border bg-black/40 text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                <span className="truncate max-w-[180px]">{ed.path || `File ${idx + 1}`}</span>
+                <span className="text-[10px] text-emerald-300">+{ed.additions ?? 0}</span>
+                <span className="text-[10px] text-rose-300">−{ed.deletions ?? 0}</span>
+              </button>
+            ))}
+          </div>
+          {activeBatchEdit?.diff && <DiffView diff={activeBatchEdit.diff} />}
+        </div>
+      )}
 
       {p.kind === "edit" && p.diff && <DiffView diff={p.diff} />}
       {p.kind === "command" && (
@@ -287,10 +330,14 @@ function ApprovalCard({
 
       <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
         <Button type="button" variant="outline" size="sm" onClick={() => onDecide(false)}>
-          Reject
+          {p.kind === "batch_edit" ? "Reject all" : "Reject"}
         </Button>
         <Button type="button" variant="primary" size="sm" onClick={() => onDecide(true)}>
-          {p.kind === "edit" ? "Approve & apply" : "Approve & run"}
+          {p.kind === "batch_edit"
+            ? `Approve & apply all (${batchEdits.length} files)`
+            : p.kind === "edit"
+              ? "Approve & apply"
+              : "Approve & run"}
         </Button>
       </div>
     </div>
@@ -347,6 +394,9 @@ export default function AgentStudioPage() {
   const [mobileSessionsOpen, setMobileSessionsOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [availableModels, setAvailableModels] = useState<AvailableModelOption[]>([]);
+  const [confirmRevertTabId, setConfirmRevertTabId] = useState<string | null>(null);
+  const [revertingTabId, setRevertingTabId] = useState<string | null>(null);
+  const [revertBanner, setRevertBanner] = useState<string | null>(null);
 
   // Per-tab isolated state
   const [tabsState, setTabsState] = useState<StudioTabsState>(() => createInitialStudioTabsState());
@@ -977,6 +1027,7 @@ export default function AgentStudioPage() {
         role: "user",
         work_mode: boundWorkMode,
         model_override: boundModelId,
+        agent_mode: boundAgentMode,
       });
 
       const got = await waitForReply(targetTabId, convId, baseline);
@@ -1630,7 +1681,8 @@ export default function AgentStudioPage() {
               {(activeTab.activityLog.length > 0 ||
                 activeTab.runRecord?.resume_available ||
                 (activeTab.runRecord?.modified_files && activeTab.runRecord.modified_files.length > 0) ||
-                (activeTab.runRecord?.executed_commands && activeTab.runRecord.executed_commands.length > 0)) && (
+                (activeTab.runRecord?.executed_commands && activeTab.runRecord.executed_commands.length > 0) ||
+                activeTab.runRecord?.events?.some((event) => event.type === "skills_activated")) && (
                 <section
                   aria-label="Task activity"
                   className="rounded-xl border border-border bg-surface/75 overflow-hidden"
@@ -1672,6 +1724,17 @@ export default function AgentStudioPage() {
                           </Button>
                         </div>
                       )}
+                      {activeTab.runRecord?.events?.some((event) => event.type === "skills_activated" && event.skill_ids?.length) && (
+                        <div className="rounded-lg border border-iris/25 bg-iris/[0.05] p-3 space-y-2">
+                          <p className="text-[11px] font-semibold uppercase tracking-wider text-iris-bright">Skills used by Forge</p>
+                          <div className="flex flex-wrap gap-1.5">
+                            {activeTab.runRecord.events.filter((event) => event.type === "skills_activated").flatMap((event) => (event.skill_ids || []).map((skillId, index) => ({ skillId, source: event.sources?.[index] || "unknown" }))).map(({ skillId, source }) => (
+                              <span key={`${skillId}-${source}`} className="rounded-md border border-iris/25 bg-background/60 px-2 py-1 text-[11px] font-mono text-slate-200">{skillId}<span className="ml-1.5 text-[10px] text-slate-500">{source}</span></span>
+                            ))}
+                          </div>
+                          <p className="text-[10px] text-slate-500">Only activated skill IDs and source metadata are recorded; skill instructions are never stored in run telemetry.</p>
+                        </div>
+                      )}
                       {activeTab.activityLog.length > 0 && (
                         <ol className="space-y-1.5">
                           {activeTab.activityLog.map((item) => (
@@ -1690,10 +1753,85 @@ export default function AgentStudioPage() {
                       )}
 
                       {activeTab.runRecord?.modified_files && activeTab.runRecord.modified_files.length > 0 && (
-                        <div className="pt-2 border-t border-border/60 space-y-1.5">
-                          <p className="text-[11px] font-medium uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                            <FileCode2 className="h-3.5 w-3.5 text-emerald-400" /> Modified files
-                          </p>
+                        <div className="pt-2 border-t border-border/60 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="text-[11px] font-medium uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                              <FileCode2 className="h-3.5 w-3.5 text-emerald-400" /> Modified files
+                            </p>
+                            {activeTab.runRecord.checkpoint_id && tabWorkspaceId && !sending && (
+                              <div className="flex items-center gap-1.5">
+                                {confirmRevertTabId === activeTab.tabId ? (
+                                  <>
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="danger"
+                                      disabled={revertingTabId === activeTab.tabId}
+                                      onClick={async () => {
+                                        const cpId = activeTab.runRecord?.checkpoint_id;
+                                        if (!cpId || !tabWorkspaceId) return;
+                                        setRevertingTabId(activeTab.tabId);
+                                        setRevertBanner(null);
+                                        try {
+                                          const res = await api.rollbackWorkspaceCheckpoint(tabWorkspaceId, cpId, true);
+                                          if (res.success) {
+                                            setRevertBanner(`Reverted changes back to pre-task checkpoint ${cpId.slice(0, 8)} (pre-existing user edits preserved).`);
+                                            setConfirmRevertTabId(null);
+                                          } else {
+                                            setTabsState((prev) =>
+                                              updateTab(prev, activeTab.tabId, (t) => ({
+                                                ...t,
+                                                error: res.error || "Could not revert changes.",
+                                              }))
+                                            );
+                                          }
+                                        } catch (err: unknown) {
+                                          setTabsState((prev) =>
+                                            updateTab(prev, activeTab.tabId, (t) => ({
+                                              ...t,
+                                              error: err instanceof Error ? err.message : "Could not revert changes.",
+                                            }))
+                                          );
+                                        } finally {
+                                          setRevertingTabId(null);
+                                        }
+                                      }}
+                                    >
+                                      {revertingTabId === activeTab.tabId ? (
+                                        <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" />
+                                      ) : (
+                                        <Undo2 className="h-3 w-3" />
+                                      )}
+                                      Confirm revert
+                                    </Button>
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={() => setConfirmRevertTabId(null)}
+                                    >
+                                      Cancel
+                                    </Button>
+                                  </>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmRevertTabId(activeTab.tabId)}
+                                    className="inline-flex items-center gap-1 rounded-md border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-[11px] font-medium text-rose-200 hover:bg-rose-500/20 transition cursor-pointer"
+                                    title={`Revert edits from this run to checkpoint ${activeTab.runRecord.checkpoint_id}`}
+                                  >
+                                    <Undo2 className="h-3 w-3" />
+                                    Revert changes
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                          {revertBanner && (
+                            <p className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs text-emerald-200">
+                              {revertBanner}
+                            </p>
+                          )}
                           <div className="flex flex-wrap gap-1.5">
                             {activeTab.runRecord.modified_files.map((f) => (
                               <Link

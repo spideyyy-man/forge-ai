@@ -63,14 +63,17 @@ class TestRunner:
             "has_tests": len(frameworks) > 0,
         }
 
-    async def run_tests(self, project_path: str, test_command: Optional[str] = None, **kwargs) -> Dict[str, Any]:
-        """Run tests."""
+    async def run_tests(self, project_path: str, test_command: Optional[str] = None, dry_run: bool = False, **kwargs) -> Dict[str, Any]:
+        """Discover the exact test command, or execute it when explicitly requested."""
         if not test_command:
             discovery = await self.discover(project_path)
             if discovery.get("frameworks"):
                 test_command = discovery["frameworks"][0]["command"]
             else:
                 return {"success": False, "error": "No test framework detected", "status": "no_tests"}
+
+        if dry_run:
+            return {"success": True, "dry_run": True, "test_command": test_command, "project_path": project_path}
 
         result = await self.executor.execute(test_command, cwd=project_path, timeout=300)
         result["test_command"] = test_command

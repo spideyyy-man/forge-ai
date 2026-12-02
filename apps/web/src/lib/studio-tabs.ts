@@ -23,13 +23,22 @@ export interface StudioActivityItem {
   status: "running" | "done" | "error";
 }
 
-export interface StudioProposal {
-  kind: "edit" | "command" | "commit";
+export interface StudioBatchEditItem {
   path?: string;
   diff?: string;
   additions?: number;
   deletions?: number;
   created?: boolean;
+}
+
+export interface StudioProposal {
+  kind: "edit" | "batch_edit" | "command" | "commit";
+  path?: string;
+  diff?: string;
+  additions?: number;
+  deletions?: number;
+  created?: boolean;
+  edits?: StudioBatchEditItem[];
   command?: string;
   cwd?: string;
   repo_path?: string;
@@ -606,6 +615,22 @@ export function applyWsEventToTabs(
     }
 
     if (msg.type === "agent_event") {
+      if (msg.event_type === "checkpoint_created" && typeof msg.checkpoint_id === "string" && msg.checkpoint_id) {
+        return {
+          ...tab,
+          runRecord: tab.runRecord
+            ? { ...tab.runRecord, checkpoint_id: msg.checkpoint_id }
+            : {
+                conversation_id: convId,
+                status: "RUNNING",
+                events: [],
+                modified_files: [],
+                executed_commands: [],
+                checkpoint_id: msg.checkpoint_id,
+              },
+        };
+      }
+
       if (msg.event_type === "tool_call") {
         const label = formatToolLabel(
           String(msg.tool || "tool"),
@@ -616,6 +641,7 @@ export function applyWsEventToTabs(
         return {
           ...tab,
           runStatus: "running",
+          streamingText: "",
           currentActivity: label,
           activityOpen: true,
           activityLog: [

@@ -260,6 +260,78 @@ class ModelRouter:
 
         return resolved, None
 
+    async def _collect_streamed_completion(
+        self,
+        stream_response: Any,
+        on_delta=None,
+    ) -> Any:
+        """Consume a LiteLLM streaming response, emitting text deltas live while
+        reassembling both assistant content and any streamed tool_calls."""
+        from types import SimpleNamespace
+
+        content_parts: List[str] = []
+        tool_calls_by_idx: Dict[int, Dict[str, Any]] = {}
+
+        async for chunk in stream_response:
+            choices = getattr(chunk, "choices", None) or []
+            if not choices:
+                continue
+            delta = getattr(choices[0], "delta", None)
+            if delta is None:
+                continue
+
+            text_piece = getattr(delta, "content", None)
+            if text_piece:
+                content_parts.append(text_piece)
+                if on_delta is not None:
+                    try:
+                        await on_delta(text_piece)
+                    except Exception:
+                        pass
+
+            delta_tcs = getattr(delta, "tool_calls", None) or []
+            for tc in delta_tcs:
+                idx = getattr(tc, "index", None)
+                if idx is None:
+                    idx = len(tool_calls_by_idx)
+                entry = tool_calls_by_idx.setdefault(
+                    idx,
+                    {"id": "", "type": "function", "name": "", "arguments": ""},
+                )
+                tc_id = getattr(tc, "id", None)
+                if tc_id:
+                    entry["id"] = tc_id
+                fn = getattr(tc, "function", None)
+                if fn is not None:
+                    fn_name = getattr(fn, "name", None)
+                    if fn_name:
+                        entry["name"] += fn_name
+                    fn_args = getattr(fn, "arguments", None)
+                    if fn_args:
+                        entry["arguments"] += fn_args
+
+        assembled_tcs = []
+        for idx in sorted(tool_calls_by_idx.keys()):
+            item = tool_calls_by_idx[idx]
+            if not item["name"]:
+                continue
+            assembled_tcs.append(
+                SimpleNamespace(
+                    id=item["id"] or f"call_{idx}",
+                    type="function",
+                    function=SimpleNamespace(
+                        name=item["name"],
+                        arguments=item["arguments"] or "{}",
+                    ),
+                )
+            )
+
+        msg = SimpleNamespace(
+            content="".join(content_parts),
+            tool_calls=assembled_tcs or None,
+        )
+        return SimpleNamespace(choices=[SimpleNamespace(message=msg)])
+
     async def execute_completion(
         self,
         messages: List[Dict[str, Any]],
@@ -267,13 +339,14 @@ class ModelRouter:
         policy: str = RouterPolicy.QUALITY,
         configured_keys: Optional[Dict[str, str]] = None,
         stream: bool = False,
+        on_delta=None,
         candidates: Optional[List[Any]] = None,
         local_only: bool = False,
         allowed_providers: Optional[List[str]] = None,
         preferred_model: Optional[str] = None,
         max_context_chars: Optional[int] = None,
     ) -> Dict[str, Any]:
-        """Execute model completion with explicit fallback, allowlist, and Local-Only enforcement."""
+        """Execute model completion with explicit fallback, allowlist, streaming, and Local-Only enforcement."""
         configured_keys = configured_keys or {}
         effective_local = local_only or policy == RouterPolicy.LOCAL_ONLY
         candidates, resolve_err = self._resolve_candidates(
@@ -304,12 +377,13 @@ class ModelRouter:
             }
         errors: List[str] = []
         fallback_chain: List[Dict[str, Any]] = []
+        want_stream = bool(stream or on_delta is not None)
 
         for model in candidates:
             keys = _rotated_keys(model.provider, configured_keys) or [None]
             msgs = _apply_prompt_cache(bounded_messages, model.provider)
             for ki, api_key in enumerate(keys):
-                kwargs: Dict[str, Any] = {"model": model.litellm_id, "messages": msgs, "stream": stream}
+                kwargs: Dict[str, Any] = {"model": model.litellm_id, "messages": msgs, "stream": want_stream}
                 if api_key:
                     kwargs["api_key"] = api_key
                 if getattr(model, "api_base", None):
@@ -319,8 +393,12 @@ class ModelRouter:
                     kwargs["tool_choice"] = "auto"
                 try:
                     start_time = time.time()
-                    logger.info(f"[ModelRouter] Attempting {model.litellm_id} (key {ki + 1}/{len(keys)})")
-                    response = await litellm.acompletion(**kwargs)
+                    logger.info(f"[ModelRouter] Attempting {model.litellm_id} (key {ki + 1}/{len(keys)}, stream={want_stream})")
+                    raw_response = await litellm.acompletion(**kwargs)
+                    if want_stream and on_delta is not None and hasattr(raw_response, "__aiter__"):
+                        response = await self._collect_streamed_completion(raw_response, on_delta=on_delta)
+                    else:
+                        response = raw_response
                     return {
                         "success": True,
                         "response": response,
@@ -331,6 +409,23 @@ class ModelRouter:
                         "fallback_chain": fallback_chain,
                     }
                 except Exception as exc:
+                    # If streaming with tools isn't supported by an endpoint, retry non-streaming once on same key.
+                    if want_stream and tools and not _is_rate_limit(exc):
+                        try:
+                            non_stream_kwargs = {**kwargs, "stream": False}
+                            start_time = time.time()
+                            response = await litellm.acompletion(**non_stream_kwargs)
+                            return {
+                                "success": True,
+                                "response": response,
+                                "model_used": model.litellm_id,
+                                "provider": model.provider,
+                                "latency_ms": (time.time() - start_time) * 1000,
+                                "fallback_attempts": len(errors),
+                                "fallback_chain": fallback_chain,
+                            }
+                        except Exception as fallback_exc:
+                            exc = fallback_exc
                     safe_err = _redact_router_error(exc, api_key)
                     errors.append(f"{model.litellm_id} failed: {safe_err}")
                     fallback_chain.append({"model": model.litellm_id, "provider": model.provider, "error": safe_err})

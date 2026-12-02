@@ -24,6 +24,21 @@ import {
   DeviceFoldersResponse,
   DeviceFolderCreateResponse,
   ProjectHistoryResponse,
+  SkillCatalogResponse,
+  SkillIntelOverview,
+  SkillIntelSkill,
+  SkillIntelInspectResponse,
+  SkillIntelAgent,
+  SkillIntelInstallation,
+  SkillIntelInstallPlan,
+  SkillIntelSecurityReview,
+  SkillIntelUpdateCheck,
+  SkillIntelRecommendation,
+  SkillIntelEvaluation,
+  SkillIntelCollection,
+  SkillIntelSearchResult,
+  SkillIntelDivergenceSummary,
+  SkillTrustStatus,
 } from "@/types";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
@@ -38,7 +53,7 @@ class ApiClient {
   private async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
     const url = `${API_BASE_URL}${endpoint}`;
     const headers: Record<string, string> = {
-      "Content-Type": "application/json",
+      ...(options.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
       ...this.getAuthHeader(),
       ...((options.headers as Record<string, string>) || {}),
     };
@@ -311,6 +326,33 @@ class ApiClient {
     return this.request(`/projects/${id}/history`);
   }
 
+  // Skills
+  async getSkills(projectId: string): Promise<SkillCatalogResponse> {
+    return this.request(`/skills/?project_id=${encodeURIComponent(projectId)}`);
+  }
+
+  async updateProjectSkills(projectId: string, enabledSkillIds: string[]): Promise<{ enabled_skill_ids: string[]; activation_mode: string }> {
+    return this.request(`/skills/projects/${projectId}`, {
+      method: "PUT",
+      body: JSON.stringify({ enabled_skill_ids: enabledSkillIds }),
+    });
+  }
+
+  async updateGlobalSkillPreferences(enabledSkillIds: string[]): Promise<{ enabled_skill_ids: string[] }> {
+    return this.request("/skills/preferences", { method: "PUT", body: JSON.stringify({ enabled_skill_ids: enabledSkillIds }) });
+  }
+
+  async reviewSkill(skillId: string, decision: "reviewed" | "unreviewed" | "rejected", projectId?: string): Promise<{ skill_id: string; decision: string }> {
+    const query = projectId ? `?project_id=${encodeURIComponent(projectId)}` : "";
+    return this.request(`/skills/trust/${encodeURIComponent(skillId)}${query}`, { method: "PUT", body: JSON.stringify({ decision }) });
+  }
+
+  async importSkillArchive(file: File, replaceExisting = false): Promise<{ skill_id: string; name: string; review_required: boolean; updated?: boolean }> {
+    const form = new FormData();
+    form.append("file", file);
+    return this.request(`/skills/imports?replace_existing=${replaceExisting}`, { method: "POST", body: form });
+  }
+
   // Providers
   async getProviders(): Promise<ProviderAccount[]> {
     return this.request("/providers/");
@@ -422,6 +464,7 @@ class ApiClient {
       role?: string;
       work_mode?: "fullstack" | "frontend" | "backend";
       model_override?: string;
+      agent_mode?: "autonomous" | "review" | "plan_only";
     }
   ): Promise<Message> {
     return this.request(`/conversations/${conversationId}/messages`, {
@@ -455,6 +498,322 @@ class ApiClient {
   // Health
   async checkHealth(): Promise<{ status: string; service: string; version: string }> {
     return this.request("/health");
+  }
+
+  // ── Global Skill Intelligence Ecosystem (/api/v1/*) ───────────────────────
+
+  async getSkillIntelOverview(): Promise<SkillIntelOverview> {
+    return this.request("/v1/overview");
+  }
+
+  async listSkillIntelSkills(params?: {
+    search?: string;
+    category?: string;
+    trust_status?: string;
+    source_type?: string;
+    agent_id?: string;
+    installed_only?: boolean;
+    limit?: number;
+  }): Promise<{ total: number; skills: SkillIntelSkill[] }> {
+    const q = new URLSearchParams();
+    if (params?.search) q.set("search", params.search);
+    if (params?.category && params.category !== "all") q.set("category", params.category);
+    if (params?.trust_status && params.trust_status !== "all") q.set("trust_status", params.trust_status);
+    if (params?.source_type && params.source_type !== "all") q.set("source_type", params.source_type);
+    if (params?.agent_id && params.agent_id !== "all") q.set("agent_id", params.agent_id);
+    if (params?.installed_only) q.set("installed_only", "true");
+    if (params?.limit) q.set("limit", String(params.limit));
+    const qs = q.toString();
+    return this.request(`/v1/skills${qs ? `?${qs}` : ""}`);
+  }
+
+  async inspectSkillIntelSkill(skillId: string): Promise<SkillIntelInspectResponse> {
+    return this.request(`/v1/skills/${encodeURIComponent(skillId)}`);
+  }
+
+  async discoverSkillIntelLocal(payload?: {
+    extra_roots?: string[];
+    materialize_vault?: boolean;
+    run_security_scan?: boolean;
+  }): Promise<{
+    agents: Array<{ agent_id: string; display_name: string; detected: boolean; root_path: string; installations_found: number }>;
+    extra_roots_scanned: number;
+    installations_indexed: number;
+    extra_skills_indexed: number;
+    duplicates: { duplicated_count: number; divergent_count: number };
+    errors: Array<{ source: string; path: string; error: string }>;
+  }> {
+    return this.request("/v1/discovery/scan", {
+      method: "POST",
+      body: JSON.stringify(payload || {}),
+    });
+  }
+
+  async searchSkillIntelDiscovery(payload: {
+    query: string;
+    sources?: Array<"local" | "skills_sh">;
+    use_cache?: boolean;
+  }): Promise<{
+    query: string;
+    total: number;
+    results: SkillIntelSearchResult[];
+    sources: Record<string, { ok: boolean; count: number; cached?: boolean; error?: string | null }>;
+  }> {
+    return this.request("/v1/discovery/search", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async importSkillIntelSource(payload: {
+    source_type: "local" | "git";
+    source_location: string;
+    skill_id?: string;
+  }): Promise<Record<string, unknown>> {
+    return this.request("/v1/skills/import", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async importSkillIntelZip(file: File, skillId?: string): Promise<Record<string, unknown>> {
+    const form = new FormData();
+    form.append("file", file);
+    if (skillId && skillId.trim()) {
+      form.append("skill_id", skillId.trim());
+    }
+    return this.request("/v1/skills/import/zip", {
+      method: "POST",
+      body: form,
+    });
+  }
+
+  async scanSkillIntelSecurity(payload: {
+    skill_id?: string;
+    package_path?: string;
+  }): Promise<{ review: SkillIntelSecurityReview; report: Record<string, unknown> }> {
+    return this.request("/v1/security/scan", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async listSkillIntelSecurityReports(params?: {
+    skill_id?: string;
+    severity?: string;
+  }): Promise<{ total: number; reports: SkillIntelSecurityReview[] }> {
+    const q = new URLSearchParams();
+    if (params?.skill_id) q.set("skill_id", params.skill_id);
+    if (params?.severity && params.severity !== "all") q.set("severity", params.severity);
+    const qs = q.toString();
+    return this.request(`/v1/security/reports${qs ? `?${qs}` : ""}`);
+  }
+
+  async reviewSkillIntelTrust(payload: {
+    skill_id: string;
+    version_sha256: string;
+    decision: Exclude<SkillTrustStatus, "stale_review">;
+    notes?: string;
+  }): Promise<{ review: SkillIntelSecurityReview }> {
+    return this.request("/v1/security/review", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async listSkillIntelAgents(): Promise<{ agents: SkillIntelAgent[] }> {
+    return this.request("/v1/agents");
+  }
+
+  async getSkillIntelDivergence(): Promise<SkillIntelDivergenceSummary> {
+    return this.request("/v1/divergence");
+  }
+
+  async listSkillIntelInstallations(params?: {
+    agent_id?: string;
+    skill_id?: string;
+    ownership?: string;
+  }): Promise<{
+    total: number;
+    installations: SkillIntelInstallation[];
+    duplicates: SkillIntelDivergenceSummary;
+  }> {
+    const q = new URLSearchParams();
+    if (params?.agent_id && params.agent_id !== "all") q.set("agent_id", params.agent_id);
+    if (params?.skill_id) q.set("skill_id", params.skill_id);
+    if (params?.ownership && params.ownership !== "all") q.set("ownership", params.ownership);
+    const qs = q.toString();
+    return this.request(`/v1/installations${qs ? `?${qs}` : ""}`);
+  }
+
+  async planSkillIntelInstall(payload: {
+    skill_id: string;
+    agent_ids: string[];
+    version_sha256?: string;
+    adopt_existing?: boolean;
+  }): Promise<{ plans: SkillIntelInstallPlan[] }> {
+    return this.request("/v1/installations/plan", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async applySkillIntelInstall(payload: {
+    skill_id: string;
+    agent_ids: string[];
+    version_sha256?: string;
+    adopt_existing?: boolean;
+    allow_unreviewed?: boolean;
+  }): Promise<{
+    plans: SkillIntelInstallPlan[];
+    results: Array<{
+      agent_id: string;
+      skill_id: string;
+      status: string;
+      action?: string;
+      conflict?: string;
+      message?: string;
+      installation?: SkillIntelInstallation;
+    }>;
+  }> {
+    return this.request("/v1/installations/apply", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async rollbackSkillIntelInstallation(installationId: string): Promise<{
+    ok: boolean;
+    message: string;
+    installation?: SkillIntelInstallation | null;
+  }> {
+    return this.request("/v1/installations/rollback", {
+      method: "POST",
+      body: JSON.stringify({ installation_id: installationId }),
+    });
+  }
+
+  async verifySkillIntelInstallations(agentId?: string): Promise<{
+    total: number;
+    results: Array<{
+      installation_id: string;
+      skill_id: string;
+      agent_id: string;
+      ownership?: string;
+      verified: boolean;
+      message: string;
+    }>;
+  }> {
+    const qs = agentId ? `?agent_id=${encodeURIComponent(agentId)}` : "";
+    return this.request(`/v1/installations/verify${qs}`, { method: "POST" });
+  }
+
+  async syncSkillIntelInstallations(payload: {
+    agent_ids?: string[];
+    dry_run?: boolean;
+    allow_unreviewed?: boolean;
+  }): Promise<{
+    dry_run: boolean;
+    checked_installations: number;
+    plans: SkillIntelInstallPlan[];
+    applied: Array<Record<string, unknown>>;
+  }> {
+    return this.request("/v1/installations/sync", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async checkSkillIntelUpdates(skillIds?: string[]): Promise<{
+    checked: number;
+    updates_available: number;
+    updates: SkillIntelUpdateCheck[];
+  }> {
+    return this.request("/v1/updates/check", {
+      method: "POST",
+      body: JSON.stringify({ skill_ids: skillIds || null }),
+    });
+  }
+
+  async listSkillIntelUpdates(onlyAvailable = false): Promise<{
+    total: number;
+    updates: SkillIntelUpdateCheck[];
+    ecosystem_health: {
+      stale_reviews: Array<{ skill_id: string; name: string; trust_status: string; latest_sha256?: string | null }>;
+      blocked_or_rejected: Array<{ skill_id: string; name: string; trust_status: string }>;
+      unverified_or_drifted_count: number;
+      duplicates: { duplicated_count: number; divergent_count: number };
+      updates_available: SkillIntelUpdateCheck[];
+    };
+  }> {
+    return this.request(`/v1/updates?only_available=${onlyAvailable ? "true" : "false"}`);
+  }
+
+  async generateSkillIntelRecommendations(payload: {
+    project_id?: string;
+    languages?: string[];
+    frameworks?: string[];
+    dependencies?: string[];
+    task_text?: string;
+    target_agent?: string;
+    limit?: number;
+  }): Promise<{
+    project_id?: string | null;
+    task_text: string;
+    target_agent?: string | null;
+    signals: string[];
+    recommendations: SkillIntelRecommendation[];
+    summary: string;
+  }> {
+    return this.request("/v1/recommendations", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async listSkillIntelEvaluationFixtures(): Promise<{
+    fixtures: Array<{ fixture_name: string; case_count: number; mode?: string }>;
+  }> {
+    return this.request("/v1/evaluations/fixtures");
+  }
+
+  async runSkillIntelEvaluation(payload: {
+    skill_id: string;
+    version_sha256?: string;
+    alternative_skill_id?: string;
+    fixture_name?: string;
+    custom_prompts?: string[];
+    mode?: "deterministic_static" | "live_ollama";
+    model?: string;
+  }): Promise<{ evaluation: SkillIntelEvaluation }> {
+    return this.request("/v1/evaluations", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async listSkillIntelEvaluations(skillId?: string): Promise<{
+    total: number;
+    evaluations: SkillIntelEvaluation[];
+  }> {
+    const qs = skillId ? `?skill_id=${encodeURIComponent(skillId)}` : "";
+    return this.request(`/v1/evaluations${qs}`);
+  }
+
+  async listSkillIntelCollections(): Promise<{ collections: SkillIntelCollection[] }> {
+    return this.request("/v1/collections");
+  }
+
+  async createSkillIntelBackup(label = "web"): Promise<{
+    backup_path: string;
+    files_archived: number;
+    size_bytes: number;
+    created_at: string;
+  }> {
+    return this.request("/v1/backups", {
+      method: "POST",
+      body: JSON.stringify({ label }),
+    });
   }
 }
 

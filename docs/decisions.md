@@ -67,3 +67,24 @@ This file records durable decisions and the reasoning behind them. Update it whe
 **Reason:** Preserve continuity across the owner's independent AI tools without replacing FORGE's own workflow, local-agent security boundary, or project memory.
 
 **Trade-off:** Requires local JARVIS availability and an agent credential. If JARVIS is offline, FORGE continues without shared context. Proposals remain pending until JARVIS or the owner reviews them.
+
+## D-010 — Adaptive AUTO model routing
+
+**Status:** Accepted
+**Decision:** AUTO starts with the least expensive eligible model expected to handle the task adequately and escalates only when observable execution or verification evidence shows that the current path is insufficient. Privacy, provider allowlists, capabilities, context fit, and budget are hard eligibility filters. No fallback may bypass them.
+**Reason:** Optimize real task success against cost and latency rather than choosing a static highest-scoring or cheapest model.
+**Trade-off:** Requires task classification, telemetry, evaluation baselines, and careful escalation budgets. Self-reported model confidence is not sufficient evidence.
+
+## D-011 — Hybrid Skill Intelligence
+
+**Status:** Accepted
+**Decision:** Support curated built-in skills, user-created skills, and community/imported skills. Use progressive disclosure and explicit provenance/trust metadata. Skills cannot override core safety, privacy, approval, or execution policies; imported scripts remain subject to normal tool and command approval.
+**Reason:** Combine a reliable default engineering skill set with user customization and an extensible ecosystem.
+**Trade-off:** Requires package validation, versioning, trust controls, compatibility checks, and protection against malicious skill instructions or scripts.
+
+## D-012 — Hybrid Project Map maintenance
+
+**Status:** Accepted
+**Decision:** Maintain Project Maps incrementally from filesystem/Git change signals and periodically run full verification/reconciliation to detect missed events and stale relationships.
+**Reason:** Keep context fresh without repeatedly rebuilding the entire project, while retaining a way to detect index drift.
+**Trade-off:** Requires watcher lifecycle management, idempotent indexing, freshness states, reconciliation, and recovery from partial failures.

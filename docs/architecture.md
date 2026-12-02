@@ -1,5 +1,7 @@
 # FORGE AI Architecture
 
+> The consolidated target architecture for adaptive model routing, hybrid skills, and hybrid Project Maps is documented in [forge-intelligence-spec.md](forge-intelligence-spec.md). Treat that document as a staged target, not proof that every capability is implemented.
+
 ## System Overview
 
 FORGE AI is a three-tier architecture consisting of a web application, a cloud intelligence backend, and local workspace agents.

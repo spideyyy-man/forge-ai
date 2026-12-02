@@ -11,8 +11,8 @@ log_level = "INFO"
 [security]
 terminal_timeout = 300
 max_file_size_mb = 50
-protected_patterns = [ ".env", ".env.*", "*.pem", "*.key", "id_rsa", "id_ed25519",]
+protected_patterns = [".env", ".env.*", "*.pem", "*.key", "id_rsa", "id_ed25519"]
 audit_log_path = "forge-audit.jsonl"
 
 [workspaces]
-approved = [ "C:\\Users\\GOD\\AppData\\Local\\Temp\\forge-ai-qa-todo-codex-20261128-a7b3",]
+approved = ["C:\\", "D:\\", "G:\\", "C:\\Users\\GOD\\AppData\\Local\\Temp\\forge-ai-qa-todo-codex-20261128-a7b3"]

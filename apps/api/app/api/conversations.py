@@ -13,6 +13,7 @@ from uuid import UUID
 from app.core.database import get_db, AsyncSessionLocal
 from app.core.deps import get_current_user
 from app.core.project_settings import VALID_WORK_MODES, build_project_task_context
+from app.skills.runtime import load_project_skills
 from app.models.user import User
 from app.models.device import Device
 from app.models.conversation import Conversation, Message, MessageRole
@@ -88,6 +89,16 @@ def _extract_work_mode(agent_type: str | None) -> str | None:
     return None
 
 
+def _extract_agent_mode(agent_type: str | None) -> str:
+    """Resolve enforced agent mode ('plan_only' | 'review' | 'autonomous') from agent_type."""
+    base = (agent_type or "engineer").split(":", 1)[0].strip().lower()
+    if base in {"planner", "plan_only"}:
+        return "plan_only"
+    if base in {"reviewer", "review"}:
+        return "review"
+    return "autonomous"
+
+
 def _to_conversation_response(conv: Conversation) -> ConversationResponse:
     resp = ConversationResponse.model_validate(conv)
     resp.work_mode = _extract_work_mode(conv.agent_type)  # type: ignore[assignment]
@@ -102,6 +113,7 @@ async def run_agent_workflow(
     model_id: str = None,
     resume_mode: bool = False,
     work_mode: str = None,
+    agent_mode: str = None,
 ):
     """Background task to run LangGraph cycle and stream back to database and client."""
     import uuid as _uuid
@@ -176,7 +188,18 @@ async def run_agent_workflow(
 
         project_memory = ""
         project_instructions = ""
+        skill_instructions = ""
+        active_skills = []
+        verification_commands = []
+        project_root = workspace_path
+        user_row = (await db.execute(select(User).where(User.id == user_uuid))).scalar_one_or_none()
+        user_settings = user_row.settings if user_row and isinstance(user_row.settings, dict) else {}
+        skill_preferences = user_settings.get("skill_preferences") if isinstance(user_settings.get("skill_preferences"), dict) else {}
+        global_skill_ids = skill_preferences.get("enabled_skill_ids", []) if isinstance(skill_preferences.get("enabled_skill_ids"), list) else []
+        reviewed_skill_records = skill_preferences.get("reviewed", {}) if isinstance(skill_preferences.get("reviewed"), dict) else {}
+        rejected_skill_ids = [skill_id for skill_id, record in reviewed_skill_records.items() if isinstance(record, dict) and record.get("decision") == "rejected"]
         if project is not None:
+            project_root = project.root_path
             ctx = build_project_task_context(
                 project_name=project.name,
                 project_root=project.root_path,
@@ -186,6 +209,23 @@ async def run_agent_workflow(
             workspace_path = ctx["workspace_path"]
             project_instructions = ctx["project_instructions"]
             project_memory = ctx["project_memory"]
+            verification_commands = ctx.get("verification_commands") or []
+            skill_context = load_project_skills(
+                project.settings if isinstance(project.settings, dict) else {},
+                prompt,
+                project.root_path,
+                user_id=str(user_uuid),
+                global_enabled_ids=global_skill_ids,
+                blocked_skill_ids=rejected_skill_ids,
+            )
+            skill_instructions = skill_context["instructions"]
+            active_skills = skill_context["skill_ids"]
+
+        # Resolve authoritative agent_mode from DB conversation if not passed explicitly.
+        effective_agent_mode = agent_mode
+        if not effective_agent_mode:
+            conv_row = (await db.execute(select(Conversation).where(Conversation.id == conv_uuid))).scalar_one_or_none()
+            effective_agent_mode = _extract_agent_mode(conv_row.agent_type if conv_row else "engineer")
 
         # Resolve project privacy. LOCAL_ONLY forbids cloud contact, including discovery.
         privacy_mode = str(getattr(project.privacy_mode, "value", project.privacy_mode)).upper() if project and project.privacy_mode else "CLOUD_ASSISTED"
@@ -210,9 +250,9 @@ async def run_agent_workflow(
                 approval_policy = normalize_policy(pol_row.modes)
         except Exception as e:
             logger.warning("Could not load approval policy: %s", e)
-        if resume_mode:
-            # Recovery always returns to review mode so a replay cannot silently
-            # repeat file writes, shell commands, or commits.
+        if resume_mode or effective_agent_mode == "review":
+            # Recovery and Review mode always require explicit approval before
+            # file writes, shell commands, or commits.
             approval_policy = {key: "approve" for key in approval_policy}
 
         # Load the user's BYOK provider keys (decrypted) so the agent can call their
@@ -302,19 +342,25 @@ async def run_agent_workflow(
             "user_id": str(user_id),
             "device_id": device_id,
             "workspace_path": workspace_path,
+            "project_root": project_root,
             "project_name": project_name,
+            "agent_mode": effective_agent_mode,
             "configured_keys": configured_keys,
             "privacy_mode": privacy_mode,
             "approval_policy": approval_policy,
+            "verification_commands": verification_commands,
             "repo_context": repo_context,
             "project_memory": project_memory,
             "project_instructions": project_instructions,
+            "skill_instructions": skill_instructions,
+            "active_skills": active_skills,
             "evidence": [],
             "model_candidates": model_candidates,
             "preferred_model": model_id,
             "model_used": None,
             "provider": None,
             "fallback_attempts": 0,
+            "forge_checkpoint_id": None,
             "description": prompt,
             "status": "PENDING",
             "plan": [],
@@ -339,6 +385,13 @@ async def run_agent_workflow(
         # Persist the run so its status + activity stream survive a page refresh.
         from app.agents import run_store
         await run_store.start_run(conversation_id, user_id, prompt)
+        if active_skills:
+            skill_sources = {item["skill_id"]: item["source"] for item in __import__("app.skills.runtime", fromlist=["discover_skills"]).discover_skills(project_root, str(user_uuid))}
+            await run_store.append_event(conversation_id, {
+                "event_type": "skills_activated",
+                "skill_ids": active_skills,
+                "sources": [skill_sources.get(skill_id, "unknown") for skill_id in active_skills],
+            })
         ledger_project = project_name or (
             os.path.basename(os.path.normpath(workspace_path)) if workspace_path else ""
         ) or "Forge AI"
@@ -431,6 +484,7 @@ async def run_agent_workflow(
                 "model_used": final_state.get("model_used"),
                 "provider": final_state.get("provider"),
                 "fallback_attempts": final_state.get("fallback_attempts", 0),
+                "checkpoint_id": final_state.get("forge_checkpoint_id"),
                 "error": final_state.get("error"),
             })
 
@@ -608,12 +662,18 @@ async def get_conversation_run(
     resume_available = run_status in {"FAILED", "CANCELLED"} or (
         run_status == "RUNNING" and not is_live and _run_is_stale(run)
     )
+    events = run.events or []
+    checkpoint_id = None
+    for ev in reversed(events):
+        if isinstance(ev, dict) and ev.get("checkpoint_id"):
+            checkpoint_id = str(ev["checkpoint_id"])
+            break
     return {
         "conversation_id": str(run.conversation_id),
         "status": run_status,
         "resume_available": resume_available,
         "updated_at": run.updated_at.isoformat() if run.updated_at else None,
-        "events": run.events or [],
+        "events": events,
         "modified_files": run.modified_files or [],
         "executed_commands": run.executed_commands or [],
         "verification_passed": run.verification_passed,
@@ -622,6 +682,7 @@ async def get_conversation_run(
         "started_at": run.started_at.isoformat() if run.started_at else None,
         "completed_at": run.completed_at.isoformat() if run.completed_at else None,
         "pending_approval": pending_approval,
+        "checkpoint_id": checkpoint_id,
     }
 
 
@@ -657,8 +718,12 @@ async def create_message(
         )
 
     effective_work_mode = data.work_mode or _extract_work_mode(conversation.agent_type)
-    if data.work_mode:
+    if data.agent_mode:
+        base_type = "planner" if data.agent_mode == "plan_only" else "reviewer" if data.agent_mode == "review" else "engineer"
+        conversation.agent_type = _encode_agent_type(base_type, effective_work_mode)
+    elif data.work_mode:
         conversation.agent_type = _encode_agent_type(conversation.agent_type, data.work_mode)
+    effective_agent_mode = data.agent_mode or _extract_agent_mode(conversation.agent_type)
     if data.model_override:
         conversation.model_id = data.model_override
     effective_model_id = data.model_override or conversation.model_id
@@ -685,6 +750,7 @@ async def create_message(
             effective_model_id,
             False,
             effective_work_mode,
+            effective_agent_mode,
         )
 
     return message

@@ -1,7 +1,7 @@
 """User model definition."""
 
 from typing import TYPE_CHECKING, List
-from sqlalchemy import Boolean, String
+from sqlalchemy import Boolean, JSON, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import BaseModel
@@ -46,6 +46,7 @@ class User(BaseModel):
         default=False,
         nullable=False,
     )
+    settings: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
 
     # Relationships
     devices: Mapped[List["Device"]] = relationship(

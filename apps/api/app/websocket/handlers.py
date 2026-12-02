@@ -1,10 +1,27 @@
 """WebSocket message handlers."""
 import logging
+import uuid
 from typing import Optional
+
+from sqlalchemy import select
 
 from app.websocket.manager import connection_manager
 
 logger = logging.getLogger(__name__)
+
+
+async def _authenticated_device_owner(device_id: str) -> Optional[str]:
+    """Resolve the user bound to an authenticated device; never trust payload user_id."""
+    from app.core.database import AsyncSessionLocal
+    from app.models.device import Device
+    try:
+        device_uuid = uuid.UUID(str(device_id))
+    except (ValueError, TypeError):
+        return None
+    async with AsyncSessionLocal() as db:
+        result = await db.execute(select(Device.user_id).where(Device.id == device_uuid))
+        owner = result.scalar_one_or_none()
+        return str(owner) if owner is not None else None
 
 
 async def handle_websocket_message(
@@ -53,7 +70,7 @@ async def handle_device_message(data: dict, device_id: str):
         correlation_id = data.get("correlation_id")
         if correlation_id and correlation_id in connection_manager.pending_requests:
             request_info = connection_manager.pending_requests.get(correlation_id)
-            if request_info:
+            if request_info and request_info.get("device_id") == device_id:
                 # If an async future is waiting for this response, resolve it
                 future = request_info.get("future")
                 if future and not future.done():
@@ -71,8 +88,8 @@ async def handle_device_message(data: dict, device_id: str):
                     })
 
     elif msg_type == "execution_stream":
-        # Forward streaming output to user
-        user_id = data.get("user_id")
+        # The authenticated device record, not the untrusted payload, determines recipient.
+        user_id = await _authenticated_device_owner(device_id)
         if user_id:
             await connection_manager.send_to_user(user_id, {
                 "type": "execution_stream",
