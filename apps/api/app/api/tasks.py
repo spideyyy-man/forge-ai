@@ -8,6 +8,8 @@ from datetime import datetime, timezone
 from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.models.user import User
+from app.models.conversation import Conversation
+from app.models.project import Project
 from app.models.task import AgentTask, AgentTaskStatus, TaskComplexity
 from app.schemas.task import TaskCreate, TaskResponse, TaskUpdate
 from app.websocket.manager import connection_manager
@@ -21,7 +23,26 @@ async def create_task(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Create a new agent task."""
+    """Create a task only inside the authenticated user’s conversation and project."""
+    conversation_result = await db.execute(
+        select(Conversation).where(
+            Conversation.id == data.conversation_id,
+            Conversation.user_id == current_user.id,
+            Conversation.project_id == data.project_id,
+        )
+    )
+    if conversation_result.scalar_one_or_none() is None:
+        raise HTTPException(status_code=404, detail="Conversation not found for this project")
+
+    project_result = await db.execute(
+        select(Project.id).where(
+            Project.id == data.project_id,
+            Project.user_id == current_user.id,
+        )
+    )
+    if project_result.scalar_one_or_none() is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+
     task = AgentTask(
         user_id=current_user.id,
         conversation_id=data.conversation_id,
@@ -135,6 +156,10 @@ async def cancel_task(
     task.completed_at = datetime.now(timezone.utc)
     await db.commit()
     await db.refresh(task)
-    # Also signal any active engineering loop for this conversation to stop at the next boundary.
-    connection_manager.request_cancel(str(task.conversation_id))
+    # Preserve the run owner's authorization boundary even if a legacy or malformed
+    # task row references another user's conversation.
+    connection_manager.request_cancel(
+        str(task.conversation_id),
+        user_id=str(current_user.id),
+    )
     return task

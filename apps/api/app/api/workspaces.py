@@ -418,13 +418,16 @@ async def cancel_workspace_command(
 ):
     """Propagate terminal cancellation to the paired local agent to terminate the process tree."""
     _, device_id = await _get_owned_workspace_and_device(workspace_id, current_user, db)
-    await connection_manager.send_to_device(
-        device_id,
-        {
-            "type": "cancel_execution",
-            "execution_id": data.execution_id,
-        },
-    )
+    try:
+        await connection_manager.send_to_device(
+            device_id,
+            {
+                "type": "cancel_execution",
+                "execution_id": data.execution_id,
+            },
+        )
+    except ConnectionError as exc:
+        raise HTTPException(status_code=503, detail="Local agent disconnected before receiving the cancellation request.") from exc
     return {
         "success": True,
         "execution_id": data.execution_id,

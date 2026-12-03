@@ -16,7 +16,7 @@ Ship a narrow end-to-end coding workflow that is safe and understandable. Do not
 - [x] Define supported Windows version, Node.js, Python, database, and Git versions. *(Documented in `README.md` and `docs/RELEASE_NOTES_v0.1.md`.)*
 - [x] Add a clear configuration reference and safe example environment files. *(Added `docs/configuration.md`, `apps/web/.env.example`, and `services/local-agent/forge-agent.example.toml` alongside `apps/api/.env.example`.)*
 - [x] Separate development defaults from production-safe configuration. *(Implemented+tested: `Settings.validate_security_settings()` fails closed on default/placeholder/short `SECRET_KEY` in production and disables dev-user seeding.)*
-- [x] Establish CI for frontend lint/type/build and backend/local-agent tests. *(Added `.github/workflows/ci.yml`.)*
+- [x] Establish CI for frontend lint/type/build, backend/local-agent tests, and the standalone Skill Intelligence package. *(`.github/workflows/ci.yml` now installs the `forge-skill-intelligence` package and runs its dedicated pytest suite; the Windows `scripts/test.ps1` runner covers the same package.)*
 
 **Exit gate:** a clean clone can be installed using only documented instructions; no production secret or insecure default is required. *(Blocked on owner license decision D-008 and clean-clone CI run.)*
 
@@ -69,7 +69,7 @@ Ship a narrow end-to-end coding workflow that is safe and understandable. Do not
 - [x] Add empty, loading, error, disconnected, denied, and interrupted states. *(Implemented across `/workspace`, `/models`, and `/intelligence`.)*
 - [ ] Test keyboard accessibility and responsive layouts. *(Partial: ARIA labels, keyboard shortcuts, and `390x844` zero-overflow mobile tabs verified; full interactive keyboard QA still pending.)*
 
-**Exit gate:** a first-time user can understand and operate the core product without developer intervention. *(Partial Live E2E — remaining: uninterrupted live `/workspace` edit/terminal/Git browser walkthrough and keyboard QA. `npm ci`, web typecheck, and production build pass; `npm run lint` currently crashes while loading `react/display-name` with `TypeError: Side channel does not contain the given object key`, even under Node 22.13.1. Disabling that rule exposes additional lint findings that still need triage.)*
+**Exit gate:** a first-time user can understand and operate the core product without developer intervention. *(Partial Live E2E — remaining: uninterrupted live `/workspace` edit/terminal/Git browser walkthrough and keyboard QA. Fresh Windows checks on Node 22.23.4: clean `npm ci` passes; `npm audit` reports 0 vulnerabilities; `npm run lint` exits 0 with 55 warnings and no errors; `npx tsc --noEmit` passes; `npm run build` passes. The lint warnings remain a quality backlog; live browser E2E and keyboard QA are not certified.)*
 
 ## Phase 5 — Public beta
 
@@ -80,9 +80,23 @@ Ship a narrow end-to-end coding workflow that is safe and understandable. Do not
 - [x] Verify no secrets appear in logs, audit records, browser responses, or test artifacts. *(Implemented+tested across `test_startup_security.py`, `test_provider_validation.py`, `test_provider_routing_phase2.py`, and `test_phase3_loop_privacy_and_tasks.py`.)*
 - [x] Publish known limitations and supported configurations. *(Documented in `docs/RELEASE_NOTES_v0.1.md`, `docs/security.md`, and `README.md`.)*
 - [x] Add issue templates, contribution instructions, and release notes. *(Added `.github/ISSUE_TEMPLATE/bug_report.md`, `.github/ISSUE_TEMPLATE/feature_request.md`, and `docs/RELEASE_NOTES_v0.1.md` alongside existing `CONTRIBUTING.md`.)*
-- [ ] Tag a version only after the v0.1 exit criteria pass. *(Owner-only release action; blocked on D-008 license choice, clean `npm ci` + lint, and clean-Windows E2E pass.)*
+- [ ] Tag a version only after the v0.1 exit criteria pass. *(Owner-only release action; blocked on D-008 license choice, clean-Windows E2E/keyboard QA, and triage of the 55 non-fatal frontend lint warnings.)*
 
 **Exit gate:** an external developer can install, use, understand, and safely report issues against the release.
+
+## Post-v0.1 — Agent Control Plane Foundation
+
+**Architecture source:** [docs/agent-control-plane.md](agent-control-plane.md). The control plane governs external runtimes; it does not replace their native execution engines.
+
+- [x] Add persistent, user-scoped agent identity and adapter version registration.
+- [x] Define validated capability declarations for tools, streaming, cancellation, resume, workspace access, and execution modes.
+- [x] Add user-authenticated heartbeat and availability lifecycle.
+- [x] Enforce unique agent keys per owner, cross-user isolation, duplicate rejection, and soft-disable semantics.
+- [ ] Define and implement the versioned task/event adapter protocol (launch, stream, cancel, resume, recovery).
+- [ ] Integrate one real external runtime end-to-end without bypassing its native approval or sandbox controls.
+- [ ] Add durable assignment, event replay, timeout detection, and recovery semantics before multi-agent parallelism.
+
+**Current implementation boundary:** registry, capability discovery, heartbeat, and disable are implemented and API-tested. External process launch and task dispatch are not implemented yet.
 
 ## Post-v0.1 — Forge Intelligence Program
 

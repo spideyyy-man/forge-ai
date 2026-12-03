@@ -735,7 +735,7 @@ The reported Phase 0–5 work is broadly consistent with docs/roadmap.md: it exp
 ## Handoff #4 — Latest Dogfooding Reliability Audit & Regression Hardening
 
 **Timestamp:** 2026-12-01  
-**From:** ChatGPT  
+**From:** ChatGPT
 **Target repository:** `D:\HAAROON_FILES\PROGRAMMING\VIBE-CODING\forge-ai`  
 **Status:** Await Antigravity inspection and implementation plan.
 
@@ -1281,3 +1281,102 @@ All five packages were verified under `~/.agents/skills`, `~/.claude/skills`, an
 - `apps/web`: `npm run lint` (**0 errors**), `npx tsc --noEmit` (**0 errors**), `src/lib/__tests__/*.mjs` (**12/12 passed**), `npm run build` (`next build --webpack`, **14/14 routes PASS**).
 - Real Headless Google Chrome CDP QA on `/skills` (`phase8g_real_browser.py`, port `9333`): caught and fixed a real `cross_root_divergent` schema mismatch (`d.roots` → `d.agent_copy_count` / `d.source_only_copy_count`), rebuilt, and re-verified **28/28 checks PASS (`all_passed: true`), 0 uncaught JS exceptions, 0 console errors**.
 - Zero unmanaged global skill modifications, zero untrusted script execution, zero paid API calls, zero commits/tags/pushes/version bumps.
+
+
+---
+
+## Handoff #13 — Agent Control Plane Foundation & Regression Validation
+
+**Timestamp:** 2026-12-03T15:30:00+05:30
+**From:** ChatGPT
+**Status:** Registry foundation audited, hardened, and regression-verified. No commit or push performed.
+
+### Repository preservation
+
+- Device: `HYATT-ADMIN`; repository: `D:\HAAROON_FILES\PROGRAMMING\VIBE-CODING\forge-ai`.
+- Branch `main` is synchronized with `origin/main` (`0` ahead, `0` behind); HEAD remains `3567ce6`.
+- Existing working tree preserved: 8 modified tracked files and 6 untracked files. No reset, restore, clean, stash, rebase, commit, push, tag, publish, or deploy.
+- Do not overwrite the existing Agent Control Plane work. The current dirty tree includes the API router/model/schema/tests, Alembic migration, shared TypeScript contracts, CI/test-runner changes, roadmap/README updates, and `docs/agent-control-plane.md`.
+
+### Audit and focused hardening
+
+- Audited the user-scoped `/api/agents` registration, retrieval, heartbeat, disable, and enable lifecycle.
+- Confirmed duplicate `(user_id, agent_key)` rejection, owner-scoped reads/actions, disabled-heartbeat rejection, and capability declaration validation.
+- Fixed whitespace-only `display_name` and `adapter_version` acceptance by trimming required text and rejecting empty results. Added API regression assertions for both cases.
+- The registry remains metadata/governance only: it does not launch external processes or grant declared tools/workspace access. Native agent permissions and Forge execution policy remain authoritative.
+
+### Verification evidence
+
+- `apps/api/tests/test_registered_agents.py`: **2 passed** after hardening.
+- Full API suite `pytest tests -q`: **145 passed, 2 skipped** in 321.05s.
+- Python `compileall` for the registered-agent router/model/schema/tests: **PASS**.
+- Alembic clean SQLite smoke: full migration chain applied through **`20261203_01`**; `registered_agents` table and version confirmed. Temporary database removed.
+- Frontend `npx tsc --noEmit`: **PASS**.
+- Targeted ESLint for `/skills`, skill components, and sidebar: **0 errors, 0 warnings**.
+- `npm run build` (`next build --webpack`): **PASS**, all 14 routes generated.
+- `packages/skill-intelligence` tests: **42 passed** in 113.27s. Pytest emitted the existing `asyncio_default_fixture_loop_scope` deprecation warning.
+- `git diff --check`: **PASS**. Branch divergence: **0 / 0**.
+
+### Next engineering milestone
+
+Audit the existing task/run/WebSocket/local-agent execution contracts before designing the versioned external-agent adapter protocol. Define durable task assignment, event sequencing/replay, streaming, cancellation, resume, timeout detection, and recovery semantics. Then integrate one real external runtime end-to-end while preserving native approval/sandbox boundaries. Do not claim external agent execution is implemented until that real-runtime test passes.
+
+
+---
+
+## Handoff #14 — Task Ownership Hardening & Execution Protocol Audit
+
+**Timestamp:** 2026-12-03T16:10:00+05:30
+**From:** ChatGPT
+**Status:** Task API authorization gap fixed and full API regression suite green. Execution protocol architecture audited; next milestone documented.
+
+### Security fix
+
+- `POST /api/tasks/` previously accepted arbitrary conversation/project IDs and attached them to the authenticated user's task row. `POST /api/tasks/{id}/cancel` then called the conversation cancellation manager without passing the authenticated user ID. This created a cross-user cancellation path for malformed/legacy task rows.
+- Task creation now verifies that the conversation belongs to the current user, is associated with the submitted project, and that the project belongs to the current user.
+- Task cancellation now passes `current_user.id` into `ConnectionManager.request_cancel`, preserving the conversation run's owner boundary even for malformed legacy rows.
+- Added regression coverage for rejected cross-user task creation, valid owner task creation, and cross-user cancellation attempts against a simulated legacy row. Updated the normal cancellation test to register an explicit run owner.
+
+### Verification
+
+- `apps/api/tests/test_phase3_loop_privacy_and_tasks.py`: **3 passed**.
+- Full API suite after the fix: **146 passed, 2 skipped** in 227.86s.
+- `compileall` for the task API and updated tests: **PASS**.
+- `git diff --check`: **PASS**.
+- No commits, pushes, tags, deployment, or service restarts.
+
+### Execution protocol audit
+
+The existing local agent is a `Device` authenticated by one-time pairing and `/ws/agent`; the new `RegisteredAgent` registry is not yet linked to that transport. Current socket maps, pending requests, run locks, and cancellation events are process-local. `AgentRun.events` is a bounded JSON array, not an append-only event ledger. `AgentTask` pause/resume currently changes metadata only and is not wired to a running worker. The task/agent protocol gaps and proposed versioned, durable design are documented in `docs/agent-control-plane.md` under **Execution Architecture Audit — 2026-12-03**.
+
+### Next step
+
+Implement the versioned adapter protocol in stages: first harden delivery semantics and runtime identity linking for the existing Forge-native Device transport; then add durable execution assignments and append-only sequenced events with acknowledgement/replay; then implement cancellation/resume/recovery and a real runtime E2E. Do not add multi-worker claims until shared coordination and lease/recovery tests pass. Preserve native approval, local-only boundaries, and all existing dirty work.
+
+
+---
+
+## Handoff #15 — Fail-Fast Device Delivery Semantics
+
+**Timestamp:** 2026-12-03T16:25:00+05:30
+**From:** ChatGPT
+**Status:** Device transport send race hardened; full API regression suite green.
+
+### Implemented
+
+- `ConnectionManager.send_to_device` now raises `ConnectionError` if the device is absent or a WebSocket send fails. A failed socket is removed without accidentally disconnecting a newer replacement socket.
+- Workspace approval and terminal-cancellation endpoints translate a send-time disconnect into HTTP 503 instead of waiting for a timeout or reporting a false successful send.
+- The tool dispatcher now benefits from immediate send failure through the same manager contract; workflow callers already handle transport connection errors.
+- Added regression tests for missing device sockets and send failures, including stale-socket cleanup. Updated `docs/agent-control-plane.md` to record this resolved reliability gap.
+
+### Verification
+
+- Focused execution/concurrency/task suites: **14 passed**.
+- Full API suite: **148 passed, 2 skipped** in 84.20s.
+- `compileall` for the manager, affected API routes, dispatcher, and tests: **PASS**.
+- `git diff --check`: **PASS**.
+- No commits, pushes, tags, deployments, or service restarts.
+
+### Next engineering milestone
+
+Proceed with the versioned runtime protocol and durable execution ledger described in `docs/agent-control-plane.md`. Start by designing the persisted execution assignment + append-only event model and compatibility envelope, then implement idempotent sequencing/replay and recovery tests before wiring a real external adapter. Keep the existing local Device transport as the first adapter and preserve its pairing, approval, and workspace-sandbox boundaries.

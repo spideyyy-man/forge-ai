@@ -9,7 +9,7 @@ param(
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 
-Write-Host "=== 1/3 Backend API tests (apps/api) ===" -ForegroundColor Cyan
+Write-Host "=== 1/4 Backend API tests (apps/api) ===" -ForegroundColor Cyan
 Push-Location (Join-Path $root "apps/api")
 try {
     if (Test-Path ".\venv\Scripts\python.exe") {
@@ -22,7 +22,7 @@ try {
     Pop-Location
 }
 
-Write-Host "`n=== 2/3 Local Agent tests (services/local-agent) ===" -ForegroundColor Cyan
+Write-Host "`n=== 2/4 Local Agent tests (services/local-agent) ===" -ForegroundColor Cyan
 $tempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath()).TrimEnd('\', '/')
 $runDirName = "forge-ai-pytest-" + [System.Guid]::NewGuid().ToString("N")
 $pytestBaseTemp = Join-Path $tempRoot $runDirName
@@ -52,7 +52,18 @@ try {
     }
 }
 
-Write-Host "`n=== 3/3 Frontend checks (apps/web) ===" -ForegroundColor Cyan
+Write-Host "`n=== 3/4 Skill Intelligence tests (packages/skill-intelligence) ===" -ForegroundColor Cyan
+Push-Location (Join-Path $root "packages/skill-intelligence")
+try {
+    python -m pip install -e .
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    python -m pytest -q
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+} finally {
+    Pop-Location
+}
+
+Write-Host "`n=== 4/4 Frontend checks (apps/web) ===" -ForegroundColor Cyan
 Push-Location (Join-Path $root "apps/web")
 try {
     npx tsc --noEmit

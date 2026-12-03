@@ -352,3 +352,25 @@ async def test_concurrent_fullstack_tabs_preserve_separate_workstream_contexts(m
     assert "BE_ONLY_RULE" in captured[c_be["id"]]["project_instructions"]
     assert "FE_ONLY_RULE" not in captured[c_be["id"]]["project_instructions"]
     assert "GET /api/ping -> pong" in captured[c_be["id"]]["project_memory"]
+
+
+@pytest.mark.asyncio
+async def test_send_to_missing_device_fails_immediately():
+    manager = ConnectionManager()
+    with pytest.raises(ConnectionError, match="not connected"):
+        await manager.send_to_device("missing-device", {"type": "ping"})
+
+
+@pytest.mark.asyncio
+async def test_send_to_device_reports_transport_failure_and_disconnects():
+    class BrokenSocket:
+        async def send_json(self, payload):
+            raise RuntimeError("socket closed")
+
+    manager = ConnectionManager()
+    manager.device_connections["device-1"] = BrokenSocket()
+
+    with pytest.raises(ConnectionError, match="Failed to send"):
+        await manager.send_to_device("device-1", {"type": "ping"})
+
+    assert not manager.is_device_connected("device-1")
