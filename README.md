@@ -69,7 +69,7 @@ See [docs/configuration.md](docs/configuration.md) for development defaults vs. 
 # Run all services
 .\scripts\dev.ps1
 
-# Run backend, local-agent, and frontend typechecks (-Build and -Lint optional)
+# Run API, local-agent, Skill Intelligence, and frontend typechecks (-Build and -Lint optional)
 .\scripts\test.ps1
 
 # Run frontend unit tests (Node 22+)

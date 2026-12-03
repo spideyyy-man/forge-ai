@@ -135,3 +135,33 @@ export interface AgentTask {
   created_at: string;
   updated_at?: string | null;
 }
+
+export type RegisteredAgentStatus = "REGISTERED" | "AVAILABLE" | "BUSY" | "UNAVAILABLE" | "DISABLED";
+export type AgentAdapterType = "forge_native" | "claude_code" | "codex" | "cline" | "opencode" | "custom";
+export type AgentWorkspaceAccess = "none" | "read" | "read_write";
+export type AgentExecutionMode = "local_process" | "container" | "remote";
+
+export interface AgentCapabilities {
+  tools: string[];
+  supports_streaming: boolean;
+  supports_cancellation: boolean;
+  supports_resume: boolean;
+  workspace_access: AgentWorkspaceAccess;
+  execution_modes: AgentExecutionMode[];
+}
+
+export interface RegisteredAgent {
+  id: string;
+  user_id: string;
+  agent_key: string;
+  display_name: string;
+  adapter_type: AgentAdapterType;
+  adapter_version: string;
+  status: RegisteredAgentStatus;
+  capabilities: AgentCapabilities;
+  runtime_info: { platform?: string; runtime_version?: string; label?: string };
+  last_seen_at?: string | null;
+  disabled_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}

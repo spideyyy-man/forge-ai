@@ -135,7 +135,7 @@ def test_task_api_cancel_signals_live_connection_manager(monkeypatch):
 
     conv_id_str = str(conv.id)
     connection_manager.clear_cancel(conv_id_str)
-    ev = connection_manager.get_cancel_event(conv_id_str)
+    ev = connection_manager.get_cancel_event(conv_id_str, user_id=str(user.id))
     assert not ev.is_set()
 
     try:
@@ -147,5 +147,100 @@ def test_task_api_cancel_signals_live_connection_manager(monkeypatch):
         assert connection_manager.is_cancelled(conv_id_str) is True
     finally:
         connection_manager.clear_cancel(conv_id_str)
+        main_mod.app.dependency_overrides.pop(get_db, None)
+        asyncio.run(engine.dispose())
+
+
+
+def test_task_api_rejects_foreign_context_and_blocks_cross_user_cancel(monkeypatch):
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def _init():
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+
+    asyncio.run(_init())
+    monkeypatch.setattr(db_mod, "AsyncSessionLocal", session_factory)
+
+    async def _override_get_db():
+        async with session_factory() as session:
+            yield session
+
+    main_mod.app.dependency_overrides[get_db] = _override_get_db
+
+    attacker = User(
+        id=uuid.uuid4(), email="attacker@test.local", username="attacker",
+        hashed_password=hash_password("strongpass123"), is_active=True, is_verified=True,
+    )
+    owner = User(
+        id=uuid.uuid4(), email="owner@test.local", username="owner",
+        hashed_password=hash_password("strongpass123"), is_active=True, is_verified=True,
+    )
+    device = Device(
+        id=uuid.uuid4(), user_id=owner.id, name="Owner PC",
+        device_type="WINDOWS", status=DeviceStatus.ACTIVE,
+    )
+    workspace = Workspace(
+        id=uuid.uuid4(), device_id=device.id, user_id=owner.id,
+        name="Owner workspace", root_path="/owner/repo", is_active=True,
+    )
+    project = Project(
+        id=uuid.uuid4(), workspace_id=workspace.id, user_id=owner.id,
+        name="Owner project", root_path="/owner/repo",
+    )
+    conversation = Conversation(
+        id=uuid.uuid4(), user_id=owner.id, project_id=project.id, title="Owner conversation",
+    )
+    # Simulate a legacy/malformed row created before ownership validation existed.
+    malicious_legacy_task = AgentTask(
+        id=uuid.uuid4(), user_id=attacker.id, conversation_id=conversation.id,
+        project_id=project.id, description="Legacy cross-user task",
+        status=AgentTaskStatus.EXECUTING,
+    )
+
+    async def _seed():
+        async with session_factory() as db:
+            db.add_all([attacker, owner, device, workspace, project, conversation, malicious_legacy_task])
+            await db.commit()
+
+    asyncio.run(_seed())
+
+    conversation_id = str(conversation.id)
+    event = connection_manager.get_cancel_event(conversation_id, user_id=str(owner.id))
+    assert not event.is_set()
+
+    try:
+        client = TestClient(main_mod.app)
+        attacker_headers = {
+            "Authorization": f"Bearer {create_access_token(subject=str(attacker.id))}"
+        }
+        owner_headers = {
+            "Authorization": f"Bearer {create_access_token(subject=str(owner.id))}"
+        }
+
+        foreign_create = client.post("/api/tasks/", headers=attacker_headers, json={
+            "conversation_id": conversation_id,
+            "project_id": str(project.id),
+            "description": "Attempt to attach to another user's conversation",
+        })
+        assert foreign_create.status_code == 404
+
+        valid_create = client.post("/api/tasks/", headers=owner_headers, json={
+            "conversation_id": conversation_id,
+            "project_id": str(project.id),
+            "description": "Owner task",
+        })
+        assert valid_create.status_code == 201
+
+        cross_user_cancel = client.post(
+            f"/api/tasks/{malicious_legacy_task.id}/cancel",
+            headers=attacker_headers,
+        )
+        assert cross_user_cancel.status_code == 200
+        assert cross_user_cancel.json()["status"] == "CANCELLED"
+        assert not event.is_set(), "A task owned by another user must not cancel the conversation run"
+    finally:
+        connection_manager.clear_cancel(conversation_id)
         main_mod.app.dependency_overrides.pop(get_db, None)
         asyncio.run(engine.dispose())

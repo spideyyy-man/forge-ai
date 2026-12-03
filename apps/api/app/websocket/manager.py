@@ -231,15 +231,17 @@ class ConnectionManager:
                 logger.error(f"Error sending to user {user_id}: {e}")
                 self.disconnect_user(user_id)
 
-    async def send_to_device(self, device_id: str, message: dict):
-        """Send a message to a specific device."""
+    async def send_to_device(self, device_id: str, message: dict) -> None:
+        """Send to a connected device or fail immediately when delivery cannot be attempted."""
         ws = self.device_connections.get(device_id)
-        if ws:
-            try:
-                await ws.send_json(message)
-            except Exception as e:
-                logger.error(f"Error sending to device {device_id}: {e}")
-                self.disconnect_device(device_id)
+        if ws is None:
+            raise ConnectionError(f"Local agent {device_id} is not connected")
+        try:
+            await ws.send_json(message)
+        except Exception as exc:
+            logger.error("Error sending to device %s: %s", device_id, exc)
+            self.disconnect_device(device_id, websocket=ws)
+            raise ConnectionError(f"Failed to send a message to local agent {device_id}") from exc
 
     def is_device_connected(self, device_id: str) -> bool:
         """Check if a device is connected."""

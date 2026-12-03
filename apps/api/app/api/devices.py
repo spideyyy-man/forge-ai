@@ -197,12 +197,15 @@ async def _request_workspace_approval(device_id: str, user_id: str, action: str,
         "request_type": "workspace_approval",
     }
     try:
-        await connection_manager.send_to_device(device_id, {
-            "type": "workspace_approval_request",
-            "correlation_id": correlation_id,
-            "action": action,
-            "path": path,
-        })
+        try:
+            await connection_manager.send_to_device(device_id, {
+                "type": "workspace_approval_request",
+                "correlation_id": correlation_id,
+                "action": action,
+                "path": path,
+            })
+        except ConnectionError as exc:
+            raise HTTPException(status_code=503, detail="Local agent disconnected before receiving the folder request.") from exc
         try:
             response = await asyncio.wait_for(future, timeout=25)
         except asyncio.TimeoutError as exc:
