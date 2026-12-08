@@ -341,7 +341,16 @@ async def list_provider_models(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """List models for a provider."""
+    """List models only when the provider belongs to the authenticated user."""
+    owned_provider = await db.execute(
+        select(ProviderAccount.id).where(
+            ProviderAccount.id == provider_id,
+            ProviderAccount.user_id == current_user.id,
+        )
+    )
+    if owned_provider.scalar_one_or_none() is None:
+        raise HTTPException(status_code=404, detail="Provider not found")
+
     result = await db.execute(
         select(ModelEntry).where(ModelEntry.provider_id == provider_id)
     )

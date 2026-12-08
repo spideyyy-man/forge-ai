@@ -36,7 +36,9 @@ class ConversationResponse(BaseModel):
 
 
 class MessageCreate(BaseModel):
-    role: str = Field(default="user")
+    # Clients may submit user messages only. Assistant/system/tool records are
+    # created exclusively by trusted backend execution components.
+    role: Literal["user", "USER"] = "user"
     content: str = Field(..., min_length=1)
     model_override: Optional[str] = None
     work_mode: Optional[WorkMode] = None

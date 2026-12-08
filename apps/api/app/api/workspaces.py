@@ -162,9 +162,23 @@ async def create_workspace(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Create a new workspace."""
+    """Create a workspace only on a non-revoked device owned by this user."""
+    device_result = await db.execute(
+        select(Device).where(
+            Device.id == data.device_id,
+            Device.user_id == current_user.id,
+        )
+    )
+    device = device_result.scalar_one_or_none()
+    if device is None:
+        raise HTTPException(status_code=404, detail="Device not found")
+    if device.status == DeviceStatus.REVOKED:
+        raise HTTPException(status_code=403, detail="The device has been revoked")
+
+    # Workspace setup may precede pairing. All remote operations still require
+    # an owned, non-revoked device with an authenticated live agent connection.
     workspace = Workspace(
-        device_id=data.device_id,
+        device_id=device.id,
         user_id=current_user.id,
         name=data.name,
         root_path=data.root_path,

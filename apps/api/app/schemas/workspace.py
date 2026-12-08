@@ -27,9 +27,12 @@ class WorkspaceResponse(BaseModel):
 
 
 class WorkspaceUpdate(BaseModel):
+    """Mutable workspace metadata; activation is handled by the atomic activate route."""
+
     name: Optional[str] = None
-    is_active: Optional[bool] = None
     settings: Optional[Dict[str, Any]] = None
+
+    model_config = {"extra": "forbid"}
 
 
 class WorkspaceEditRequest(BaseModel):

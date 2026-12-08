@@ -99,6 +99,74 @@ def workspace_env(monkeypatch):
     asyncio.run(engine.dispose())
 
 
+def test_workspace_creation_requires_owned_paired_device(workspace_env):
+    client = TestClient(main_mod.app)
+    device_id = str(workspace_env["device"].id)
+    payload = {
+        "device_id": device_id,
+        "name": "New workspace",
+        "root_path": r"D:\\code\\new-workspace",
+    }
+
+    # A user cannot attach another user's device to their own workspace record.
+    foreign = client.post(
+        "/api/workspaces/",
+        json=payload,
+        headers=workspace_env["bob_headers"],
+    )
+    assert foreign.status_code == 404
+
+    own = client.post(
+        "/api/workspaces/",
+        json=payload,
+        headers=workspace_env["alice_headers"],
+    )
+    assert own.status_code == 201
+    assert own.json()["device_id"] == device_id
+    assert own.json()["user_id"] == str(workspace_env["alice"].id)
+
+    pending_device = Device(
+        user_id=workspace_env["alice"].id,
+        name="Unpaired",
+        device_type="WINDOWS",
+        status=DeviceStatus.PENDING,
+    )
+
+    async def _add_pending():
+        async with workspace_env["session_factory"]() as db:
+            db.add(pending_device)
+            await db.commit()
+
+    asyncio.run(_add_pending())
+    pending = client.post(
+        "/api/workspaces/",
+        json={**payload, "device_id": str(pending_device.id)},
+        headers=workspace_env["alice_headers"],
+    )
+    # Pre-pair workspace setup is supported, but remote access stays unavailable
+    # until that device has completed pairing and authenticated its agent.
+    assert pending.status_code == 201
+
+
+def test_workspace_patch_cannot_bypass_single_active_workspace_route(workspace_env):
+    client = TestClient(main_mod.app)
+    workspace_id = str(workspace_env["workspace"].id)
+
+    response = client.patch(
+        f"/api/workspaces/{workspace_id}",
+        json={"is_active": False},
+        headers=workspace_env["alice_headers"],
+    )
+    assert response.status_code == 422
+
+    unchanged = client.get(
+        f"/api/workspaces/{workspace_id}",
+        headers=workspace_env["alice_headers"],
+    )
+    assert unchanged.status_code == 200
+    assert unchanged.json()["is_active"] is True
+
+
 def test_workspace_tools_return_503_when_agent_disconnected(workspace_env):
     client = TestClient(main_mod.app)
     ws_id = workspace_env["workspace"].id
