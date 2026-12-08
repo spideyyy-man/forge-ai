@@ -2,6 +2,7 @@
 import asyncio
 import signal
 import logging
+import uuid
 from pathlib import Path
 from typing import Optional
 
@@ -92,6 +93,8 @@ class ForgeAgent:
 
         self._shutdown_event = asyncio.Event()
         self._inflight_tasks: set[asyncio.Task] = set()
+        self._active_execution_leases: dict[str, dict] = {}
+        self._lease_heartbeat_tasks: dict[str, asyncio.Task] = {}
 
     def _register_tools(self):
         """Register all available tools."""
@@ -151,6 +154,12 @@ class ForgeAgent:
             task.add_done_callback(self._inflight_tasks.discard)
         elif msg_type == "workspace_approval_request":
             await self._handle_workspace_approval_request(message)
+        elif msg_type == "execution_assignment":
+            await self._handle_execution_assignment(message)
+        elif msg_type == "execution_lease_status":
+            await self._handle_execution_lease_status(message)
+        elif msg_type == "execution_release":
+            await self._stop_execution_lease(str(message.get("execution_id") or ""))
         elif msg_type == "cancel_execution":
             execution_id = str(message.get("execution_id") or "")
             cancelled = await self.cmd_executor.cancel(execution_id) if execution_id else False
@@ -164,6 +173,110 @@ class ForgeAgent:
             await self.ws_client.send({"type": "pong", "correlation_id": message.get("id")})
         else:
             logger.warning(f"Unknown message type: {msg_type}")
+
+    async def _handle_execution_assignment(self, message: dict):
+        """Accept a versioned, leased execution assignment without executing untrusted payloads."""
+        execution_id = message.get("execution_id")
+        lease_token = message.get("lease_token")
+        message_id = message.get("message_id")
+        assignment_message_id = message.get("assignment_message_id")
+        lease_seconds = message.get("lease_seconds", 90)
+        if (
+            type(message.get("protocol_version")) is not int
+            or message.get("protocol_version") != 1
+            or not isinstance(execution_id, str)
+            or not isinstance(lease_token, str)
+            or len(lease_token) < 32
+            or len(lease_token) > 128
+            or not isinstance(message_id, str)
+            or not message_id
+            or len(message_id) > 64
+            or not isinstance(assignment_message_id, str)
+            or not assignment_message_id
+            or len(assignment_message_id) > 64
+        ):
+            await self.ws_client.send({
+                "type": "execution_protocol_error",
+                "protocol_version": 1,
+                "message_id": str(uuid.uuid4()),
+                "reason": "invalid_assignment_envelope",
+            })
+            return
+
+        try:
+            uuid.UUID(execution_id)
+        except (TypeError, ValueError):
+            await self.ws_client.send({
+                "type": "execution_protocol_error",
+                "protocol_version": 1,
+                "message_id": str(uuid.uuid4()),
+                "reason": "invalid_execution_id",
+            })
+            return
+        try:
+            lease_seconds = max(30, min(int(lease_seconds), 300))
+        except (TypeError, ValueError):
+            lease_seconds = 90
+
+        await self._stop_execution_lease(execution_id)
+        self._active_execution_leases[execution_id] = {
+            "lease_token": lease_token,
+            "lease_seconds": lease_seconds,
+            "assignment_message_id": assignment_message_id,
+        }
+        await self.ws_client.send({
+            "type": "execution_accepted",
+            "protocol_version": 1,
+            "message_id": str(uuid.uuid4()),
+            "execution_id": execution_id,
+            "assignment_message_id": assignment_message_id,
+            "lease_token": lease_token,
+        })
+        task = asyncio.create_task(self._execution_lease_heartbeat_loop(execution_id))
+        self._lease_heartbeat_tasks[execution_id] = task
+
+    async def _execution_lease_heartbeat_loop(self, execution_id: str):
+        """Renew accepted assignments independently of tool execution and UI traffic."""
+        try:
+            while execution_id in self._active_execution_leases:
+                await asyncio.sleep(20)
+                lease = self._active_execution_leases.get(execution_id)
+                if lease is None:
+                    return
+                await self.ws_client.send({
+                    "type": "execution_lease_heartbeat",
+                    "protocol_version": 1,
+                    "message_id": str(uuid.uuid4()),
+                    "execution_id": execution_id,
+                    "lease_token": lease["lease_token"],
+                    "lease_seconds": lease["lease_seconds"],
+                })
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("Execution lease heartbeat failed for %s: %s", execution_id, exc)
+
+    async def _handle_execution_lease_status(self, message: dict):
+        """Stop renewing a lease when the server rejects or revokes it."""
+        if type(message.get("protocol_version")) is not int or message.get("protocol_version") != 1:
+            return
+        execution_id = str(message.get("execution_id") or "")
+        if not execution_id:
+            return
+        if message.get("active") is False:
+            await self._stop_execution_lease(execution_id)
+
+    async def _stop_execution_lease(self, execution_id: str):
+        if not execution_id:
+            return
+        self._active_execution_leases.pop(execution_id, None)
+        task = self._lease_heartbeat_tasks.pop(execution_id, None)
+        if task and task is not asyncio.current_task() and not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
 
     async def _handle_workspace_approval_request(self, message: dict):
         """Manage one exact approved root through the authenticated device channel."""
@@ -288,6 +401,8 @@ class ForgeAgent:
             pass
         finally:
             logger.info("FORGE AI Local Agent shutting down...")
+            for execution_id in list(self._active_execution_leases):
+                await self._stop_execution_lease(execution_id)
             await self.ws_client.disconnect()
             await self.cmd_executor.cancel_all()
             await self.session_manager.cleanup()

@@ -44,3 +44,68 @@ async def test_ollama_discovery_uses_tags_endpoint_and_parses_installed_models(m
     ]
     assert all(model["provider"] == "OLLAMA" for model in models)
     assert all(model["api_base"] == "http://127.0.0.1:11434" for model in models)
+
+
+@pytest.mark.asyncio
+async def test_dahl_discovery_uses_live_catalog_and_exact_litellm_model_ids(monkeypatch):
+    calls = {}
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"data": [
+                {"id": "MiniMaxAI/MiniMax-M2.7"},
+                {"id": "deepseek-ai/DeepSeek-V4-Flash-0731"},
+                {"id": "zai-org/GLM-5.3-Flash"},
+            ]}
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            calls["client_kwargs"] = kwargs
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def get(self, url, headers=None):
+            calls["url"] = url
+            calls["headers"] = headers
+            return FakeResponse()
+
+    monkeypatch.setattr(discovery.httpx, "AsyncClient", FakeClient)
+    discovery._CACHE.clear()
+    models = await discovery.discover_models("DAHL", "dahl-test-secret", "https://inference.dahl.global/v1")
+
+    assert calls["url"] == "https://inference.dahl.global/v1/models"
+    assert calls["headers"]["Authorization"] == "Bearer dahl-test-secret"
+    assert [model["model_id"] for model in models] == [
+        "MiniMaxAI/MiniMax-M2.7",
+        "deepseek-ai/DeepSeek-V4-Flash-0731",
+        "zai-org/GLM-5.3-Flash",
+    ]
+    assert [model["litellm_id"] for model in models] == [
+        "openai/MiniMaxAI/MiniMax-M2.7",
+        "openai/deepseek-ai/DeepSeek-V4-Flash-0731",
+        "openai/zai-org/GLM-5.3-Flash",
+    ]
+    assert all(model["provider"] == "DAHL" for model in models)
+    assert all(model["api_base"] == "https://inference.dahl.global/v1" for model in models)
+    assert [model["context_window"] for model in models] == [180000, 400000, 400000]
+    assert all(model["supports_tools"] and model["supports_streaming"] for model in models)
+    assert all(model["supports_vision"] is False for model in models)
+
+    from app.providers.router import assemble_candidates
+    candidates = assemble_candidates(
+        {"DAHL"},
+        {"DAHL": {model["model_id"] for model in models}},
+        {"DAHL"},
+        models,
+    )
+    assert len(candidates) == 3
+    assert candidates[0]["context_window"] == 180000
+    assert candidates[0]["supports_tools"] is True
+    assert candidates[0]["api_base"] == "https://inference.dahl.global/v1"

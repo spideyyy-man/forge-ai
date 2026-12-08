@@ -1380,3 +1380,133 @@ Implement the versioned adapter protocol in stages: first harden delivery semant
 ### Next engineering milestone
 
 Proceed with the versioned runtime protocol and durable execution ledger described in `docs/agent-control-plane.md`. Start by designing the persisted execution assignment + append-only event model and compatibility envelope, then implement idempotent sequencing/replay and recovery tests before wiring a real external adapter. Keep the existing local Device transport as the first adapter and preserve its pairing, approval, and workspace-sandbox boundaries.
+
+
+---
+
+## Handoff #16 — Durable Execution Ledger Foundation
+
+**Timestamp:** 2026-12-03
+**Status:** Durable execution generations and paginated event replay implemented; full API suite green.
+
+### Implemented
+- Added AgentExecution and AgentExecutionEvent models plus Alembic migration 20261203_02.
+- Added Alembic migration 20261203_03 after a clean-schema comparison found two pre-existing missing ORM tables: agent_runs and approval_policies. The migration creates them only when absent.
+- Each run start creates a distinct execution generation. Previous generations and their event records remain intact after reruns.
+- Resume pre-creates the execution to mark the run active before HTTP 202; the background worker now reuses that execution ID instead of creating a duplicate generation.
+- Event sequence allocation uses a database-side atomic counter update with RETURNING.
+- Unique constraints protect (execution_id, sequence) and (execution_id, message_id). append_event accepts an optional stable message ID for idempotent retries.
+- Run completion updates durable execution status and completion time.
+- Added owner-scoped, cursor-paginated replay at GET /api/conversations/{conversation_id}/run/events.
+- Existing run responses are hydrated from the durable ledger and retain their existing zero-based event shape. The capped AgentRun.events field remains a compatibility snapshot, not the source of truth.
+- Updated docs/agent-control-plane.md with implemented boundaries and remaining protocol/lease/recovery work.
+
+### Verification
+- apps/api/tests/test_run_store.py: **6 passed**.
+- apps/api/tests/test_run_store.py + test_multi_tab_concurrency.py after resume-generation reuse fix: **13 passed**.
+- Clean SQLite migration upgrade and downgrade through 20261203_02: **PASS**.
+- Clean SQLite upgrade through 20261203_03 compared against all SQLAlchemy metadata tables: **PASS; zero missing tables**.
+
+- compileall for API app and tests: PASS.
+- git diff --check: PASS.
+- Full API suite after the resume-generation reuse fix: **150 passed, 2 skipped** in 181.11s.
+- Clean SQLite Alembic upgrade through 20261203_03, including expected ledger tables/indexes and all ORM tables: **PASS**.
+- Ruff was not installed in the active Python environment; no Ruff result is claimed.
+
+### Remaining limitations
+- Event persistence remains best-effort from the workflow.
+- Workflow callers do not yet supply stable message IDs, although the persistence service supports them.
+- No transport acknowledgement protocol, durable runtime assignment, leases, recovery worker, or external CLI adapter is implemented.
+- Do not claim multi-worker safety or automatic execution recovery.
+
+
+---
+
+## Handoff #17 — Versioned Runtime Assignment & Renewable Leases
+
+**Timestamp:** 2026-12-03
+**Status:** Implemented and verified locally; not committed or pushed.
+
+### Implemented
+- Added migration `20261203_04_execution_leases.py` and expanded `AgentExecution` with assigned device, hashed lease token, lease expiry, attempt count, protocol version, assignment message ID, acceptance time, and last heartbeat.
+- Added `app/agents/execution_leases.py` for atomic lease claims, token-verified acceptance, bounded renewals, and lease clearing. Tokens are high entropy and only SHA-256 hashes are stored.
+- Added owner-scoped `POST /api/executions/{execution_id}/assign`. It requires a RUNNING execution plus an owned, ACTIVE, connected Device. It sends a version-1 assignment envelope and returns metadata only; the one-time lease token is never exposed through the REST response.
+- Workflow starts now automatically lease the connected Device already selected by the workflow resolver. The server-side LangGraph remains the coordinator; the local agent accepts and renews the lease as the workspace/tool runtime. No user prompt or arbitrary task payload is sent in the assignment.
+- Added version-1 WebSocket messages: `execution_assignment`, `execution_accepted`, `execution_lease_heartbeat`, `execution_lease_status`, and `execution_release`.
+- Local agent acknowledges assignments, renews leases every 20 seconds, stops renewing when rejected/released, and cancels lease heartbeat tasks on shutdown.
+- Workflow completion clears lease credentials and sends release. Failed assignment delivery clears only the matching assignment. Expired leases can be reassigned by the owner through the assignment endpoint.
+- Updated `docs/agent-control-plane.md` with implemented behavior and explicit remaining gaps.
+
+### Verification
+- Full API suite: **155 passed, 2 skipped** in 210.25s.
+- Full local-agent suite after strict envelope validation: **57 passed, 1 skipped** in 35.84s (4 existing dependency/collection warnings).
+- Final focused assignment + run-store + multi-tab concurrency + WebSocket security suites: **20 passed**.
+- Clean SQLite Alembic upgrade through `20261203_04`: **PASS**, all ORM tables present and all lease columns present.
+- SQLite downgrade to `20261203_03`: **PASS**, lease columns removed.
+- API + local-agent `compileall`: **PASS**.
+- `git diff --check`: **PASS**.
+- Alembic head: `20261203_04`.
+- Ruff is not installed in the active Python environment; no Ruff result is claimed.
+
+### Boundaries / remaining work
+- Lease expiry allows owner-triggered reassignment; there is no background recovery worker or automatic stale-run reconciliation.
+- The local agent acknowledges/holds a runtime lease but does not execute the full LangGraph task independently. Server-side LangGraph remains the execution coordinator and uses the paired device for workspace tools.
+- RegisteredAgent records are still metadata, not the identity used by native Device WebSocket auth.
+- General event acknowledgements/replay cursors, session-wide protocol negotiation, external CLI adapters, and multi-worker coordination remain future work.
+- No commits, pushes, deployments, or service restarts.
+
+
+## Handoff #18 ? Expired Runtime Lease Recovery
+
+- Added migration `20261203_05` with durable recovery count/time/reason fields.
+- Added `app/agents/execution_recovery.py`: bounded expired-lease sweep with conditional updates, safe against duplicate concurrent recovery claims.
+- Added owner-scoped `POST /api/executions/{execution_id}/recover`; returns prior device and reassignment readiness.
+- Recovery only invalidates expired leases on RUNNING executions. It never restarts LangGraph or replays tool side effects.
+- FastAPI lifespan starts a bounded recovery sweep every 30 seconds (100 rows/pass); conditional DB updates make duplicate multi-worker scans safe. It is cancelled cleanly on shutdown.
+- Workflow crash supervision and checkpoint-safe LangGraph resume remain future work.
+- API suite: 157 passed, 2 skipped in 156.40s.
+- Focused assignment/recovery suite: 7 passed.
+- Migration chain through `20261203_05`: SQLite upgrade, downgrade to `20261203_04`, and re-upgrade all passed on an isolated temporary database.
+- API compileall and `git diff --check` passed. Final focused suite after adding recovery owner-isolation coverage: 7 passed.
+
+
+## Handoff #19 ? Workflow Supervision & Safe Interruption Assessment
+
+- Added migration `20261203_06` for workflow heartbeat, phase, worker instance, interruption, resume-safety, last Git checkpoint, and in-flight tool-call metadata.
+- Active LangGraph workers refresh a durable heartbeat every 15 seconds; workflow graph state and decrypted provider keys are not persisted.
+- Tool-call/result events now carry a call ID. The event ledger tracks outstanding calls and the last pre-write Git checkpoint.
+- Recovery loop marks workers interrupted after 90 seconds without heartbeat, sets the UI run FAILED with an explanation, and preserves the prior execution/event history.
+- Resume assessment distinguishes `REVIEW_REQUIRED` (tool call may have partially executed), `CHECKPOINT_INSPECTION_REQUIRED`, and `INSPECTION_ONLY`.
+- Added owner-scoped `GET /api/executions/{id}/recovery-assessment`. Existing manual resume starts a new generation with repository inspection and fresh approvals; no automatic graph replay or exactly-once claim.
+- Resume endpoint now refuses to start a duplicate generation while a recent workflow heartbeat proves the worker is alive.
+- Added immutable execution-generation fencing: critical tool/checkpoint events are persisted against the exact execution; tool dispatch verifies it remains RUNNING; late workers cannot append into or finalize a newer generation.
+- Critical event persistence fails closed before a tool call; if a result cannot be recorded, the in-flight call remains flagged for manual review.
+- Focused assignment/supervision/generation-fencing/run-store suite: 18 passed.
+- Full API suite before the final generation-fencing additions: 159 passed, 2 skipped. Re-run after the final changes for a final total.
+- Migration chain through `20261203_06`: SQLite upgrade, downgrade to `20261203_05`, and re-upgrade passed.
+- API compileall passed; final diff check pending.
+
+
+## Handoff #20 ? Single-Generation Resume Guard & Recovery UX
+
+- Added migration `20261203_07`: partial unique index enforces at most one RUNNING execution per conversation on SQLite/PostgreSQL. Older duplicate RUNNING rows are quarantined as INTERRUPTED with recovery metadata.
+- `start_run` now relies on the database claim to reject concurrent generation creation; duplicate Resume requests cannot launch two active workers.
+- Resume explicitly interrupts an expired-heartbeat RUNNING execution before creating its successor; it returns 409 if another worker wins the generation claim.
+- Fixed SQLite shared-connection transaction interference by closing setup read transactions before opening the execution-creation session. This restored the concurrent full-stack tab test.
+- Run API now returns a secret-free recovery assessment; Agent Studio surfaces ambiguous in-flight operations/checkpoint inspection and requires explicit confirmation before continuing after an ambiguous tool call.
+- Recovery remains manual continuation into a new workflow generation. No LangGraph state replay, exactly-once side-effect guarantee, or automatic tool retry is claimed.
+- See Handoff #21 for consolidated final validation; Handoff #20 records the single-generation guard implementation.
+
+
+## Handoff #21 ? Recovery Acknowledgement & Terminal CAS Fencing
+
+- Critical event append now atomically requires `AgentExecution.status == RUNNING` while allocating the next sequence and updating phase/in-flight/checkpoint metadata.
+- Workflow finalization is a compare-and-set terminal transition; late workers cannot overwrite an interrupted execution. Device release remains best-effort after a successful transition.
+- Ambiguous in-flight operations now require `acknowledge_ambiguous_side_effect=true` at the API boundary; Agent Studio sends it only after explicit user confirmation. The acknowledgement is preserved in the new resume conversation message.
+- Focused assignment + run-store suite: 21 passed; final server-side ambiguous-resume acknowledgement test: 1 passed.
+- Full API suite after all changes: 165 passed, 2 skipped in 140.75s.
+- Migration `20261203_07` round-trip: SQLite upgrade to head, downgrade to `20261203_06`, and re-upgrade passed; Alembic head is `20261203_07`.
+- API `compileall` and `git diff --check`: PASS.
+- Web TypeScript `tsc --noEmit`: PASS.
+- Targeted ESLint on changed web files: 0 errors, 19 warnings (existing hook-dependency / explicit-any warnings; none introduced at the new recovery call sites).
+- Changes remain local; no commit, push, deployment, or service restart.

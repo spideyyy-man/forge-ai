@@ -6,6 +6,7 @@ export const STUDIO_TABS_STORAGE_VERSION = 1;
 export const STUDIO_TABS_STORAGE_PREFIX = "forge_studio_tabs_v1:";
 
 export type StudioAgentMode = "autonomous" | "review" | "plan_only";
+export type StudioExecutionMode = "CHAT" | "AGENT";
 export type StudioWorkMode = "fullstack" | "frontend" | "backend";
 export type StudioRunStatus = "idle" | "running" | "completed" | "failed" | "cancelled";
 
@@ -60,6 +61,7 @@ export interface StudioTab {
   projectMissing: boolean;
   workMode: StudioWorkMode;
   agentMode: StudioAgentMode;
+  executionMode: StudioExecutionMode;
   modelId: string | null;
   draftText: string;
   messages: StudioChatMsg[];
@@ -88,6 +90,7 @@ export interface DraftTabDefaults {
   projectName?: string | null;
   workMode?: StudioWorkMode;
   agentMode?: StudioAgentMode;
+  executionMode?: StudioExecutionMode;
   modelId?: string | null;
 }
 
@@ -99,6 +102,7 @@ export interface PersistedStudioTab {
   projectName: string | null;
   workMode: StudioWorkMode;
   agentMode: StudioAgentMode;
+  executionMode: StudioExecutionMode;
   modelId: string | null;
   draftText: string;
 }
@@ -199,6 +203,7 @@ export function createDraftTab(defaults: DraftTabDefaults = {}, tabId?: string):
     projectMissing: false,
     workMode: sanitizeWorkMode(defaults.workMode, "fullstack"),
     agentMode: sanitizeAgentMode(defaults.agentMode, "autonomous"),
+    executionMode: defaults.executionMode === "CHAT" ? "CHAT" : "AGENT",
     modelId: defaults.modelId ?? null,
     draftText: "",
     messages: [],
@@ -239,6 +244,7 @@ export function createConversationTab(
     projectMissing,
     workMode: extractWorkModeFromConversation(conv),
     agentMode: parseAgentModeFromApi(conv.agent_type),
+    executionMode: conv.execution_mode === "CHAT" ? "CHAT" : "AGENT",
     modelId: conv.model_id ?? null,
     draftText: "",
     messages: [],
@@ -739,6 +745,7 @@ export function serializeStudioTabsForStorage(state: StudioTabsState): Persisted
       projectName: tab.projectName ? tab.projectName.slice(0, 120) : null,
       workMode: sanitizeWorkMode(tab.workMode, "fullstack"),
       agentMode: sanitizeAgentMode(tab.agentMode, "autonomous"),
+      executionMode: tab.executionMode === "CHAT" ? "CHAT" : "AGENT",
       modelId: tab.modelId ?? null,
       draftText: (tab.draftText || "").slice(0, MAX_DRAFT_CHARS),
     });
@@ -827,6 +834,7 @@ export function loadPersistedStudioTabs(
         projectName: typeof e.projectName === "string" && e.projectName.trim() ? e.projectName.trim().slice(0, 120) : null,
         workMode: sanitizeWorkMode(e.workMode, "fullstack"),
         agentMode: sanitizeAgentMode(e.agentMode, "autonomous"),
+        executionMode: e.executionMode === "CHAT" ? "CHAT" : "AGENT",
         modelId: typeof e.modelId === "string" && e.modelId.trim() ? e.modelId.trim().slice(0, 128) : null,
       },
       rawTabId

@@ -75,7 +75,7 @@ async def test_allowed_providers_and_preferred_model_are_enforced(monkeypatch):
     )
     assert res["success"] is False
     # Fallback MUST NOT escape allowed_providers=["GROQ"]
-    assert called_models == ["groq/llama-3.3-70b"]
+    assert called_models == ["groq/llama-3.3-70b"] * 3  # bounded transient retry; never escapes allowlist
     assert len(res["fallback_chain"]) == 1
     assert res["fallback_chain"][0]["provider"] == "GROQ"
 
@@ -193,6 +193,101 @@ async def test_local_only_does_not_fallback_to_stale_registry_models(monkeypatch
     assert result["success"] is False
     assert "no installed Ollama model was discovered" in result["error"]
     assert called_models == []
+
+
+@pytest.mark.asyncio
+async def test_dahl_model_routes_through_openai_compatible_adapter_with_tools_and_streaming(monkeypatch):
+    calls = []
+
+    async def _fake_acompletion(**kwargs):
+        calls.append(kwargs)
+
+        async def _gen():
+            class _Delta:
+                content = "Dahl token"
+
+            class _Choice:
+                delta = _Delta()
+
+            class _Chunk:
+                choices = [_Choice()]
+
+            yield _Chunk()
+
+        return _gen()
+
+    monkeypatch.setattr(router_mod.litellm, "acompletion", _fake_acompletion)
+    router = ModelRouter()
+    candidate = ModelCapability(
+        model_id="MiniMaxAI/MiniMax-M2.7",
+        provider="DAHL",
+        litellm_id="openai/MiniMaxAI/MiniMax-M2.7",
+        api_base="https://inference.dahl.global/v1",
+        context_window=180000,
+        supports_tools=True,
+        supports_streaming=True,
+        supports_vision=False,
+    )
+    deltas = []
+
+    async def _on_delta(value):
+        deltas.append(value)
+
+    result = await router.stream_completion(
+        messages=[{"role": "user", "content": "Inspect this repository"}],
+        configured_keys={"DAHL": ["dahl-test-secret"]},
+        candidates=[candidate],
+        preferred_model="openai/MiniMaxAI/MiniMax-M2.7",
+        on_delta=_on_delta,
+    )
+
+    assert result["success"] is True
+    assert result["provider"] == "DAHL"
+    assert deltas == ["Dahl token"]
+    assert calls[0]["model"] == "openai/MiniMaxAI/MiniMax-M2.7"
+    assert calls[0]["api_base"] == "https://inference.dahl.global/v1"
+    assert calls[0]["api_key"] == "dahl-test-secret"
+    assert calls[0]["stream"] is True
+
+
+@pytest.mark.asyncio
+async def test_dahl_model_forwards_openai_function_tools(monkeypatch):
+    calls = []
+
+    async def _fake_acompletion(**kwargs):
+        calls.append(kwargs)
+        return object()
+
+    monkeypatch.setattr(router_mod.litellm, "acompletion", _fake_acompletion)
+    router = ModelRouter()
+    tools = [{
+        "type": "function",
+        "function": {
+            "name": "inspect_workspace",
+            "description": "Inspect the current workspace",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    }]
+    candidate = ModelCapability(
+        model_id="MiniMaxAI/MiniMax-M2.7",
+        provider="DAHL",
+        litellm_id="openai/MiniMaxAI/MiniMax-M2.7",
+        api_base="https://inference.dahl.global/v1",
+        supports_tools=True,
+    )
+
+    result = await router.execute_completion(
+        messages=[{"role": "user", "content": "Inspect this workspace"}],
+        tools=tools,
+        configured_keys={"DAHL": ["dahl-test-secret"]},
+        candidates=[candidate],
+        preferred_model="openai/MiniMaxAI/MiniMax-M2.7",
+    )
+
+    assert result["success"] is True
+    assert calls[0]["tools"] == tools
+    assert calls[0]["tool_choice"] == "auto"
+    assert calls[0]["api_base"] == "https://inference.dahl.global/v1"
 
 
 @pytest.mark.asyncio

@@ -60,6 +60,12 @@ class Conversation(BaseModel):
         default="planner",
         nullable=False,
     )
+    execution_mode: Mapped[str] = mapped_column(
+        String(16),
+        default="AGENT",
+        server_default="AGENT",
+        nullable=False,
+    )
     status: Mapped[ConversationStatus] = mapped_column(
         Enum(ConversationStatus, native_enum=False),
         default=ConversationStatus.ACTIVE,

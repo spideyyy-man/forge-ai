@@ -7,6 +7,7 @@ from typing import Optional, List, Dict, Any, Literal
 
 WorkMode = Literal["fullstack", "frontend", "backend"]
 AgentMode = Literal["autonomous", "review", "plan_only"]
+ExecutionMode = Literal["CHAT", "AGENT"]
 
 
 class ConversationCreate(BaseModel):
@@ -15,6 +16,7 @@ class ConversationCreate(BaseModel):
     model_id: Optional[str] = None
     agent_type: Optional[str] = "general"
     work_mode: Optional[WorkMode] = None
+    execution_mode: ExecutionMode = "AGENT"
 
 
 class ConversationResponse(BaseModel):
@@ -25,6 +27,7 @@ class ConversationResponse(BaseModel):
     model_id: Optional[str] = None
     agent_type: Optional[str] = None
     work_mode: Optional[WorkMode] = None
+    execution_mode: ExecutionMode = "AGENT"
     status: str
     created_at: datetime
     updated_at: Optional[datetime] = None
@@ -38,6 +41,7 @@ class MessageCreate(BaseModel):
     model_override: Optional[str] = None
     work_mode: Optional[WorkMode] = None
     agent_mode: Optional[AgentMode] = None
+    execution_mode: Optional[ExecutionMode] = None
 
 
 class MessageResponse(BaseModel):
@@ -52,3 +56,7 @@ class MessageResponse(BaseModel):
     created_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class ConversationResumeRequest(BaseModel):
+    acknowledge_ambiguous_side_effect: bool = False

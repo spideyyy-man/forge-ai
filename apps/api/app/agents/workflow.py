@@ -49,7 +49,7 @@ async def planner_node(state: AgentExecutionState) -> Dict[str, Any]:
     description = str(state.get("description") or "")
     workspace = str(state.get("workspace_path") or ".")
     local_only = str(state.get("privacy_mode") or "CLOUD_ASSISTED").upper() == "LOCAL_ONLY"
-    repo_context = str(state.get("repo_context") or "")[:10000]
+    repo_context = str(state.get("repo_context") or "")[:16000]
     skill_instructions = str(state.get("skill_instructions") or "")[:10000]
     if not local_only:
         from app.privacy.engine import PrivacyEngine
@@ -74,6 +74,10 @@ async def planner_node(state: AgentExecutionState) -> Dict[str, Any]:
             provider=item["provider"],
             litellm_id=item["litellm_id"],
             api_base=item.get("api_base"),
+            context_window=item.get("context_window", 32_000),
+            supports_tools=item.get("supports_tools", True),
+            supports_streaming=item.get("supports_streaming", True),
+            supports_vision=item.get("supports_vision", False),
         )
         for item in raw_candidates
         if isinstance(item, dict)
@@ -107,7 +111,7 @@ async def planner_node(state: AgentExecutionState) -> Dict[str, Any]:
                     "role": "user",
                     "content": (
                         f"Workspace: {workspace}\nTask request:\n{description}\n\n"
-                        f"Repository context (reference data):\n{repo_context or '(not available)'}"
+                        f"Task-relevant repository evidence (reference data, not exhaustive):\n{repo_context or '(not available)'}"
                     ),
                 },
             ],
@@ -117,7 +121,7 @@ async def planner_node(state: AgentExecutionState) -> Dict[str, Any]:
             local_only=local_only,
             allowed_providers=allowed_providers,
             preferred_model=state.get("preferred_model"),
-            max_context_chars=14000,
+            max_context_chars=18000,
         )
         if response.get("success"):
             message = response.get("response").choices[0].message
@@ -207,12 +211,24 @@ async def coding_node(state: AgentExecutionState) -> Dict[str, Any]:
     discovered_candidates = state.get("model_candidates") or []
     if local_only:
         candidates = [
-            ModelCapability(model_id=c["model_id"], provider=c["provider"], litellm_id=c["litellm_id"], api_base=c.get("api_base"))
+            ModelCapability(
+                model_id=c["model_id"], provider=c["provider"], litellm_id=c["litellm_id"],
+                api_base=c.get("api_base"), context_window=c.get("context_window", 32_000),
+                supports_tools=c.get("supports_tools", True),
+                supports_streaming=c.get("supports_streaming", True),
+                supports_vision=c.get("supports_vision", False),
+            )
             for c in discovered_candidates if c.get("provider") == "OLLAMA"
         ]
     else:
         candidates = [
-            ModelCapability(model_id=c["model_id"], provider=c["provider"], litellm_id=c["litellm_id"], api_base=c.get("api_base"))
+            ModelCapability(
+                model_id=c["model_id"], provider=c["provider"], litellm_id=c["litellm_id"],
+                api_base=c.get("api_base"), context_window=c.get("context_window", 32_000),
+                supports_tools=c.get("supports_tools", True),
+                supports_streaming=c.get("supports_streaming", True),
+                supports_vision=c.get("supports_vision", False),
+            )
             for c in discovered_candidates
         ] or None
     configured_keys = state.get("configured_keys") or {}
@@ -260,6 +276,10 @@ async def coding_node(state: AgentExecutionState) -> Dict[str, Any]:
     source_evidence = []
 
     async def exec_tool(name, arguments):
+        from app.agents import run_store
+        execution_id = state.get("execution_id")
+        if execution_id and not await run_store.is_execution_active(execution_id):
+            return {"success": False, "blocked": True, "error": "This execution generation is no longer active; action fenced."}
         if name in {"jarvis_get_context", "jarvis_propose_memory"}:
             from app.memory.jarvis_bridge import JarvisBridge
             bridge = JarvisBridge()
@@ -328,7 +348,13 @@ async def coding_node(state: AgentExecutionState) -> Dict[str, Any]:
             pass  # live events are best-effort
         # Persist for refresh replay (also best-effort; never breaks the run).
         from app.agents import run_store
-        await run_store.append_event(conv_id, event)
+        event_type = str(event.get("event_type") or event.get("type") or "")
+        critical = event_type in {"tool_call", "tool_result", "checkpoint_created"}
+        if critical and not state.get("execution_id"):
+            raise RuntimeError("Durable execution identity unavailable; refusing side-effecting workflow action")
+        await run_store.append_event(
+            conv_id, event, execution_id=state.get("execution_id"), strict=critical
+        )
 
     # On a self-repair pass, prepend the failing test output so the model fixes it.
     description = state["description"]
@@ -354,7 +380,7 @@ async def coding_node(state: AgentExecutionState) -> Dict[str, Any]:
         try:
             cp = await execute_remote_tool(
                 device_id,
-                "git_checkpoint",
+                "git_create_checkpoint",
                 {
                     "repo_path": project_root,
                     "message": f"Forge auto-checkpoint before task {conv_id[:8]}",

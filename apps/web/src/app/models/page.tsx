@@ -47,6 +47,7 @@ const PROVIDERS: Catalog[] = [
   { id: "openai", type: "OPENAI", name: "OpenAI", desc: "GPT models and tool use.", keyUrl: "https://platform.openai.com/api-keys" },
   { id: "github", type: "GITHUB", name: "GitHub Models", desc: "Free models (GPT-4o, Llama, Phi, Mistral) using a GitHub token.", keyUrl: "https://github.com/settings/tokens", free: "Free with a GitHub account" },
   { id: "sambanova", type: "SAMBANOVA", name: "SambaNova", desc: "Very fast Llama inference on RDUs.", keyUrl: "https://cloud.sambanova.ai/apis", free: "Free tier (rate-limited)" },
+  { id: "dahl", type: "DAHL", name: "Dahl Inference", desc: "OpenAI-compatible access to MiniMax, DeepSeek and GLM models.", keyUrl: "https://inference.dahl.global/", free: "Token allocation required" },
   { id: "ollama", type: "OLLAMA", name: "Ollama (Local)", desc: "Fully private, local inference — no key needed.", keyUrl: null, local: true, free: "Free — runs locally" },
   { id: "custom", type: "CUSTOM", name: "Custom / OpenAI-compatible", desc: "Any OpenAI-compatible endpoint — freellmapi router, LM Studio, vLLM, or a proxy.", keyUrl: null, custom: true, free: "Depends on endpoint" },
 ];

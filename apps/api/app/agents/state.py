@@ -6,6 +6,7 @@ import operator
 
 class AgentExecutionState(TypedDict):
     task_id: str
+    execution_id: Optional[str]
     user_id: str
     device_id: Optional[str]
     workspace_path: str
@@ -17,6 +18,7 @@ class AgentExecutionState(TypedDict):
     approval_policy: Optional[Dict[str, str]]  # op-class -> auto|approve (enforced in the loop)
     verification_commands: Optional[List[Dict[str, str]]]
     repo_context: Optional[str]
+    context_manifest: Optional[List[Dict[str, Any]]]
     project_memory: Optional[str]
     project_instructions: Optional[str]
     skill_instructions: Optional[str]

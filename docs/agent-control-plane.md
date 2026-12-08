@@ -56,22 +56,87 @@ The registration API is not yet connected to the existing execution transport. T
 ### Current gaps verified in code
 
 - `RegisteredAgent` records are user-JWT-managed metadata. There is no agent-scoped credential, protocol handshake, or runtime WebSocket endpoint for these records yet.
-- The existing `/ws/agent` transport authenticates a paired `Device` token. Its message contract is `tool_request` / `tool_response`, heartbeat, workspace approval, and terminal cancellation; it has no negotiated protocol version, durable execution ID, event sequence, acknowledgement, or replay cursor.
+- The existing `/ws/agent` transport authenticates a paired `Device` token. Its established message contract remains `tool_request` / `tool_response`, heartbeat, workspace approval, and terminal cancellation. A version-1 execution-assignment envelope is now layered onto this transport (`execution_assignment`, `execution_accepted`, `execution_lease_heartbeat`, `execution_lease_status`, `execution_release`); the general tool protocol still has no negotiated session-wide version, event acknowledgements, or transport replay cursor.
 - `ConnectionManager` keeps device/user sockets, pending tool futures, active-run locks, cancellation events, and approvals in process memory. These are not cross-worker coordination primitives.
-- `AgentRun.events` is a JSON array capped at 500 entries. Sequence numbers are derived from the current array length, writes are read-modify-write, and `start_run` clears the previous attempt's event stream. This is useful for current UI refresh replay but is not an append-only execution ledger.
+- `AgentRun.events` remains a capped 500-entry compatibility snapshot for the current UI. The durable source of history is now `AgentExecution` + `AgentExecutionEvent`: each start creates a new execution generation, events are append-only, sequence allocation uses an atomic database counter update, and `(execution_id, sequence)` plus `(execution_id, message_id)` are unique. Restarting a conversation no longer deletes earlier execution history.
 - `AgentTask` is separate from `AgentRun` and `run_agent_workflow`. Its pause/resume routes currently mutate task status only; they do not pause or resume a live execution. Task creation does not itself dispatch work.
 - The task API had an authorization gap: task creation accepted another user's conversation/project IDs, and task cancellation called the conversation cancel manager without passing the authenticated user. The API now validates conversation ownership + project association + project ownership, and cancellation supplies `current_user.id`. Regression coverage includes both direct cross-user creation and a malformed legacy task row.
 - **Resolved 2026-12-03:** `send_to_device` now raises `ConnectionError` when the device socket is absent or the send fails, removes the failed socket, and lets API call sites return HTTP 503 instead of reporting false success or waiting for a timeout. Regression tests cover missing sockets and send failures.
 
-### Target protocol and persistence design (not implemented yet)
+### Original target protocol design (initial plan)
 
 1. **Runtime identity and enrollment:** link a registered runtime to its transport identity. Reuse the existing one-time Device pairing flow for the Forge-native local agent initially; external adapters need short-lived enrollment codes and per-agent hashed, revocable credentials. Never require a long-lived user JWT inside an agent process.
 2. **Versioned envelope:** every message carries `protocol_version`, `message_id`, `agent_id`, `execution_id`, `type`, `occurred_at`, and a validated payload. Capability declarations remain discovery metadata, never authorization.
-3. **Durable assignment:** persist an execution/assignment row with owner, project, task, selected agent, idempotency key, attempt, status, lease owner, and lease expiry before dispatch.
-4. **Append-only event ledger:** persist events independently with a unique `(execution_id, sequence)` and unique `message_id`; acknowledge the highest contiguous sequence. Reconnect resumes from the last acknowledged sequence and duplicate deliveries are idempotent.
-5. **Control messages:** define explicit `hello`, `heartbeat`, `task.assign`, `task.accepted`, `task.event`, `task.cancel`, `task.resume`, `task.completed`, `task.failed`, and `event.ack` messages with schema/version compatibility tests.
-6. **Recovery:** use lease expiry and a recovery worker to mark stale assignments, retry only idempotent control operations, and require workspace inspection + fresh approval before resuming side-effecting work.
-7. **Transport adapters:** wrap the current Device WebSocket transport first, then add one external CLI adapter. Keep launch, streaming, cancellation, and resume behind a common adapter interface without bypassing native permissions or Forge approval policy.
+3. **Durable assignment and leases:** implemented for the native paired Device runtime. Current fields include assigned device, hashed lease token, expiry, attempt, protocol version, assignment message ID, acceptance, and heartbeat. External agent identity and project/task idempotency metadata remain future work.
+4. **Append-only event ledger:** the durable event tables, atomic sequencing, message-ID deduplication, and paginated replay are implemented below. Acknowledgements and transport-level replay cursors remain future work.
+5. **Control messages:** assignment, acceptance, lease heartbeat/status, and release are implemented for protocol v1. General task events, acknowledgements, cancellation/resume control, and session-wide negotiation remain future work.
+6. **Recovery:** expired leases and stale workflow heartbeats are handled by a bounded background sweep. Abandoned workflows are interrupted, assessed, and manually continued as a new generation after workspace inspection and fresh approval; LangGraph in-memory state is not replayed.
+7. **Transport adapters:** the existing Device WebSocket transport now carries native execution leases. External CLI adapters and a common launch/stream/cancel/resume interface remain future work.
 8. **Acceptance tests:** cover protocol negotiation, user isolation, duplicate messages, out-of-order events, event replay after disconnect, lease expiry, cancellation races, agent revocation, and a real local runtime E2E.
 
-Do not claim multi-worker safety, durable event replay, pause/resume, or external-agent dispatch until the corresponding persistence and failure-injection tests pass.
+The durable ledger now supports execution generations, atomic event sequencing, per-execution message-id deduplication, preservation across reruns, user-scoped paginated replay, and lifecycle status persistence. Resume now passes its pre-created execution ID into the background worker, preventing a duplicate generation from being created for one resume action. Migration `20261203_03` also repairs a pre-existing production schema gap: `agent_runs` and `approval_policies` were present in ORM metadata but missing from the Alembic chain. The migration creates either table only when absent, so databases already provisioned by development `create_all()` are left untouched. Its downgrade intentionally preserves both tables because they predate the migration and may contain production data. `GET /api/conversations/{conversation_id}/run/events?after_sequence=N&limit=100` returns the current execution's next page. Existing run JSON responses are hydrated with the latest 500 ledger events while retaining their zero-based UI event shape. The event append path remains best-effort to the workflow, and no stable message IDs are currently supplied by the WebSocket sender; callers can provide one to `append_event` for idempotent retries.
+
+### Runtime assignment and renewable leases implemented — 2026-12-03
+
+- Migration `20261203_04` adds the assigned device, hashed lease token, expiry, attempt counter, protocol version, assignment message ID, acceptance timestamp, and last heartbeat timestamp to `AgentExecution`.
+- `POST /api/executions/{execution_id}/assign` is user-scoped. It requires an owned, active, connected Device and a RUNNING execution. It atomically claims an unleased/expired execution, creates a high-entropy one-time lease token, stores only its SHA-256 hash, and delivers the version-1 assignment envelope over the authenticated device socket.
+- Normal workflow starts automatically lease the connected device selected by the existing workflow resolver. The server-side LangGraph remains the execution coordinator; the local agent accepts the lease and remains available as the workspace/tool runtime. The assignment message intentionally does not send the user's prompt or execute arbitrary task payloads.
+- The local agent acknowledges assignments and renews leases every 20 seconds. The server validates both the authenticated Device identity and the one-time lease secret before accepting or renewing. Lease durations are bounded to 30–300 seconds.
+- Workflow completion clears lease credentials and sends `execution_release`. A disconnected or crashed agent stops renewing; the background sweep clears expired leases. The ConnectionManager socket registry remains process-local; database lease and workflow recovery claims are conditional and safe across competing sweepers.
+- Failed assignment delivery releases only the matching assignment, so a delayed failure cannot clear a newer lease. The lease token is never returned by the user-facing REST response.
+
+### Remaining target protocol and recovery design
+
+1. **Runtime identity and enrollment:** link a registered runtime to its transport identity. Reuse the existing one-time Device pairing flow for the Forge-native local agent initially; external adapters need short-lived enrollment codes and per-agent hashed, revocable credentials. Never require a long-lived user JWT inside an agent process.
+2. **Versioned envelope:** every message carries `protocol_version`, `message_id`, `agent_id`, `execution_id`, `type`, `occurred_at`, and a validated payload. Capability declarations remain discovery metadata, never authorization.
+3. **Durable assignment and leases:** native paired Devices now receive versioned assignments with hashed lease tokens, expiry, attempts, acceptance, and heartbeat. External RegisteredAgent identity and task-level idempotency metadata remain future work.
+4. **Control messages:** define explicit `hello`, `heartbeat`, `task.assign`, `task.accepted`, `task.event`, `task.cancel`, `task.resume`, `task.completed`, `task.failed`, and `event.ack` messages with schema/version compatibility tests.
+5. **Recovery:** lease expiry and stale workflow heartbeat sweeps are implemented. Side-effecting work is never replayed automatically; manual continuation starts a new generation, inspects the workspace, and requires fresh approval.
+6. **Transport adapters:** wrap the current Device WebSocket transport first, then add one external CLI adapter. Keep launch, streaming, cancellation, and resume behind a common adapter interface without bypassing native permissions or Forge approval policy.
+7. **Acceptance tests:** cover protocol negotiation, user isolation, duplicate messages, out-of-order events, event replay after disconnect, lease expiry, cancellation races, agent revocation, and a real local runtime E2E.
+
+Do not claim multi-worker safety, durable task dispatch, pause/resume, or external-agent dispatch until the corresponding persistence and failure-injection tests pass.
+
+
+## Expired lease recovery
+
+`POST /api/executions/{execution_id}/recover` is owner-scoped and clears only an expired lease on a RUNNING execution. The recovery service also exposes a bounded `recover_expired_execution_leases` sweep for a future scheduler. Recovery is a conditional database update, so concurrent sweepers cannot count or clear the same expired lease twice. It records `recovery_count`, `last_recovered_at`, and `last_recovery_reason`; the previous device ID is returned for diagnostics. After recovery, the owner can assign the still-running execution to a connected device again.
+
+**Safety boundary:** lease recovery does not restart or resume the server-side LangGraph workflow, replay tools, or retry side effects. A dead workflow can remain RUNNING until a separate workflow-supervision mechanism can prove that its task is no longer executing and that its checkpoint/tool operations are safe to resume. A FastAPI lifespan worker runs a bounded sweep every 30 seconds (up to 100 expired leases per pass). Multiple API workers may run it safely because each recovery is claimed by a conditional database update; this is not a process-local lock or a distributed scheduler.
+
+
+
+
+## Workflow supervision and interruption recovery
+
+Each active server-side LangGraph worker refreshes `workflow_heartbeat_at` every 15 seconds. Durable activity records also capture the current phase, the latest pre-write Git checkpoint, and the outstanding tool-call ID. The recovery loop marks a workflow `INTERRUPTED` after 90 seconds without a worker heartbeat, updates the UI-facing run to `FAILED` with a recovery explanation, and preserves its last checkpoint and event history.
+
+`GET /api/executions/{execution_id}/recovery-assessment` exposes an owner-scoped, secret-free assessment. If a tool call had no recorded result when the worker disappeared, the execution is flagged `REVIEW_REQUIRED`; a checkpoint alone does not prove that the operation was not partially applied. Otherwise, recovery still requires workspace inspection. The existing manual conversation resume starts a **new** workflow generation, inspects the current repository and saved activity, and requires fresh approval for writes/commands. It does not restore an in-memory LangGraph state or claim exactly-once tool execution.
+
+The workflow heartbeat prevents the stale-run endpoint from offering a duplicate resume while a long-running worker is still alive. No graph state or decrypted provider keys are persisted as checkpoints. Durable LangGraph checkpoint/replay remains intentionally disabled until the state is split into safe-to-persist and secret/runtime-only fields and every side-effecting tool has a durable idempotency contract.
+
+
+### Execution-generation fencing
+
+Every workflow carries its immutable `execution_id`. Tool-call, tool-result, and checkpoint events are appended against that exact generation. Critical events fail closed: a tool call is not dispatched unless its intent was durably recorded first; if its result cannot be recorded, the outstanding call remains ambiguous for recovery review. Tool dispatch rechecks that the exact execution is still RUNNING. Finalization is also generation-scoped, so a late worker from an interrupted run cannot append events to, or mark failed, a newer run in the same conversation. If Forge cannot create and verify an active durable execution record, it refuses to start agent actions.
+
+
+### Single-active-generation guard
+
+Migration `20261203_07` adds a partial unique index allowing only one `RUNNING` execution per conversation. Older duplicate active generations are quarantined as `INTERRUPTED` during migration, with ambiguous in-flight operations marked `REVIEW_REQUIRED`. This is the database-level claim that prevents concurrent Resume requests or workers from starting two live generations for the same conversation. SQLite and PostgreSQL receive the matching partial index.
+
+The resume endpoint now explicitly interrupts a stale RUNNING generation before creating its successor and returns HTTP 409 if another worker wins the active-generation claim. Read-only setup transactions are closed before opening the execution-creation session to avoid shared-connection interference in SQLite deployments. The Agent Studio resume banner surfaces whether an in-flight tool operation was ambiguous or a pre-write Git checkpoint needs inspection; ambiguous operations require explicit browser confirmation and a server-validated acknowledgement before starting a fresh run; the acknowledgement is recorded in the new conversation message.
+
+
+### Terminal-transition and event fencing
+
+Critical event sequence allocation now includes `status = RUNNING` in the same conditional database update. If interruption wins between the initial read and the append, the event is rejected rather than being attached to a stopped generation. Workflow finalization uses the same compare-and-set rule; a late worker cannot overwrite an `INTERRUPTED` execution with `COMPLETED` or `FAILED`. The user-facing resume route requires an explicit acknowledgement whenever an in-flight tool call remains unresolved, and records that acknowledgement in the new resume message.
+
+
+### Current verification snapshot (2026-12-03)
+
+- API test suite: **165 passed, 2 skipped**.
+- Focused assignment/recovery/run-store tests: **21 passed**, plus the final server-side ambiguous-resume acknowledgement test passed independently.
+- Alembic migration `20261203_07`: SQLite upgrade/downgrade/re-upgrade passed; current head is `20261203_07`.
+- API compileall and `git diff --check`: passed.
+- Web TypeScript `tsc --noEmit`: passed. Targeted ESLint on changed web files: zero errors, with existing repository warnings reported.

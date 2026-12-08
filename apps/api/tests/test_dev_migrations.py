@@ -1,0 +1,59 @@
+"""Development startup migrations must work on fresh and older SQLite databases."""
+
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import create_engine, inspect
+
+from app.core.config import settings
+from app.main import _run_dev_migrations
+
+
+def _migration_config():
+    from pathlib import Path
+    return Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+
+
+def _assert_head_schema(database_path):
+    engine = create_engine(f"sqlite:///{database_path}")
+    try:
+        inspector = inspect(engine)
+        assert "execution_mode" in {
+            column["name"] for column in inspector.get_columns("conversations")
+        }
+        assert inspector.get_table_names().__contains__("conversation_contexts")
+        with engine.connect() as connection:
+            revision = connection.exec_driver_sql(
+                "SELECT version_num FROM alembic_version"
+            ).scalar_one()
+        assert revision == "20261205_01"
+    finally:
+        engine.dispose()
+
+
+def test_dev_migrations_upgrade_a_fresh_database(tmp_path, monkeypatch):
+    database_path = tmp_path / "fresh.sqlite3"
+    monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite+aiosqlite:///{database_path}")
+
+    _run_dev_migrations()
+    _assert_head_schema(database_path)
+
+    # Startup may run repeatedly; applying the same head must be idempotent.
+    _run_dev_migrations()
+    _assert_head_schema(database_path)
+
+
+def test_dev_migrations_upgrade_a_pre_execution_mode_database(tmp_path, monkeypatch):
+    database_path = tmp_path / "legacy.sqlite3"
+    monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite+aiosqlite:///{database_path}")
+    command.upgrade(_migration_config(), "20261204_01")
+
+    engine = create_engine(f"sqlite:///{database_path}")
+    try:
+        assert "execution_mode" not in {
+            column["name"] for column in inspect(engine).get_columns("conversations")
+        }
+    finally:
+        engine.dispose()
+
+    _run_dev_migrations()
+    _assert_head_schema(database_path)

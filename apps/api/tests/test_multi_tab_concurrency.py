@@ -8,17 +8,20 @@ work-mode isolation.
 
 import asyncio
 import os
+import uuid
 from unittest.mock import AsyncMock, patch
 
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import app.agents.run_store as run_store_mod
 import app.api.conversations as conv_mod
 import app.main as main_mod
 from app.core.database import Base, get_db
+from app.models.execution import AgentExecution
 from app.websocket.handlers import handle_user_message
 from app.websocket.manager import ConnectionManager, connection_manager
 
@@ -275,7 +278,7 @@ async def test_device_disconnect_and_reconnect_does_not_misroute_or_duplicate():
 
 @pytest.mark.asyncio
 async def test_concurrent_fullstack_tabs_preserve_separate_workstream_contexts(multi_tab_env, tmp_path):
-    client, _ = multi_tab_env
+    client, session_factory = multi_tab_env
     fe_dir = tmp_path / "frontend"
     be_dir = tmp_path / "backend"
     fe_dir.mkdir()
@@ -337,11 +340,27 @@ async def test_concurrent_fullstack_tabs_preserve_separate_workstream_contexts(m
         await asyncio.sleep(0.02)
         return {"status": "COMPLETED", "messages": [{"role": "assistant", "content": "ok"}]}
 
+    # Resume pre-creates the execution before HTTP 202. The worker must reuse it.
+    prestarted_execution_id = await run_store_mod.start_run(c_fe["id"], user_id, "Edit UI")
+    assert prestarted_execution_id is not None
     with patch.object(conv_mod.engineering_graph, "ainvoke", side_effect=fake_ainvoke):
         await asyncio.gather(
-            conv_mod.run_agent_workflow(c_fe["id"], user_id, "Edit UI", project_id=proj["id"], work_mode="frontend"),
+            conv_mod.run_agent_workflow(
+                c_fe["id"], user_id, "Edit UI", project_id=proj["id"],
+                work_mode="frontend", prestarted_execution_id=prestarted_execution_id,
+            ),
             conv_mod.run_agent_workflow(c_be["id"], user_id, "Edit API", project_id=proj["id"], work_mode="backend"),
         )
+
+    async with session_factory() as db:
+        fe_executions = (await db.execute(
+            select(AgentExecution).where(AgentExecution.conversation_id == uuid.UUID(c_fe["id"]))
+        )).scalars().all()
+        be_executions = (await db.execute(
+            select(AgentExecution).where(AgentExecution.conversation_id == uuid.UUID(c_be["id"]))
+        )).scalars().all()
+    assert len(fe_executions) == 1  # no duplicate generation for a prestarted resume
+    assert len(be_executions) == 1
 
     assert os.path.normpath(captured[c_fe["id"]]["workspace_path"]) == os.path.normpath(str(fe_dir))
     assert "FE_ONLY_RULE" in captured[c_fe["id"]]["project_instructions"]

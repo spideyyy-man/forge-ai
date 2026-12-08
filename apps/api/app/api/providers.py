@@ -55,7 +55,11 @@ async def create_provider(
 ):
     """Add a model provider."""
     encrypted = encrypt_api_key(data.api_key.strip()) if (data.api_key and data.api_key.strip()) else None
-    default_base = "http://localhost:11434" if data.provider_type == "OLLAMA" and not data.base_url else data.base_url
+    default_base = (
+        "http://localhost:11434" if data.provider_type == "OLLAMA" and not data.base_url
+        else "https://inference.dahl.global/v1" if data.provider_type == "DAHL" and not data.base_url
+        else data.base_url
+    )
     provider = ProviderAccount(
         user_id=current_user.id,
         provider_type=data.provider_type,
@@ -146,6 +150,10 @@ async def list_available_models(
                 "litellm_id": c["litellm_id"],
                 "provider": c["provider"],
                 "provider_label": display_by_reg.get(c["provider"], c["provider"]),
+                "context_window": c.get("context_window", 128000),
+                "supports_tools": c.get("supports_tools", True),
+                "supports_streaming": c.get("supports_streaming", True),
+                "supports_vision": c.get("supports_vision", False),
             }
             for c in candidates
         ]
@@ -295,6 +303,11 @@ async def test_provider(
                 resp.raise_for_status()
                 data = resp.json()
                 models = data if isinstance(data, list) else data.get("data", [])
+            elif "dahl" in ptype:
+                url = base_url or "https://inference.dahl.global/v1"
+                resp = await client.get(f"{url}/models", headers={"Authorization": f"Bearer {api_key}"})
+                resp.raise_for_status()
+                models = resp.json().get("data", [])
             else:
                 _bases = {
                     "sambanova": "https://api.sambanova.ai/v1",

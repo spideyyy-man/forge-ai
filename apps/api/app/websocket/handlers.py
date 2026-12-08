@@ -97,11 +97,87 @@ async def handle_device_message(data: dict, device_id: str):
                 "stream_type": data.get("stream_type", "stdout"),
             })
 
+    elif msg_type in {"execution_accepted", "execution_lease_heartbeat"}:
+        await _handle_execution_lease_message(data, device_id, msg_type)
+
     elif msg_type == "file_changed":
         logger.debug(f"File changed on device {device_id}: {data.get('path')}")
 
     else:
         logger.warning(f"Unknown device message type: {msg_type}")
+
+
+async def _handle_execution_lease_message(data: dict, device_id: str, msg_type: str) -> None:
+    """Validate versioned runtime lease messages against the authenticated device."""
+    from datetime import datetime, timezone
+    from uuid import UUID
+    from app.agents.execution_leases import accept_execution_lease, renew_execution_lease
+    from app.core.database import AsyncSessionLocal
+
+    if type(data.get("protocol_version")) is not int or data.get("protocol_version") != 1:
+        await connection_manager.send_to_device(device_id, {
+            "type": "execution_lease_status",
+            "protocol_version": 1,
+            "execution_id": data.get("execution_id"),
+            "active": False,
+            "reason": "unsupported_protocol_version",
+        })
+        return
+
+    execution_id = data.get("execution_id")
+    lease_token = data.get("lease_token")
+    message_id = data.get("message_id")
+    if (
+        not isinstance(execution_id, str)
+        or not isinstance(lease_token, str)
+        or not lease_token
+        or len(lease_token) > 128
+        or not isinstance(message_id, str)
+        or not message_id
+        or len(message_id) > 64
+    ):
+        logger.warning("Rejected malformed execution lease message from device %s", device_id)
+        return
+
+    try:
+        execution_uuid = UUID(execution_id)
+        device_uuid = UUID(device_id)
+    except (ValueError, TypeError):
+        return
+
+    async with AsyncSessionLocal() as db:
+        if msg_type == "execution_accepted":
+            active = await accept_execution_lease(
+                db,
+                execution_id=execution_uuid,
+                device_id=device_uuid,
+                lease_token=lease_token,
+            )
+            expires_at = None
+        else:
+            try:
+                lease_seconds = int(data.get("lease_seconds", 90))
+            except (TypeError, ValueError):
+                lease_seconds = 90
+            expires_at = await renew_execution_lease(
+                db,
+                execution_id=execution_uuid,
+                device_id=device_uuid,
+                lease_token=lease_token,
+                lease_seconds=lease_seconds,
+            )
+            active = expires_at is not None
+
+    await connection_manager.send_to_device(device_id, {
+        "type": "execution_lease_status",
+        "protocol_version": 1,
+        "message_id": message_id,
+        "execution_id": execution_id,
+        "active": active,
+        "lease_expires_at": expires_at.isoformat() if expires_at else None,
+        "server_time": datetime.now(timezone.utc).isoformat(),
+        "reason": None if active else "lease_expired_or_revoked",
+    })
 
 
 async def handle_user_message(data: dict, user_id: str):
