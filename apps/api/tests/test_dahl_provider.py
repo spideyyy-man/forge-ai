@@ -41,6 +41,16 @@ class _FakeDB:
 
 @pytest.mark.asyncio
 async def test_dahl_provider_defaults_endpoint_encrypts_key_and_validates_live_model_list(monkeypatch):
+    import socket
+    from app.providers import url_security
+
+    monkeypatch.setattr(
+        url_security.socket,
+        "getaddrinfo",
+        lambda host, port, family, socktype: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))
+        ],
+    )
     user = SimpleNamespace(id=uuid.uuid4())
     secret_key = "dahl-test-secret-123456789"
     db = _FakeDB()

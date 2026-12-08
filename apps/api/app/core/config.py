@@ -114,6 +114,9 @@ class Settings(BaseSettings):
     # Redis Cache & Message Broker (optional)
     REDIS_URL: Optional[str] = None
 
+    # Explicit opt-in for trusted self-hosted provider endpoints on private networks.
+    ALLOW_PRIVATE_PROVIDER_NETWORKS: bool = False
+
     # Agent / WebSocket Settings
     DEVICE_HEARTBEAT_TIMEOUT_SECONDS: int = 60
     PAIRING_CODE_EXPIRE_MINUTES: int = 15

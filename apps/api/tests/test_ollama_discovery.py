@@ -38,6 +38,7 @@ async def test_ollama_discovery_uses_tags_endpoint_and_parses_installed_models(m
 
     assert calls["url"] == "http://127.0.0.1:11434/api/tags"
     assert calls["client_kwargs"]["trust_env"] is False
+    assert calls["client_kwargs"]["follow_redirects"] is False
     assert [model["model_id"] for model in models] == [
         "qwen3.5:2b-q4_K_M",
         "jarvis-model:latest",
@@ -48,6 +49,16 @@ async def test_ollama_discovery_uses_tags_endpoint_and_parses_installed_models(m
 
 @pytest.mark.asyncio
 async def test_dahl_discovery_uses_live_catalog_and_exact_litellm_model_ids(monkeypatch):
+    import socket
+    from app.providers import url_security
+
+    monkeypatch.setattr(
+        url_security.socket,
+        "getaddrinfo",
+        lambda host, port, family, socktype: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))
+        ],
+    )
     calls = {}
 
     class FakeResponse:
