@@ -349,8 +349,12 @@ class ConnectionManager:
             )
             return False
         future = info.get("future")
-        if future and not future.done():
-            future.set_result(bool(approved))
+        # Consume the approval synchronously before resolving the waiter. This makes
+        # decisions one-shot: replayed frames (including concurrent duplicates) fail.
+        if future is None or future.done():
+            return False
+        future.set_result(bool(approved))
+        self.pending_approvals.pop(approval_id, None)
         return True
 
 
