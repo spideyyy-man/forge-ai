@@ -20,12 +20,14 @@ def _assert_head_schema(database_path):
         assert "execution_mode" in {
             column["name"] for column in inspector.get_columns("conversations")
         }
-        assert inspector.get_table_names().__contains__("conversation_contexts")
+        assert "conversation_contexts" in inspector.get_table_names()
+        device_columns = {column["name"] for column in inspector.get_columns("devices")}
+        assert {"pairing_failed_attempts", "pairing_locked_until"} <= device_columns
         with engine.connect() as connection:
             revision = connection.exec_driver_sql(
                 "SELECT version_num FROM alembic_version"
             ).scalar_one()
-        assert revision == "20261205_01"
+        assert revision == "20261209_01"
     finally:
         engine.dispose()
 

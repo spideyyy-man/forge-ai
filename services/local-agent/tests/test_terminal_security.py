@@ -26,6 +26,13 @@ def test_command_policy_prevents_chaining_and_redirection_downgrades():
     assert classify_command("echo $(whoami)") == CommandRisk.MEDIUM
 
 
+def test_allowlist_cannot_override_critical_command_safety_floor():
+    policy = CommandPolicy(max_allowed_risk=CommandRisk.CRITICAL, allowlist=[".*"])
+    allowed, reason = policy.is_allowed("sudo whoami")
+    assert allowed is False
+    assert "safety floor" in reason.lower()
+
+
 def test_build_safe_env_strips_sensitive_vars(monkeypatch):
     monkeypatch.setenv("FORGE_AUTH_TOKEN", "super-secret-token")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-secret")

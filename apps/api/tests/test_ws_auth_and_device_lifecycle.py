@@ -272,3 +272,70 @@ def test_expired_pairing_code_is_rejected(isolated_db):
     )
     assert resp.status_code == 400
     assert "expired" in resp.json()["detail"].lower()
+
+
+def test_pairing_attempts_persist_and_lock_then_allow_after_expiry(isolated_db):
+    alice = _create_user(isolated_db, "pair-lock@test.local", "pair-lock")
+    token = create_access_token(subject=str(alice.id))
+    client = TestClient(main_mod.app)
+
+    registered = client.post(
+        "/api/devices/register",
+        json={"name": "Pair Lock Test", "device_type": "WINDOWS"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert registered.status_code == 201
+    device_id = registered.json()["id"]
+    pairing_code = registered.json()["pairing_code"]
+    wrong_code = pairing_code[:-1] + ("A" if pairing_code[-1] != "A" else "B")
+
+    for attempt in range(4):
+        response = client.post(
+            "/api/devices/pair",
+            json={"device_id": device_id, "pairing_code": wrong_code},
+        )
+        assert response.status_code == 404, f"attempt {attempt + 1}: {response.text}"
+
+    fifth = client.post(
+        "/api/devices/pair",
+        json={"device_id": device_id, "pairing_code": wrong_code},
+    )
+    assert fifth.status_code == 429
+    assert int(fifth.headers["retry-after"]) > 0
+
+    locked_valid_attempt = client.post(
+        "/api/devices/pair",
+        json={"device_id": device_id, "pairing_code": pairing_code},
+    )
+    assert locked_valid_attempt.status_code == 429
+
+    async def _inspect_and_expire_lockout():
+        from sqlalchemy import select, update
+        async with isolated_db() as db:
+            device = (await db.execute(select(Device).where(Device.id == uuid.UUID(device_id)))).scalar_one()
+            assert device.pairing_failed_attempts == 5
+            assert device.pairing_locked_until is not None
+            await db.execute(
+                update(Device)
+                .where(Device.id == device.id)
+                .values(pairing_locked_until=datetime.now(timezone.utc) - timedelta(seconds=1))
+            )
+            await db.commit()
+
+    asyncio.run(_inspect_and_expire_lockout())
+
+    paired = client.post(
+        "/api/devices/pair",
+        json={"device_id": device_id, "pairing_code": pairing_code},
+    )
+    assert paired.status_code == 200
+    assert paired.json()["auth_token"].startswith("forge_dev_")
+
+    async def _assert_counters_reset():
+        from sqlalchemy import select
+        async with isolated_db() as db:
+            device = (await db.execute(select(Device).where(Device.id == uuid.UUID(device_id)))).scalar_one()
+            assert device.pairing_failed_attempts == 0
+            assert device.pairing_locked_until is None
+
+    asyncio.run(_assert_counters_reset())

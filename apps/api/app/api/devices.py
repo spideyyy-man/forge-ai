@@ -10,7 +10,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import case, or_, select, update
 from uuid import UUID
 
 from app.agents.tool_dispatcher import execute_remote_tool
@@ -63,52 +63,130 @@ async def register_device(
     return device
 
 
+PAIRING_MAX_FAILED_ATTEMPTS = 5
+PAIRING_LOCKOUT_DURATION = timedelta(minutes=10)
+
+
 @router.post("/pair")
 async def pair_device(
     data: DevicePair,
     db: AsyncSession = Depends(get_db),
 ):
-    """Pair a device using a pairing code."""
-    result = await db.execute(
-        select(Device).where(
-            Device.id == data.device_id,
-            Device.pairing_code == data.pairing_code,
-            Device.status == "PENDING",
-        )
-    )
+    """Pair a device with a one-time code and persistent brute-force lockout."""
+    now = datetime.now(timezone.utc)
+    result = await db.execute(select(Device).where(Device.id == data.device_id))
     device = result.scalar_one_or_none()
 
-    if not device:
-        # Distinguish "already paired" from "bad code" so the user isn't stuck on a
-        # confusing 404 after a successful first pair.
-        existing = (
-            await db.execute(select(Device).where(Device.id == data.device_id))
-        ).scalar_one_or_none()
-        if existing is not None:
-            existing_status = str(getattr(existing.status, "value", existing.status)).upper()
-            if existing_status == "ACTIVE":
-                raise HTTPException(status_code=409, detail="Device is already paired. Reconnect with the saved credentials (run the agent with no --pair).")
-            if existing_status == "REVOKED":
-                raise HTTPException(status_code=403, detail="Device has been revoked. Register a new device to pair.")
+    if device is None:
         raise HTTPException(status_code=404, detail="Invalid or expired pairing code.")
+
+    device_status = str(getattr(device.status, "value", device.status)).upper()
+    if device_status == "ACTIVE":
+        raise HTTPException(
+            status_code=409,
+            detail="Device is already paired. Reconnect with the saved credentials (run the agent with no --pair).",
+        )
+    if device_status == "REVOKED":
+        raise HTTPException(status_code=403, detail="Device has been revoked. Register a new device to pair.")
+    if device_status != "PENDING":
+        raise HTTPException(status_code=404, detail="Invalid or expired pairing code.")
+
+    locked_until = device.pairing_locked_until
+    if locked_until is not None and locked_until.tzinfo is None:
+        locked_until = locked_until.replace(tzinfo=timezone.utc)
+    if locked_until is not None and locked_until > now:
+        retry_after = max(1, int((locked_until - now).total_seconds()))
+        raise HTTPException(
+            status_code=429,
+            detail="Too many failed pairing attempts. Try again after the lockout expires.",
+            headers={"Retry-After": str(retry_after)},
+        )
 
     expires_at = device.pairing_code_expires_at
     if expires_at is not None:
-        # SQLite returns naive datetimes even for tz-aware columns; normalize to UTC.
         if expires_at.tzinfo is None:
             expires_at = expires_at.replace(tzinfo=timezone.utc)
-        if datetime.now(timezone.utc) > expires_at:
+        if now > expires_at:
             raise HTTPException(status_code=400, detail="Pairing code has expired")
 
-    # Generate auth token
-    auth_token = generate_device_token()
-    device.auth_token_hash = hash_device_token(auth_token)
-    device.status = DeviceStatus.ACTIVE
-    device.pairing_code = None
-    device.pairing_code_expires_at = None
+    # A completed lockout resets only after its full duration has elapsed.
+    if device.pairing_failed_attempts >= PAIRING_MAX_FAILED_ATTEMPTS:
+        await db.execute(
+            update(Device)
+            .where(Device.id == device.id, Device.status == DeviceStatus.PENDING)
+            .values(pairing_failed_attempts=0, pairing_locked_until=None)
+        )
+        await db.commit()
+        device.pairing_failed_attempts = 0
+        device.pairing_locked_until = None
 
+    supplied_code = data.pairing_code.strip().upper()
+    expected_code = device.pairing_code or ""
+    if not secrets.compare_digest(expected_code, supplied_code):
+        next_attempt_count = Device.pairing_failed_attempts + 1
+        await db.execute(
+            update(Device)
+            .where(
+                Device.id == device.id,
+                Device.status == DeviceStatus.PENDING,
+                Device.pairing_failed_attempts < PAIRING_MAX_FAILED_ATTEMPTS,
+            )
+            .values(
+                pairing_failed_attempts=next_attempt_count,
+                pairing_locked_until=case(
+                    (next_attempt_count >= PAIRING_MAX_FAILED_ATTEMPTS, now + PAIRING_LOCKOUT_DURATION),
+                    else_=Device.pairing_locked_until,
+                ),
+            )
+        )
+        await db.commit()
+        refreshed = await db.execute(
+            select(Device.pairing_failed_attempts, Device.pairing_locked_until)
+            .where(Device.id == device.id)
+        )
+        attempts, current_lockout = refreshed.one()
+        if attempts >= PAIRING_MAX_FAILED_ATTEMPTS:
+            retry_after = PAIRING_LOCKOUT_DURATION.seconds
+            if current_lockout is not None:
+                lock_value = current_lockout
+                if lock_value.tzinfo is None:
+                    lock_value = lock_value.replace(tzinfo=timezone.utc)
+                retry_after = max(1, int((lock_value - now).total_seconds()))
+            raise HTTPException(
+                status_code=429,
+                detail="Too many failed pairing attempts. Pairing is temporarily locked.",
+                headers={"Retry-After": str(retry_after)},
+            )
+        raise HTTPException(status_code=404, detail="Invalid or expired pairing code.")
+
+    auth_token = generate_device_token()
+    paired = await db.execute(
+        update(Device)
+        .execution_options(synchronize_session=False)
+        .where(
+            Device.id == device.id,
+            Device.status == DeviceStatus.PENDING,
+            Device.pairing_code == expected_code,
+            Device.pairing_failed_attempts < PAIRING_MAX_FAILED_ATTEMPTS,
+            or_(Device.pairing_locked_until.is_(None), Device.pairing_locked_until <= now),
+            or_(Device.pairing_code_expires_at.is_(None), Device.pairing_code_expires_at > now),
+        )
+        .values(
+            auth_token_hash=hash_device_token(auth_token),
+            status=DeviceStatus.ACTIVE,
+            pairing_code=None,
+            pairing_code_expires_at=None,
+            pairing_failed_attempts=0,
+            pairing_locked_until=None,
+        )
+    )
     await db.commit()
-    await db.refresh(device)
+    if paired.rowcount != 1:
+        latest = await db.execute(select(Device.status).where(Device.id == device.id))
+        latest_status = latest.scalar_one_or_none()
+        if str(getattr(latest_status, "value", latest_status)).upper() == "ACTIVE":
+            raise HTTPException(status_code=409, detail="Device is already paired.")
+        raise HTTPException(status_code=429, detail="Pairing attempt could not be completed. Retry after the lockout expires.")
 
     return {"device_id": str(device.id), "auth_token": auth_token, "status": "paired"}
 
