@@ -225,6 +225,9 @@ def test_cross_user_approval_decision_is_rejected():
         assert not fut.done()
         assert connection_manager.resolve_approval("appr-1", True, user_id="alice-id") is True
         assert fut.result() is True
+        # The decision is consumed immediately; duplicate/replayed frames cannot match.
+        assert connection_manager.resolve_approval("appr-1", True, user_id="alice-id") is False
+        assert "appr-1" not in connection_manager.pending_approvals
     finally:
         connection_manager.pending_approvals.pop("appr-1", None)
         loop.close()
