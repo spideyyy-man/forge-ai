@@ -25,6 +25,7 @@ _PROVIDERS = {
     "CEREBRAS":   {"url": "https://api.cerebras.ai/v1/models",                "style": "openai",    "prefix": "cerebras/"},
     "NVIDIA":     {"url": "https://integrate.api.nvidia.com/v1/models",       "style": "openai",    "prefix": "nvidia_nim/"},
     "SAMBANOVA":  {"url": "https://api.sambanova.ai/v1/models",               "style": "openai",    "prefix": "sambanova/"},
+    "DAHL":       {"url": "https://inference.dahl.global/v1/models",           "style": "openai",    "prefix": "openai/", "api_base": "https://inference.dahl.global/v1"},
     "GITHUB":     {"url": "https://models.github.ai/catalog/models", "style": "openai", "prefix": "openai/", "api_base": "https://models.github.ai/inference"},
     "OPENAI":     {"url": "https://api.openai.com/v1/models",                 "style": "openai",    "prefix": "openai/"},
     "ANTHROPIC":  {"url": "https://api.anthropic.com/v1/models",              "style": "anthropic", "prefix": "anthropic/"},
@@ -34,6 +35,12 @@ _PROVIDERS = {
 
 _CACHE: dict = {}          # key -> (expires_at, result)
 _TTL = 600                 # 10 minutes
+
+_DAHL_MODEL_METADATA = {
+    "MiniMaxAI/MiniMax-M2.7": {"context_window": 180_000, "supports_tools": True, "supports_streaming": True, "supports_vision": False},
+    "deepseek-ai/DeepSeek-V4-Flash-0731": {"context_window": 400_000, "supports_tools": True, "supports_streaming": True, "supports_vision": False},
+    "zai-org/GLM-5.3-Flash": {"context_window": 400_000, "supports_tools": True, "supports_streaming": True, "supports_vision": False},
+}
 
 
 async def discover_models(provider_type: str, api_key: str, base_url: str | None = None) -> list[dict]:
@@ -92,7 +99,8 @@ async def discover_models(provider_type: str, api_key: str, base_url: str | None
                 for m in (items or []):
                     mid = m.get("id") or m.get("name") if isinstance(m, dict) else None
                     if mid:
-                        out.append({"model_id": mid, "litellm_id": cfg["prefix"] + mid, "provider": reg_provider, "api_base": ab})
+                        metadata = _DAHL_MODEL_METADATA.get(mid, {}) if ptype == "DAHL" else {}
+                        out.append({"model_id": mid, "litellm_id": cfg["prefix"] + mid, "provider": reg_provider, "api_base": ab, **metadata})
     except Exception as e:
         logger.info("Model discovery failed for %s: %s", ptype, str(e)[:120])
         out = []

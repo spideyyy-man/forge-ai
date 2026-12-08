@@ -38,7 +38,11 @@ htmlcov/
 
 # Database
 *.db
+*.db.*.bak
 *.sqlite3
+
+# Local browser test artifacts
+/apps/web/test-results/
 
 # Logs
 *.log

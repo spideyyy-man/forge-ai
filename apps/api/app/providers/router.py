@@ -1,16 +1,33 @@
 """Multi-provider router with fallback and load/rate-limit recovery using LiteLLM."""
+import asyncio
 import logging
 import re
 from typing import List, Dict, Any, Optional, AsyncGenerator
 import time
-import litellm
+import importlib
 from app.providers.registry import MODEL_REGISTRY, ModelCapability
 from app.privacy.engine import PrivacyEngine
+from app.providers.reliability import classify_provider_error, provider_health, retry_delay
 
 logger = logging.getLogger(__name__)
 
-# Suppress excessively verbose logs from litellm in standard execution
-litellm.suppress_debug_info = True
+
+class _LiteLLMFacade:
+    """Load LiteLLM on demand without blocking the API event loop."""
+
+    def load(self):
+        module = importlib.import_module("litellm")
+        module.suppress_debug_info = True
+        return module
+
+    async def acompletion(self, **kwargs):
+        module = await asyncio.to_thread(self.load)
+        return await module.acompletion(**kwargs)
+
+
+# Keeping this facade patchable preserves isolated router tests without importing
+# LiteLLM's large model metadata catalog during test collection or app startup.
+litellm = _LiteLLMFacade()
 
 _KEY_QUERY_RE = re.compile(r"([?&](?:key|api_key|token)=)[^&\s'\"]+", re.IGNORECASE)
 _BEARER_RE = re.compile(r"(Bearer\s+)[^\s'\"]+", re.IGNORECASE)
@@ -97,7 +114,10 @@ def assemble_candidates(configured_providers, avail, discovered_ok, all_discover
             continue  # provider confirmed it doesn't offer this model
         known.append({
             "litellm_id": cap.litellm_id, "provider": cap.provider, "model_id": cap.model_id,
-            "api_base": cap.api_base, "score": cap.coding_score + cap.reasoning_score,
+            "api_base": cap.api_base, "context_window": cap.context_window,
+            "supports_tools": cap.supports_tools, "supports_streaming": cap.supports_streaming,
+            "supports_vision": cap.supports_vision,
+            "score": cap.coding_score + cap.reasoning_score,
         })
     known.sort(key=lambda d: -d["score"])
     known_lids = {d["litellm_id"] for d in known}
@@ -115,8 +135,15 @@ def assemble_candidates(configured_providers, avail, discovered_ok, all_discover
     extra.sort(key=lambda d: -d["score"])
 
     merged = known + extra
+    capability_fields = ("context_window", "supports_tools", "supports_streaming", "supports_vision")
     return [
-        {"litellm_id": d["litellm_id"], "provider": d["provider"], "model_id": d["model_id"], "api_base": d.get("api_base")}
+        {
+            "litellm_id": d["litellm_id"],
+            "provider": d["provider"],
+            "model_id": d["model_id"],
+            "api_base": d.get("api_base"),
+            **{field: d[field] for field in capability_fields if field in d},
+        }
         for d in merged
     ][:limit]
 
@@ -147,8 +174,24 @@ def _rotated_keys(provider: str, configured_keys: dict) -> List[str]:
 
 
 def _is_rate_limit(exc) -> bool:
-    s = str(exc).lower()
-    return any(t in s for t in ("429", "rate limit", "ratelimit", "quota", "resource_exhausted", "too many requests"))
+    return classify_provider_error(exc).category == "rate_limited"
+
+
+async def _provider_request_with_retry(kwargs, *, provider: str, model: str, api_key: Optional[str], max_attempts: int = 3):
+    """Retry only transient request-establishment failures; cancellation always propagates."""
+    import asyncio
+    for attempt in range(1, max_attempts + 1):
+        try:
+            return await litellm.acompletion(**kwargs)
+        except Exception as exc:
+            failure = classify_provider_error(exc)
+            provider_health.record_failure(provider, model, failure)
+            if not failure.retryable or attempt >= max_attempts:
+                raise
+            delay = retry_delay(failure, attempt)
+            logger.warning("[ModelRouter] transient %s from %s; retry %s/%s in %.2fs",
+                           failure.category, model, attempt, max_attempts - 1, delay)
+            await asyncio.sleep(delay)
 
 
 def _apply_prompt_cache(messages: List[Dict[str, Any]], provider: str) -> List[Dict[str, Any]]:
@@ -345,8 +388,9 @@ class ModelRouter:
         allowed_providers: Optional[List[str]] = None,
         preferred_model: Optional[str] = None,
         max_context_chars: Optional[int] = None,
+        strict_model: bool = False,
     ) -> Dict[str, Any]:
-        """Execute model completion with explicit fallback, allowlist, streaming, and Local-Only enforcement."""
+        """Execute completion; strict_model prevents silent substitution for a pinned model."""
         configured_keys = configured_keys or {}
         effective_local = local_only or policy == RouterPolicy.LOCAL_ONLY
         candidates, resolve_err = self._resolve_candidates(
@@ -365,6 +409,15 @@ class ModelRouter:
                 "fallback_attempts": 0,
                 "fallback_chain": [],
             }
+
+        if strict_model:
+            pinned = [m for m in candidates if preferred_model and (
+                str(getattr(m, "litellm_id", "")).lower() == preferred_model.strip().lower()
+                or str(getattr(m, "model_id", "")).lower() == preferred_model.strip().lower()
+            )]
+            if not pinned:
+                return {"success": False, "error": f"Strict model pin could not resolve: {preferred_model or '(not specified)'}.", "fallback_attempts": 0, "fallback_chain": []}
+            candidates = pinned[:1]
 
         try:
             bounded_messages = _apply_context_budget(messages, max_context_chars)
@@ -391,14 +444,17 @@ class ModelRouter:
                 if tools and model.supports_tools:
                     kwargs["tools"] = tools
                     kwargs["tool_choice"] = "auto"
+                stream_consumption_started = False
                 try:
                     start_time = time.time()
                     logger.info(f"[ModelRouter] Attempting {model.litellm_id} (key {ki + 1}/{len(keys)}, stream={want_stream})")
-                    raw_response = await litellm.acompletion(**kwargs)
+                    raw_response = await _provider_request_with_retry(kwargs, provider=model.provider, model=model.litellm_id, api_key=api_key)
                     if want_stream and on_delta is not None and hasattr(raw_response, "__aiter__"):
+                        stream_consumption_started = True
                         response = await self._collect_streamed_completion(raw_response, on_delta=on_delta)
                     else:
                         response = raw_response
+                    provider_health.record_success(model.provider, model.litellm_id, (time.time() - start_time) * 1000)
                     return {
                         "success": True,
                         "response": response,
@@ -409,12 +465,31 @@ class ModelRouter:
                         "fallback_chain": fallback_chain,
                     }
                 except Exception as exc:
-                    # If streaming with tools isn't supported by an endpoint, retry non-streaming once on same key.
+                    if stream_consumption_started:
+                        safe_err = _redact_router_error(exc, api_key)
+                        failure = classify_provider_error(exc)
+                        provider_health.record_failure(model.provider, model.litellm_id, failure)
+                        errors.append(f"{model.litellm_id} stream interrupted: {safe_err}")
+                        fallback_chain.append({"model": model.litellm_id, "provider": model.provider, "error": safe_err})
+                        self.fallback_history.append({"timestamp": time.time(), "model": model.litellm_id, "error": safe_err})
+                        return {
+                            "success": False,
+                            "error": f"Streaming was interrupted after output began; fallback was stopped to prevent duplicate output: {safe_err}",
+                            "fallback_attempts": len(errors),
+                            "fallback_chain": fallback_chain,
+                        }
+                    # A non-stream retry is safe only when stream establishment itself failed.
                     if want_stream and tools and not _is_rate_limit(exc):
                         try:
                             non_stream_kwargs = {**kwargs, "stream": False}
                             start_time = time.time()
-                            response = await litellm.acompletion(**non_stream_kwargs)
+                            response = await _provider_request_with_retry(
+                                non_stream_kwargs,
+                                provider=model.provider,
+                                model=model.litellm_id,
+                                api_key=api_key,
+                            )
+                            provider_health.record_success(model.provider, model.litellm_id, (time.time() - start_time) * 1000)
                             return {
                                 "success": True,
                                 "response": response,
@@ -453,8 +528,9 @@ class ModelRouter:
         allowed_providers: Optional[List[str]] = None,
         preferred_model: Optional[str] = None,
         max_context_chars: Optional[int] = None,
+        strict_model: bool = False,
     ) -> Dict[str, Any]:
-        """Stream tokens with the same Local-Only, allowlist, redaction, and fallback rules."""
+        """Stream tokens with explicit strict model pinning and provider reliability rules."""
         configured_keys = configured_keys or {}
         effective_local = local_only or policy == RouterPolicy.LOCAL_ONLY
         candidates, resolve_err = self._resolve_candidates(
@@ -473,6 +549,15 @@ class ModelRouter:
                 "fallback_attempts": 0,
                 "fallback_chain": [],
             }
+
+        if strict_model:
+            pinned = [m for m in candidates if preferred_model and (
+                str(getattr(m, "litellm_id", "")).lower() == preferred_model.strip().lower()
+                or str(getattr(m, "model_id", "")).lower() == preferred_model.strip().lower()
+            )]
+            if not pinned:
+                return {"success": False, "error": f"Strict model pin could not resolve: {preferred_model or '(not specified)'}.", "fallback_attempts": 0, "fallback_chain": []}
+            candidates = pinned[:1]
 
         try:
             bounded_messages = _apply_context_budget(messages, max_context_chars)
@@ -494,11 +579,13 @@ class ModelRouter:
                     kwargs["api_key"] = api_key
                 if getattr(model, "api_base", None):
                     kwargs["api_base"] = model.api_base
+                stream_consumption_started = False
                 try:
                     start_time = time.time()
                     logger.info(f"[ModelRouter] Streaming {model.litellm_id} (key {ki + 1}/{len(keys)})")
-                    response = await litellm.acompletion(**kwargs)
+                    response = await _provider_request_with_retry(kwargs, provider=model.provider, model=model.litellm_id, api_key=api_key)
                     full = ""
+                    stream_consumption_started = True
                     async for chunk in response:
                         try:
                             delta = chunk.choices[0].delta.content or ""
@@ -508,6 +595,7 @@ class ModelRouter:
                             full += delta
                             if on_delta is not None:
                                 await on_delta(delta)
+                    provider_health.record_success(model.provider, model.litellm_id, (time.time() - start_time) * 1000)
                     return {
                         "success": True,
                         "text": full,
@@ -522,6 +610,14 @@ class ModelRouter:
                     errors.append(f"{model.litellm_id} failed: {safe_err}")
                     fallback_chain.append({"model": model.litellm_id, "provider": model.provider, "error": safe_err})
                     self.fallback_history.append({"timestamp": time.time(), "model": model.litellm_id, "error": safe_err})
+                    if stream_consumption_started:
+                        provider_health.record_failure(model.provider, model.litellm_id, classify_provider_error(exc))
+                        return {
+                            "success": False,
+                            "error": f"Streaming was interrupted after output began; fallback was stopped to prevent duplicate output: {safe_err}",
+                            "fallback_attempts": len(errors),
+                            "fallback_chain": fallback_chain,
+                        }
                     if _is_rate_limit(exc) and ki + 1 < len(keys):
                         logger.warning(f"[ModelRouter] {model.litellm_id} rate-limited; rotating key")
                         continue

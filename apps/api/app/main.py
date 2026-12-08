@@ -1,6 +1,7 @@
 """FORGE AI - FastAPI Application"""
 import asyncio
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Optional
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -8,11 +9,11 @@ from fastapi.responses import JSONResponse
 import logging
 
 from app.core.config import settings
-from app.core.database import engine, Base, get_db
+from app.core.database import engine, get_db, AsyncSessionLocal
 from app.core.deps import authenticate_access_token
 from app.core.security import verify_device_token
 from app.models.device import Device, DeviceStatus
-from app.api import auth, devices, workspaces, projects, providers, conversations, tasks, health, settings as settings_routes, intelligence, skills, skill_intelligence, registered_agents
+from app.api import auth, devices, workspaces, projects, providers, conversations, tasks, health, settings as settings_routes, intelligence, skills, skill_intelligence, registered_agents, executions
 from app.websocket.manager import connection_manager
 from app.websocket.handlers import handle_websocket_message
 
@@ -50,25 +51,82 @@ async def seed_dev_user() -> None:
         logger.info("Seeded local development user %s (DEBUG mode)", DEV_USER_EMAIL)
 
 
+def _run_dev_migrations() -> None:
+    """Apply the versioned schema in local development; create_all cannot evolve existing tables."""
+    from alembic import command
+    from alembic.config import Config
+
+    config_path = Path(__file__).resolve().parent.parent / "alembic.ini"
+    command.upgrade(Config(str(config_path)), "head")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan events."""
     settings.validate_security_settings()
     logger.info("FORGE AI Backend starting up...")
-    # Create tables if they don't exist (dev mode, never in production)
+    # Use Alembic in development too: create_all only creates missing tables and
+    # silently leaves existing tables structurally stale.
     if settings.DEBUG and not settings.is_production:
         try:
-            async with engine.begin() as conn:
-                await conn.run_sync(Base.metadata.create_all)
-        except Exception as e:
-            logger.warning(f"Database initialization warning: {e}")
+            await asyncio.to_thread(_run_dev_migrations)
+        except Exception:
+            logger.exception("Development database migration failed")
         try:
             await seed_dev_user()
         except Exception as e:
             logger.warning(f"Dev user seed warning: {e}")
+    recovery_task = asyncio.create_task(_execution_recovery_loop(), name="execution-lease-recovery")
+    litellm_warmup_task = asyncio.create_task(_warm_litellm_runtime(), name="litellm-runtime-warmup")
     yield
     logger.info("FORGE AI Backend shutting down...")
+    recovery_task.cancel()
+    litellm_warmup_task.cancel()
+    for task in (recovery_task, litellm_warmup_task):
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
     await engine.dispose()
+
+
+async def _warm_litellm_runtime() -> None:
+    """Warm LiteLLM in a worker thread so the first model request avoids cold-import latency."""
+    try:
+        from app.providers.router import litellm
+
+        await asyncio.to_thread(litellm.load)
+        logger.info("LiteLLM runtime warmed")
+    except Exception:
+        # Provider requests can still trigger the lazy load; startup remains available.
+        logger.exception("LiteLLM background warmup failed; runtime will load on first provider request")
+
+
+async def _execution_recovery_loop() -> None:
+    """Recover expired device leases and detect abandoned workflows; never replay them.
+
+    Multiple API workers may run this loop. The recovery service's conditional
+    database updates make duplicate scans safe without process-local locks.
+    """
+    from app.agents.execution_recovery import (
+        interrupt_stale_workflows,
+        recover_expired_execution_leases,
+    )
+
+    while True:
+        await asyncio.sleep(30)
+        try:
+            async with AsyncSessionLocal() as db:
+                recovered = await recover_expired_execution_leases(db, limit=100)
+                interrupted = await interrupt_stale_workflows(db, stale_after_seconds=90, limit=100)
+            if recovered:
+                logger.info("Recovered %s expired execution runtime lease(s)", len(recovered))
+            if interrupted:
+                logger.warning("Marked %s abandoned workflow(s) interrupted", len(interrupted))
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Execution lease recovery sweep failed")
 
 
 app = FastAPI(
@@ -114,6 +172,7 @@ app.include_router(providers.router, prefix="/api/providers", tags=["Providers"]
 app.include_router(conversations.router, prefix="/api/conversations", tags=["Conversations"])
 app.include_router(tasks.router, prefix="/api/tasks", tags=["Tasks"])
 app.include_router(registered_agents.router, prefix="/api/agents", tags=["Agent Control Plane"])
+app.include_router(executions.router, prefix="/api/executions", tags=["Durable Executions"])
 app.include_router(settings_routes.router, prefix="/api/settings", tags=["Settings"])
 app.include_router(intelligence.router, prefix="/api/intelligence", tags=["Intelligence"])
 app.include_router(skills.router, prefix="/api/skills", tags=["Skills"])

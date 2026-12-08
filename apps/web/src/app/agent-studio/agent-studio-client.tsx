@@ -476,11 +476,11 @@ export default function AgentStudioPage() {
 
   const canSubmitTask =
     storesLoaded &&
-    readiness.device.ready &&
     readiness.model.ready &&
     !storeError &&
     !tabProjectMissing &&
-    Boolean(tabProject || (!activeTab.conversationId && readiness.project.ready));
+    (activeTab.executionMode === "CHAT" ||
+      (readiness.device.ready && Boolean(tabProject || (!activeTab.conversationId && readiness.project.ready))));
 
   const getDefaultDraftContext = useCallback(() => {
     const current = getActiveTab(tabsStateRef.current);
@@ -814,6 +814,15 @@ export default function AgentStudioPage() {
     if (!conversationId) return;
     const snapshot = tabsStateRef.current.tabs.find((t) => t.tabId === tabId);
     if (!snapshot || snapshot.runStatus === "running") return;
+    const acknowledgeAmbiguousSideEffect = Boolean(
+      snapshot.runRecord?.recovery_assessment?.ambiguous_in_flight_tool_call
+    );
+    if (acknowledgeAmbiguousSideEffect) {
+      const confirmed = window.confirm(
+        "A tool operation was still in progress when Forge lost its workflow heartbeat. Before resuming, inspect the current workspace and verify whether that command or edit completed or is still running. Forge cannot guarantee exactly-once execution. Have you completed that inspection and want to continue with a fresh, approval-gated run?"
+      );
+      if (!confirmed) return;
+    }
 
     setTabsState((prev) =>
       updateTab(prev, tabId, (tab) => ({
@@ -825,7 +834,7 @@ export default function AgentStudioPage() {
     );
 
     try {
-      await api.resumeConversation(conversationId);
+      await api.resumeConversation(conversationId, acknowledgeAmbiguousSideEffect);
       await hydrateTab(tabId, conversationId);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Could not resume this task.";
@@ -1006,6 +1015,7 @@ export default function AgentStudioPage() {
           model_id: boundModelId,
           agent_type: agentModeToApiType(boundAgentMode),
           work_mode: boundWorkMode,
+          execution_mode: targetTab.executionMode,
         });
         convId = conv.id;
         setConversations((prev) => [conv, ...prev.filter((c) => c.id !== conv.id)]);
@@ -1028,6 +1038,7 @@ export default function AgentStudioPage() {
         work_mode: boundWorkMode,
         model_override: boundModelId,
         agent_mode: boundAgentMode,
+        execution_mode: targetTab.executionMode,
       });
 
       const got = await waitForReply(targetTabId, convId, baseline);
@@ -1326,8 +1337,27 @@ export default function AgentStudioPage() {
                 )}
               </div>
 
+              {/* Persisted per-conversation execution mode. */}
+              <div role="group" aria-label="Execution mode" className="inline-flex items-center rounded-lg border border-border bg-background/70 p-0.5">
+                {(["CHAT", "AGENT"] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    aria-pressed={activeTab.executionMode === mode}
+                    onClick={() => setTabsState((prev) =>
+                      updateTab(prev, activeTab.tabId, (tab) => ({ ...tab, executionMode: mode }))
+                    )}
+                    className={"px-3 py-1 rounded-md text-xs font-semibold transition cursor-pointer " +
+                      (activeTab.executionMode === mode ? "bg-ember/15 text-ember-hot" : "text-slate-400 hover:text-slate-200")}
+                    title={mode === "CHAT" ? "Normal assistant conversation; no repository tools or file changes" : "Engineering agent with planning, tools, approvals and verification"}
+                  >
+                    {mode === "CHAT" ? "Chat" : "Agent"}
+                  </button>
+                ))}
+              </div>
+
               {/* Per-tab Full Stack work mode selector */}
-              {isFullStackProject && (
+              {activeTab.executionMode === "AGENT" && isFullStackProject && (
                 <div
                   role="group"
                   aria-label="Project work mode"
@@ -1395,7 +1425,7 @@ export default function AgentStudioPage() {
               )}
 
               {/* Per-tab Agent Mode Segmented Control */}
-              <div
+              {activeTab.executionMode === "AGENT" && <div
                 role="group"
                 aria-label="Agent execution mode"
                 className="inline-flex items-center rounded-lg border border-border bg-background/70 p-0.5"
@@ -1423,10 +1453,10 @@ export default function AgentStudioPage() {
                     </button>
                   );
                 })}
-              </div>
+              </div>}
 
               {/* Integrated Files / Git / Terminal Tools Panel Toggle */}
-              <button
+              {activeTab.executionMode === "AGENT" && <button
                 type="button"
                 onClick={() => setToolsOpen((v) => !v)}
                 aria-pressed={toolsOpen}
@@ -1439,7 +1469,7 @@ export default function AgentStudioPage() {
               >
                 <PanelRight className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">Tools</span>
-              </button>
+              </button>}
             </div>
           </div>
 
@@ -1712,7 +1742,11 @@ export default function AgentStudioPage() {
                       {activeTab.runRecord?.resume_available && (
                         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/25 bg-amber-500/5 px-3 py-2.5">
                           <p className="text-xs leading-5 text-amber-100">
-                            This run needs a safe resume. Forge will inspect the current files and ask again before edits or commands.
+                            {activeTab.runRecord.recovery_assessment?.ambiguous_in_flight_tool_call
+                              ? "A tool operation may have partially completed. Inspect the workspace and check for commands still running before resuming. Forge will start a fresh run and require approval before changes."
+                              : activeTab.runRecord.recovery_assessment?.resume_safety === "CHECKPOINT_INSPECTION_REQUIRED"
+                                ? "A pre-write Git checkpoint was recorded. Inspect the current files and Git diff against that checkpoint before resuming. New writes and commands require approval."
+                                : "This run stopped unexpectedly. Forge will inspect the current files and saved activity, then ask again before edits or commands."}
                           </p>
                           <Button
                             type="button"

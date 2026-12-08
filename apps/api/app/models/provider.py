@@ -27,6 +27,7 @@ class ProviderType(str, enum.Enum):
     CEREBRAS = "CEREBRAS"
     GITHUB = "GITHUB"
     SAMBANOVA = "SAMBANOVA"
+    DAHL = "DAHL"
     CUSTOM = "CUSTOM"
 
 

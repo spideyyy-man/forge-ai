@@ -45,6 +45,16 @@ export interface PendingApprovalRecord {
   proposal: Record<string, any>;
 }
 
+export interface RunRecoveryAssessment {
+  execution_id: string;
+  execution_status: string;
+  resume_safety?: string | null;
+  ambiguous_in_flight_tool_call: boolean;
+  last_checkpoint_id?: string | null;
+  interrupted_at?: string | null;
+  workflow_phase?: string | null;
+}
+
 export interface RunRecord {
   conversation_id?: string;
   status: RunStatus;
@@ -59,6 +69,7 @@ export interface RunRecord {
   completed_at?: string | null;
   pending_approval?: PendingApprovalRecord | null;
   checkpoint_id?: string | null;
+  recovery_assessment?: RunRecoveryAssessment | null;
 }
 
 export interface SymbolHit {
@@ -193,6 +204,7 @@ export interface Conversation {
   model_id?: string | null;
   agent_type?: string | null;
   work_mode?: "fullstack" | "frontend" | "backend" | null;
+  execution_mode?: "CHAT" | "AGENT";
   status: string;
   created_at: string;
   updated_at?: string | null;

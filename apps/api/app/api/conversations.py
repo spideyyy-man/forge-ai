@@ -4,7 +4,7 @@ import logging
 import os
 import json
 import subprocess
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -12,14 +12,14 @@ from uuid import UUID
 
 from app.core.database import get_db, AsyncSessionLocal
 from app.core.deps import get_current_user
-from app.core.project_settings import VALID_WORK_MODES, build_project_task_context
-from app.skills.runtime import load_project_skills
+from app.core.project_settings import VALID_WORK_MODES
+from app.agents.context_engine import prepare_agent_context
 from app.models.user import User
 from app.models.device import Device
 from app.models.conversation import Conversation, Message, MessageRole
 from app.models.project import Project
 from app.models.workspace import Workspace
-from app.schemas.conversation import ConversationCreate, ConversationResponse, MessageCreate, MessageResponse
+from app.schemas.conversation import ConversationCreate, ConversationResponse, ConversationResumeRequest, MessageCreate, MessageResponse
 from app.agents.workflow import engineering_graph
 from app.websocket.manager import connection_manager
 
@@ -102,7 +102,23 @@ def _extract_agent_mode(agent_type: str | None) -> str:
 def _to_conversation_response(conv: Conversation) -> ConversationResponse:
     resp = ConversationResponse.model_validate(conv)
     resp.work_mode = _extract_work_mode(conv.agent_type)  # type: ignore[assignment]
+    resp.execution_mode = (getattr(conv, "execution_mode", "AGENT") or "AGENT").upper()
     return resp
+
+
+async def _workflow_heartbeat_loop(execution_id: str) -> None:
+    """Keep durable supervision fresh while the in-process LangGraph task is alive."""
+    from app.agents.run_store import touch_workflow_heartbeat
+    while True:
+        await asyncio.sleep(15)
+        try:
+            alive = await touch_workflow_heartbeat(execution_id)
+            if not alive:
+                return
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Workflow heartbeat failed for execution %s", execution_id)
 
 
 async def run_agent_workflow(
@@ -114,6 +130,7 @@ async def run_agent_workflow(
     resume_mode: bool = False,
     work_mode: str = None,
     agent_mode: str = None,
+    prestarted_execution_id: str | None = None,
 ):
     """Background task to run LangGraph cycle and stream back to database and client."""
     import uuid as _uuid
@@ -179,47 +196,21 @@ async def run_agent_workflow(
                     "content": err_text,
                 })
                 from app.agents import run_store
-                await run_store.start_run(conversation_id, user_id, prompt)
-                await run_store.finish_run(conversation_id, status="FAILED", error=err_text)
+                failed_execution_id = prestarted_execution_id or await run_store.start_run(conversation_id, user_id, prompt)
+                await run_store.finish_run(
+                    conversation_id, status="FAILED", error=err_text, execution_id=failed_execution_id
+                )
                 connection_manager.finish_active_run(str(conversation_id))
                 return
             else:
                 workspace_path = project.root_path
 
+        # User-scoped settings are read once; Context Engine adapters enforce scope
+        # and produce a content-free provenance manifest for the execution state.
         project_memory = ""
-        project_instructions = ""
-        skill_instructions = ""
-        active_skills = []
-        verification_commands = []
-        project_root = workspace_path
+        project_root = project.root_path if project is not None else workspace_path
         user_row = (await db.execute(select(User).where(User.id == user_uuid))).scalar_one_or_none()
         user_settings = user_row.settings if user_row and isinstance(user_row.settings, dict) else {}
-        skill_preferences = user_settings.get("skill_preferences") if isinstance(user_settings.get("skill_preferences"), dict) else {}
-        global_skill_ids = skill_preferences.get("enabled_skill_ids", []) if isinstance(skill_preferences.get("enabled_skill_ids"), list) else []
-        reviewed_skill_records = skill_preferences.get("reviewed", {}) if isinstance(skill_preferences.get("reviewed"), dict) else {}
-        rejected_skill_ids = [skill_id for skill_id, record in reviewed_skill_records.items() if isinstance(record, dict) and record.get("decision") == "rejected"]
-        if project is not None:
-            project_root = project.root_path
-            ctx = build_project_task_context(
-                project_name=project.name,
-                project_root=project.root_path,
-                raw_settings=project.settings if isinstance(project.settings, dict) else {},
-                requested_work_mode=work_mode,
-            )
-            workspace_path = ctx["workspace_path"]
-            project_instructions = ctx["project_instructions"]
-            project_memory = ctx["project_memory"]
-            verification_commands = ctx.get("verification_commands") or []
-            skill_context = load_project_skills(
-                project.settings if isinstance(project.settings, dict) else {},
-                prompt,
-                project.root_path,
-                user_id=str(user_uuid),
-                global_enabled_ids=global_skill_ids,
-                blocked_skill_ids=rejected_skill_ids,
-            )
-            skill_instructions = skill_context["instructions"]
-            active_skills = skill_context["skill_ids"]
 
         # Resolve authoritative agent_mode from DB conversation if not passed explicitly.
         effective_agent_mode = agent_mode
@@ -320,13 +311,32 @@ async def run_agent_workflow(
         except Exception as e:
             logger.warning("Model discovery failed: %s", e)
 
-        # Build a snapshot of the active workspace so the agent reasons about real code.
-        repo_context = ""
-        try:
-            from app.agents.context import build_repo_context
-            repo_context = await asyncio.to_thread(build_repo_context, workspace_path)
-        except Exception as e:
-            logger.warning("Could not build repo context: %s", e)
+        # One shared service now prepares the project, skills, repository and
+        # conversation sources. Existing workflow fields remain populated for parity.
+        context_bundle = await prepare_agent_context(
+            db=db,
+            conversation_id=conv_uuid,
+            user_id=str(user_uuid),
+            prompt=prompt,
+            project=project,
+            workspace_path=workspace_path,
+            project_memory_extra=project_memory,
+            user_settings=user_settings,
+            requested_work_mode=work_mode,
+            model_candidates=model_candidates,
+            model_id=model_id,
+            local_only=local_only,
+            configured_keys=configured_keys,
+        )
+        prompt = context_bundle.prompt
+        workspace_path = context_bundle.workspace_path
+        project_instructions = context_bundle.project_instructions
+        project_memory = context_bundle.project_memory
+        skill_instructions = context_bundle.skill_instructions
+        active_skills = context_bundle.active_skills
+        verification_commands = context_bundle.verification_commands
+        repo_context = context_bundle.repo_context
+        conversation_summarizer = context_bundle.compact_after_response
 
         # Initial state
         if resume_mode:
@@ -339,6 +349,7 @@ async def run_agent_workflow(
 
         initial_state = {
             "task_id": str(conversation_id),
+            "execution_id": None,
             "user_id": str(user_id),
             "device_id": device_id,
             "workspace_path": workspace_path,
@@ -350,6 +361,7 @@ async def run_agent_workflow(
             "approval_policy": approval_policy,
             "verification_commands": verification_commands,
             "repo_context": repo_context,
+            "context_manifest": context_bundle.manifest(),
             "project_memory": project_memory,
             "project_instructions": project_instructions,
             "skill_instructions": skill_instructions,
@@ -382,23 +394,69 @@ async def run_agent_workflow(
         connection_manager.register_active_run(str(conversation_id), str(user_id))
         connection_manager.get_cancel_event(str(conversation_id), user_id=str(user_id))
 
-        # Persist the run so its status + activity stream survive a page refresh.
+        # A resume request may pre-create its execution before returning HTTP 202.
+        # Reuse it here instead of creating a second generation for the same worker.
         from app.agents import run_store
-        await run_store.start_run(conversation_id, user_id, prompt)
+        execution_id = prestarted_execution_id
+        if not execution_id:
+            # This outer session has only performed setup reads so far. End that
+            # transaction before start_run opens its own session; SQLite in-memory
+            # deployments may share one connection across sessions.
+            await db.commit()
+            execution_id = await run_store.start_run(conversation_id, user_id, prompt)
+        if not execution_id:
+            logger.error("Could not create durable execution identity for conversation %s", conversation_id)
+            await connection_manager.send_to_user(str(user_id), {
+                "type": "agent_event", "event_type": "error",
+                "conversation_id": str(conversation_id),
+                "content": "Forge could not establish an active durable execution record. No agent actions were started; please retry.",
+            })
+            connection_manager.clear_cancel(str(conversation_id))
+            connection_manager.finish_active_run(str(conversation_id))
+            return
+        if not await run_store.is_execution_active(execution_id):
+            logger.error("Execution %s for conversation %s was not active after creation", execution_id, conversation_id)
+            await connection_manager.send_to_user(str(user_id), {
+                "type": "agent_event", "event_type": "error",
+                "conversation_id": str(conversation_id),
+                "content": "Forge could not establish an active durable execution record. No agent actions were started; please retry.",
+            })
+            connection_manager.clear_cancel(str(conversation_id))
+            connection_manager.finish_active_run(str(conversation_id))
+            return
+        initial_state["execution_id"] = str(execution_id)
+        if device_id:
+            try:
+                assigned = await run_store.assign_to_device(execution_id, user_id, device_id)
+            except Exception as exc:
+                # Lease metadata is an availability enhancement, not a reason to
+                # abort an otherwise valid server-side workflow.
+                logger.warning("Could not lease execution %s to device %s: %s", execution_id, device_id, exc)
+                assigned = False
+            if not assigned:
+                logger.info(
+                    "Execution %s will run without a device lease; runtime %s was unavailable",
+                    execution_id,
+                    device_id,
+                )
         if active_skills:
             skill_sources = {item["skill_id"]: item["source"] for item in __import__("app.skills.runtime", fromlist=["discover_skills"]).discover_skills(project_root, str(user_uuid))}
             await run_store.append_event(conversation_id, {
                 "event_type": "skills_activated",
                 "skill_ids": active_skills,
                 "sources": [skill_sources.get(skill_id, "unknown") for skill_id in active_skills],
-            })
+            }, execution_id=execution_id)
         ledger_project = project_name or (
             os.path.basename(os.path.normpath(workspace_path)) if workspace_path else ""
         ) or "Forge AI"
         ledger_task_id = await asyncio.to_thread(
             _report_agent_lifecycle, "start", ledger_project, "", "Forge AI run started"
         )
-        # Run state graph
+        # Run state graph with a durable worker heartbeat. This is supervision only;
+        # graph state and decrypted provider credentials are deliberately not persisted.
+        heartbeat_task = asyncio.create_task(
+            _workflow_heartbeat_loop(execution_id), name=f"workflow-heartbeat-{execution_id}"
+        ) if execution_id else None
         try:
             final_state = await engineering_graph.ainvoke(initial_state)
 
@@ -459,6 +517,24 @@ async def run_agent_workflow(
                 run_facts.append("Model: " + model_fact)
             reply_text += "\n\n---\nForge run record\n" + "\n".join(f"- {fact}" for fact in run_facts)
 
+            finalized = await run_store.finish_run(
+                conversation_id,
+                status=(
+                    final_state.get("status")
+                    if final_state.get("status") in {"COMPLETED", "CANCELLED", "FAILED"}
+                    else "FAILED"
+                ),
+                final_text=reply_text,
+                modified_files=final_state.get("modified_files", []),
+                executed_commands=final_state.get("executed_commands", []),
+                verification_passed=final_state.get("verification_passed"),
+                error=verification_error,
+                execution_id=execution_id,
+            )
+            if not finalized:
+                logger.info("Discarding completion from superseded execution generation %s", execution_id)
+                return
+
             assistant_msg = Message(
                 conversation_id=conv_uuid,
                 role=MessageRole.ASSISTANT,
@@ -488,20 +564,22 @@ async def run_agent_workflow(
                 "error": final_state.get("error"),
             })
 
-            # Persist the finished run for refresh replay.
-            await run_store.finish_run(
-                conversation_id,
-                status=(
-                    final_state.get("status")
-                    if final_state.get("status") in {"COMPLETED", "CANCELLED", "FAILED"}
-                    else "FAILED"
-                ),
-                final_text=reply_text,
-                modified_files=final_state.get("modified_files", []),
-                executed_commands=final_state.get("executed_commands", []),
-                verification_passed=final_state.get("verification_passed"),
-                error=verification_error,
-            )
+            # Background memory maintenance runs after the user has received the
+            # completed response. It prepares the next turn without delaying tokens
+            # or the final completion event.
+            if conversation_summarizer is not None:
+                try:
+                    memory_result = await conversation_summarizer()
+                    if memory_result.get("compacted"):
+                        logger.info(
+                            "Background-compacted conversation %s: %s messages covered",
+                            conversation_id,
+                            memory_result.get("covered_message_count"),
+                        )
+                except Exception:
+                    logger.exception("Background conversation compaction failed for %s", conversation_id)
+                    await db.rollback()
+
             if ledger_task_id:
                 lifecycle_action = "done" if final_state.get("status") == "COMPLETED" else "blocked"
                 await asyncio.to_thread(
@@ -512,6 +590,12 @@ async def run_agent_workflow(
                     f"Run {str(final_state.get('status') or 'finished').lower()}; verification={verification_status or 'unreported'}",
                 )
         except Exception as e:
+            finalized = await run_store.finish_run(
+                conversation_id, status="FAILED", error=str(e), execution_id=execution_id
+            )
+            if not finalized:
+                logger.info("Discarding error from superseded execution generation %s", execution_id)
+                return
             err_msg = Message(
                 conversation_id=conv_uuid,
                 role=MessageRole.SYSTEM,
@@ -527,13 +611,18 @@ async def run_agent_workflow(
                 "conversation_id": str(conversation_id),
                 "content": f"Engineering agent error: {str(e)}",
             })
-            await run_store.finish_run(conversation_id, status="FAILED", error=str(e))
             if ledger_task_id:
                 await asyncio.to_thread(
                     _report_agent_lifecycle, "blocked", ledger_project, ledger_task_id,
                     f"Run failed: {type(e).__name__}",
                 )
         finally:
+            if heartbeat_task is not None:
+                heartbeat_task.cancel()
+                try:
+                    await heartbeat_task
+                except asyncio.CancelledError:
+                    pass
             connection_manager.clear_cancel(str(conversation_id))
             connection_manager.finish_active_run(str(conversation_id))
 
@@ -559,6 +648,7 @@ async def create_conversation(
         title=data.title or "New Conversation",
         model_id=data.model_id,
         agent_type=_encode_agent_type(data.agent_type, data.work_mode),
+        execution_mode=data.execution_mode,
     )
     db.add(conversation)
     await db.commit()
@@ -656,7 +746,25 @@ async def get_conversation_run(
     if run is None:
         return {"status": None, "events": [], "modified_files": [], "executed_commands": [],
                 "verification_passed": None, "error": None, "final_text": None,
-                "pending_approval": pending_approval}
+                "pending_approval": pending_approval, "recovery_assessment": None}
+    from app.models.execution import AgentExecution
+    latest_execution = (await db.execute(
+        select(AgentExecution).where(
+            AgentExecution.conversation_id == conversation_id,
+            AgentExecution.user_id == current_user.id,
+        ).order_by(AgentExecution.started_at.desc(), AgentExecution.created_at.desc()).limit(1)
+    )).scalar_one_or_none()
+    recovery_assessment = None
+    if latest_execution is not None:
+        recovery_assessment = {
+            "execution_id": str(latest_execution.id),
+            "execution_status": latest_execution.status.value,
+            "resume_safety": latest_execution.resume_safety,
+            "ambiguous_in_flight_tool_call": bool(latest_execution.in_flight_tool_call_id),
+            "last_checkpoint_id": latest_execution.last_checkpoint_id,
+            "interrupted_at": latest_execution.workflow_interrupted_at.isoformat() if latest_execution.workflow_interrupted_at else None,
+            "workflow_phase": latest_execution.workflow_phase,
+        }
     run_status = getattr(run.status, "value", run.status)
     is_live = connection_manager.is_run_active(str(conversation_id))
     resume_available = run_status in {"FAILED", "CANCELLED"} or (
@@ -683,6 +791,47 @@ async def get_conversation_run(
         "completed_at": run.completed_at.isoformat() if run.completed_at else None,
         "pending_approval": pending_approval,
         "checkpoint_id": checkpoint_id,
+        "recovery_assessment": recovery_assessment,
+    }
+
+
+@router.get("/{conversation_id}/run/events")
+async def get_conversation_run_events(
+    conversation_id: UUID,
+    after_sequence: int = 0,
+    limit: int = 100,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Page the durable event ledger after a reconnect without replaying old events."""
+    conv = await db.execute(
+        select(Conversation.id).where(
+            Conversation.id == conversation_id,
+            Conversation.user_id == current_user.id,
+        )
+    )
+    if conv.scalar_one_or_none() is None:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    if after_sequence < 0:
+        raise HTTPException(status_code=422, detail="after_sequence must be non-negative")
+    if limit < 1 or limit > 500:
+        raise HTTPException(status_code=422, detail="limit must be between 1 and 500")
+
+    from app.agents.run_store import list_execution_events
+    events = await list_execution_events(
+        conversation_id,
+        current_user.id,
+        after_sequence=after_sequence,
+        limit=limit + 1,
+    )
+    has_more = len(events) > limit
+    events = events[:limit]
+    next_cursor = events[-1]["sequence"] if events else after_sequence
+    return {
+        "conversation_id": str(conversation_id),
+        "events": events,
+        "next_after_sequence": next_cursor,
+        "has_more": has_more,
     }
 
 
@@ -717,6 +866,9 @@ async def create_message(
             detail="A task is already running in this conversation. Wait for it to finish or stop it before sending another message.",
         )
 
+    if data.execution_mode is not None:
+        conversation.execution_mode = data.execution_mode
+    effective_execution_mode = (getattr(conversation, "execution_mode", "AGENT") or "AGENT").upper()
     effective_work_mode = data.work_mode or _extract_work_mode(conversation.agent_type)
     if data.agent_mode:
         base_type = "planner" if data.agent_mode == "plan_only" else "reviewer" if data.agent_mode == "review" else "engineer"
@@ -738,20 +890,31 @@ async def create_message(
     await db.commit()
     await db.refresh(message)
 
-    # Dispatch agent graph in background if message is from user
+    # Dispatch by the persisted execution mode. CHAT never enters the engineering graph.
     if role_enum == MessageRole.USER:
         connection_manager.register_active_run(str(conversation_id), str(current_user.id))
-        background_tasks.add_task(
-            run_agent_workflow,
-            str(conversation_id),
-            str(current_user.id),
-            data.content,
-            str(conversation.project_id) if conversation.project_id else None,
-            effective_model_id,
-            False,
-            effective_work_mode,
-            effective_agent_mode,
-        )
+        if effective_execution_mode == "CHAT":
+            from app.agents.chat_execution import run_chat_completion
+            background_tasks.add_task(
+                run_chat_completion,
+                str(conversation_id),
+                str(current_user.id),
+                data.content,
+                str(conversation.project_id) if conversation.project_id else None,
+                effective_model_id,
+            )
+        else:
+            background_tasks.add_task(
+                run_agent_workflow,
+                str(conversation_id),
+                str(current_user.id),
+                data.content,
+                str(conversation.project_id) if conversation.project_id else None,
+                effective_model_id,
+                False,
+                effective_work_mode,
+                effective_agent_mode,
+            )
 
     return message
 
@@ -760,6 +923,7 @@ async def create_message(
 async def resume_interrupted_conversation(
     conversation_id: UUID,
     background_tasks: BackgroundTasks,
+    data: ConversationResumeRequest | None = None,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -777,8 +941,41 @@ async def resume_interrupted_conversation(
     if run is None:
         raise HTTPException(status_code=409, detail="There is no saved run to resume")
     run_status = getattr(run.status, "value", run.status)
+    from app.models.execution import AgentExecution, ExecutionStatus
+    latest_execution = (await db.execute(
+        select(AgentExecution).where(
+            AgentExecution.conversation_id == conversation_id,
+            AgentExecution.user_id == current_user.id,
+        ).order_by(AgentExecution.started_at.desc()).limit(1)
+    )).scalar_one_or_none()
+    if latest_execution and latest_execution.status == ExecutionStatus.RUNNING:
+        heartbeat = latest_execution.workflow_heartbeat_at
+        if heartbeat is not None:
+            if heartbeat.tzinfo is None:
+                heartbeat = heartbeat.replace(tzinfo=timezone.utc)
+            if (datetime.now(timezone.utc) - heartbeat).total_seconds() < 90:
+                raise HTTPException(status_code=409, detail="The workflow worker is still alive. Wait for it to finish or be marked interrupted.")
+        from app.agents.execution_recovery import interrupt_stale_workflows
+        interrupted = await interrupt_stale_workflows(
+            db, stale_after_seconds=90, limit=1,
+            execution_id=latest_execution.id, user_id=current_user.id,
+        )
+        if not interrupted:
+            raise HTTPException(status_code=409, detail="The workflow could not be safely claimed for recovery. Refresh and try again.")
+        run = await get_run(conversation_id)
+        run_status = getattr(run.status, "value", run.status) if run else None
     if run_status == "RUNNING" and not _run_is_stale(run):
         raise HTTPException(status_code=409, detail="This task is still active. Wait for it to finish before resuming.")
+    if latest_execution and latest_execution.in_flight_tool_call_id and not (
+        data and data.acknowledge_ambiguous_side_effect
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "A tool operation may have partially completed. Inspect the current workspace "
+                "and explicitly acknowledge this ambiguity before resuming."
+            ),
+        )
     if run_status not in {"RUNNING", "FAILED", "CANCELLED"}:
         raise HTTPException(status_code=409, detail="Only interrupted or failed tasks can be resumed.")
 
@@ -799,13 +996,26 @@ async def resume_interrupted_conversation(
     resume_message = Message(
         conversation_id=conversation_id,
         role=MessageRole.USER,
-        content="Resume the interrupted task from its current project state. Forge will inspect previous work and ask for approval before changes.",
+        content=(
+            "Resume the interrupted task from its current project state. Forge will inspect previous work and ask for approval before changes."
+            + (
+                " I have inspected the workspace and acknowledge that the previous in-flight operation may have partially completed; verify its effects before repeating it."
+                if data and data.acknowledge_ambiguous_side_effect else ""
+            )
+        ),
     )
+    # Release this request's read transaction before start_run uses its own session.
+    await db.commit()
+    # The partial unique index on RUNNING generations is the cross-process claim:
+    # concurrent Resume clicks cannot launch two workers for one conversation.
+    prestarted_execution_id = await start_run(conversation_id, current_user.id, resume_prompt)
+    if prestarted_execution_id is None:
+        raise HTTPException(status_code=409, detail="Another worker already claimed this task for resume. Refresh the conversation.")
     db.add(resume_message)
     await db.commit()
 
-    # Set RUNNING before returning so refreshes do not offer a duplicate resume.
-    await start_run(conversation_id, current_user.id, resume_prompt)
+    # Create the execution before returning so refreshes do not offer a duplicate resume.
+    # The background worker receives this ID and must not create a second generation.
     background_tasks.add_task(
         run_agent_workflow,
         str(conversation_id),
@@ -815,6 +1025,7 @@ async def resume_interrupted_conversation(
         conversation.model_id,
         True,
         _extract_work_mode(conversation.agent_type),
+        prestarted_execution_id=prestarted_execution_id,
     )
     return {"status": "RUNNING", "conversation_id": str(conversation_id)}
 

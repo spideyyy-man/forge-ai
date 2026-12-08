@@ -413,6 +413,7 @@ class ApiClient {
     model_id?: string;
     agent_type?: string;
     work_mode?: "fullstack" | "frontend" | "backend";
+    execution_mode?: "CHAT" | "AGENT";
   }): Promise<Conversation> {
     return this.request("/conversations/", {
       method: "POST",
@@ -428,8 +429,14 @@ class ApiClient {
     return this.request(`/conversations/${conversationId}/run`);
   }
 
-  async resumeConversation(conversationId: string): Promise<{ status: string; conversation_id: string }> {
-    return this.request(`/conversations/${conversationId}/resume`, { method: "POST" });
+  async resumeConversation(
+    conversationId: string,
+    acknowledgeAmbiguousSideEffect = false,
+  ): Promise<{ status: string; conversation_id: string }> {
+    return this.request(`/conversations/${conversationId}/resume`, {
+      method: "POST",
+      body: JSON.stringify({ acknowledge_ambiguous_side_effect: acknowledgeAmbiguousSideEffect }),
+    });
   }
 
   // Code intelligence
@@ -465,6 +472,7 @@ class ApiClient {
       work_mode?: "fullstack" | "frontend" | "backend";
       model_override?: string;
       agent_mode?: "autonomous" | "review" | "plan_only";
+      execution_mode?: "CHAT" | "AGENT";
     }
   ): Promise<Message> {
     return this.request(`/conversations/${conversationId}/messages`, {

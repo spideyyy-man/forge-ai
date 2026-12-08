@@ -11,6 +11,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import app.api.conversations as conv_mod
+import app.agents.run_store as run_store_mod
 import app.main as main_mod
 from app.core.database import Base, get_db
 from app.models.project import Project
@@ -28,6 +29,7 @@ async def fullstack_env(monkeypatch):
             yield session
 
     monkeypatch.setattr(conv_mod, "AsyncSessionLocal", session_factory)
+    monkeypatch.setattr(run_store_mod, "AsyncSessionLocal", session_factory)
     main_mod.app.dependency_overrides[get_db] = _override_get_db
     try:
         transport = ASGITransport(app=main_mod.app)
@@ -339,3 +341,62 @@ async def test_legacy_full_stack_settings_remain_compatible(fullstack_env, tmp_p
     assert patched["settings"]["fullstack"]["backend"]["role_instructions"] == "Legacy BE prompt"
     assert patched["settings"]["instructions"] == "New project note"
     assert "Legacy shared contract: /v1/orders" in patched["settings"]["memory"]["architecture_decisions"]
+
+
+@pytest.mark.asyncio
+async def test_agent_receives_task_ranked_repository_evidence(fullstack_env, tmp_path):
+    client, _ = fullstack_env
+    payments = tmp_path / "src" / "payments"
+    marketing = tmp_path / "src" / "marketing"
+    payments.mkdir(parents=True)
+    marketing.mkdir(parents=True)
+    (payments / "refund_service.py").write_text(
+        "def validate_refund(payment_id):\n"
+        "    return payment_id is not None\n"
+        "\ndef process_refund(payment_id):\n"
+        "    if validate_refund(payment_id):\n"
+        "        return issue_refund(payment_id)\n",
+        encoding="utf-8",
+    )
+    (marketing / "analytics.py").write_text(
+        "def build_marketing_dashboard():\n"
+        "    return render_campaign_charts()\n",
+        encoding="utf-8",
+    )
+
+    headers = await _register_and_login(client, "repo-retrieval@example.com", "repo_retrieval_user")
+    device = (await client.post(
+        "/api/devices/register", headers=headers, json={"name": "RetrievalBox"},
+    )).json()
+    workspace = (await client.post(
+        "/api/workspaces/", headers=headers,
+        json={"device_id": device["id"], "name": "retrieval-root", "root_path": str(tmp_path)},
+    )).json()
+    project = (await client.post(
+        "/api/projects/", headers=headers,
+        json={"workspace_id": workspace["id"], "name": "RepoRetrieval", "root_path": str(tmp_path)},
+    )).json()
+
+    captured = []
+
+    async def fake_ainvoke(initial_state):
+        captured.append(initial_state)
+        return {"messages": [], "final_text": "ok"}
+
+    with patch.object(conv_mod.engineering_graph, "ainvoke", new=AsyncMock(side_effect=fake_ainvoke)):
+        conversation = (await client.post(
+            "/api/conversations/", headers=headers,
+            json={"title": "Task-aware retrieval", "project_id": project["id"]},
+        )).json()
+        response = await client.post(
+            f"/api/conversations/{conversation['id']}/messages",
+            headers=headers,
+            json={"content": "Fix the payment refund validation flow", "role": "user"},
+        )
+        assert response.status_code == 201
+
+    assert len(captured) == 1
+    evidence = captured[0]["repo_context"]
+    assert "src/payments/refund_service.py" in evidence
+    assert "validate_refund" in evidence
+    assert "src/marketing/analytics.py (relevance=" not in evidence

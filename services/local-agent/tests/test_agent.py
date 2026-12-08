@@ -12,6 +12,68 @@ from app.filesystem.operations import FileSystemOperations
 from app.diagnostics.collector import DiagnosticCollector
 from app.terminal.process_manager import ProcessManager
 from app.terminal.executor import CommandExecutor
+from app.main import ForgeAgent
+
+
+class FakeWebSocketClient:
+    def __init__(self):
+        self.messages = []
+
+    async def send(self, message):
+        self.messages.append(message)
+
+
+@pytest.mark.asyncio
+async def test_versioned_execution_assignment_is_accepted_and_lease_can_be_revoked():
+    agent = ForgeAgent.__new__(ForgeAgent)
+    agent.ws_client = FakeWebSocketClient()
+    agent._active_execution_leases = {}
+    agent._lease_heartbeat_tasks = {}
+
+    execution_id = "7a9a5e0e-7bce-48f7-ae76-5ef7e0e4cc10"
+    await agent._handle_execution_assignment({
+        "type": "execution_assignment",
+        "protocol_version": 1,
+        "message_id": "server-message-1",
+        "assignment_message_id": "assignment-1",
+        "execution_id": execution_id,
+        "lease_token": "opaque-one-time-lease-token-0123456789",
+        "lease_seconds": 90,
+    })
+
+    assert execution_id in agent._active_execution_leases
+    accepted = agent.ws_client.messages[-1]
+    assert accepted["type"] == "execution_accepted"
+    assert accepted["protocol_version"] == 1
+    assert accepted["execution_id"] == execution_id
+
+    await agent._handle_execution_lease_status({
+        "protocol_version": 1,
+        "execution_id": execution_id,
+        "active": False,
+        "reason": "lease_expired_or_revoked",
+    })
+    assert execution_id not in agent._active_execution_leases
+    assert execution_id not in agent._lease_heartbeat_tasks
+
+
+@pytest.mark.asyncio
+async def test_execution_assignment_rejects_unsupported_protocol():
+    agent = ForgeAgent.__new__(ForgeAgent)
+    agent.ws_client = FakeWebSocketClient()
+    agent._active_execution_leases = {}
+    agent._lease_heartbeat_tasks = {}
+
+    await agent._handle_execution_assignment({
+        "type": "execution_assignment",
+        "protocol_version": 999,
+        "execution_id": "invalid",
+        "lease_token": "token",
+        "message_id": "message",
+        "assignment_message_id": "assignment",
+    })
+    assert agent._active_execution_leases == {}
+    assert agent.ws_client.messages[-1]["type"] == "execution_protocol_error"
 
 
 @pytest.mark.asyncio
@@ -95,3 +157,22 @@ async def test_process_manager():
     proc_list = await pm.list_processes()
     assert proc_list["success"] is True
     assert len(proc_list["processes"]) > 0
+
+
+@pytest.mark.asyncio
+async def test_execution_assignment_rejects_invalid_execution_id():
+    agent = ForgeAgent.__new__(ForgeAgent)
+    agent.ws_client = FakeWebSocketClient()
+    agent._active_execution_leases = {}
+    agent._lease_heartbeat_tasks = {}
+
+    await agent._handle_execution_assignment({
+        "type": "execution_assignment",
+        "protocol_version": 1,
+        "execution_id": "not-a-uuid",
+        "lease_token": "x" * 40,
+        "message_id": "message-1",
+        "assignment_message_id": "assignment-1",
+    })
+    assert agent._active_execution_leases == {}
+    assert agent.ws_client.messages[-1]["reason"] == "invalid_execution_id"

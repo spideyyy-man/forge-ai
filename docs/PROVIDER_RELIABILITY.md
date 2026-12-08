@@ -1,0 +1,45 @@
+# Provider Reliability Manager
+
+Forge routes model requests through a bounded provider reliability layer in `app/providers/reliability.py` and `app/providers/router.py`.
+
+## Failure classification
+
+| Failure | Retryable | Behaviour |
+|---|---:|---|
+| 400 | No | Invalid request; surface error |
+| 401 / 403 | No | Authentication/authorization failure |
+| 402 | No | Insufficient allocated credits |
+| 404 | No | Model or endpoint not found |
+| 429 | Yes | Bounded retry; respect `Retry-After` |
+| 408 / 5xx | Yes | Bounded retry with exponential backoff and jitter |
+| Timeout / transient transport | Yes | Bounded retry |
+| Unknown | No | Fail closed; do not retry blindly |
+
+## Retry policy
+
+- Maximum three request-establishment attempts per model/key.
+- Exponential backoff with jitter; delay is capped at eight seconds.
+- A valid `Retry-After` value (seconds or HTTP date) is respected, subject to the same cap.
+- Cancellation is not caught as a provider error and propagates immediately.
+- Streaming retries only cover request establishment. Once stream consumption begins, Forge does not restart the stream because doing so could duplicate already-emitted text or tool-call fragments.
+- Tool execution is outside the retry wrapper. A model response that has already triggered a tool side effect must never be replayed as though it were an idempotent provider request.
+
+## Strict model pinning
+
+Both `execute_completion` and `stream_completion` accept `strict_model=True` alongside `preferred_model`.
+
+When enabled, Forge resolves exactly that model and limits the attempt list to that one model. If it cannot resolve the requested model, it fails before contacting a provider. If the pinned model fails, Forge returns failure rather than silently substituting another model.
+
+When `strict_model=False` (the default), the existing candidate fallback behaviour remains unchanged for backward compatibility.
+
+## Runtime loading
+
+The router uses a lazy LiteLLM facade so importing Forge does not synchronously load LiteLLM's large model catalog. The FastAPI lifespan warms LiteLLM in a worker thread; this keeps the event loop responsive and avoids making the first provider request pay the cold-import cost. If warmup fails, the first real provider request can still load the runtime.
+
+## Health observations
+
+`provider_health` tracks process-local observations per provider/model: latest healthy state, success/failure timestamps, last failure category, and last latency. This is diagnostic telemetry, not a durable circuit breaker or an availability guarantee. It resets when the API process restarts.
+
+## Verification boundary
+
+The unit tests use synthetic provider exceptions and mocked LiteLLM calls. They do not consume paid tokens or require a live provider API key. A real provider smoke test remains necessary before relying on a provider's actual concurrency, error payloads, or Retry-After semantics.

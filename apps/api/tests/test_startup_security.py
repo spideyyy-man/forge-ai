@@ -74,6 +74,10 @@ async def test_seed_dev_user_never_logs_plaintext_password(caplog, monkeypatch):
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     monkeypatch.setattr(db_mod, "AsyncSessionLocal", session_factory)
 
+    # Other tests may adjust named logger configuration; keep this assertion isolated.
+    monkeypatch.setattr(main_mod.logger, "disabled", False)
+    monkeypatch.setattr(main_mod.logger, "propagate", True)
+    monkeypatch.setattr(logging.root.manager, "disable", logging.NOTSET)
     with caplog.at_level(logging.DEBUG, logger=main_mod.__name__):
         await main_mod.seed_dev_user()
 
