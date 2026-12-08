@@ -69,6 +69,15 @@ class Device(BaseModel):
         DateTime(timezone=True),
         nullable=True,
     )
+    pairing_failed_attempts: Mapped[int] = mapped_column(
+        default=0,
+        server_default="0",
+        nullable=False,
+    )
+    pairing_locked_until: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
     last_seen_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True),
         nullable=True,

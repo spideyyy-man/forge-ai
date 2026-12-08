@@ -219,12 +219,17 @@ class CommandPolicy:
             if re.search(pattern, cmd_stripped, re.IGNORECASE):
                 return PolicyCheckResult(False, f"Command matched blocklist pattern: {pattern}")
 
-        # Check explicit allowlist
+        # CRITICAL commands are a non-overridable safety floor. An allowlist
+        # entry (including a broad regex) must never authorize them.
+        risk = classify_command(cmd_stripped)
+        if risk == CommandRisk.CRITICAL:
+            return PolicyCheckResult(False, "CRITICAL commands are blocked by the agent safety floor")
+
+        # Check explicit allowlist only after enforcing the non-overridable floor.
         for pattern in self.allowlist:
             if re.search(pattern, cmd_stripped, re.IGNORECASE):
                 return PolicyCheckResult(True, f"Command matched allowlist pattern: {pattern}")
 
-        risk = classify_command(cmd_stripped)
         allowed_score = self._risk_hierarchy[self.max_allowed_risk]
         current_score = self._risk_hierarchy[risk]
 
