@@ -37,9 +37,12 @@ class DeviceResponse(BaseModel):
 
 
 class DeviceStatusUpdate(BaseModel):
-    status: Optional[str] = None
+    """Client-reported metadata only; lifecycle status is server-controlled."""
+
     agent_version: Optional[str] = None
     os_info: Optional[Dict[str, Any]] = None
+
+    model_config = {"extra": "forbid"}
 
 
 class WorkspaceApprovalRequest(BaseModel):

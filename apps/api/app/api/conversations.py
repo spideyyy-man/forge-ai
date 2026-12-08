@@ -854,11 +854,9 @@ async def create_message(
     if not conversation:
         raise HTTPException(status_code=404, detail="Conversation not found")
 
-    role_str = data.role.upper() if hasattr(data.role, "upper") else "USER"
-    try:
-        role_enum = MessageRole(role_str)
-    except ValueError:
-        role_enum = MessageRole.USER
+    # MessageCreate restricts callers to the USER role. Do not derive trusted
+    # assistant/system/tool roles from any client-controlled payload.
+    role_enum = MessageRole.USER
 
     if role_enum == MessageRole.USER and connection_manager.is_run_active(str(conversation_id)):
         raise HTTPException(

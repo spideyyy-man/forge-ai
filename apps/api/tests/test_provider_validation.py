@@ -13,6 +13,7 @@ import app.core.database as db_mod
 import app.main as main_mod
 from app.core.database import Base, get_db
 from app.core.security import create_access_token, hash_password
+from app.models.provider import ModelEntry, ProviderAccount, ProviderType
 from app.models.user import User
 
 
@@ -51,7 +52,9 @@ def provider_env(monkeypatch):
     asyncio.run(_seed())
 
     yield {
+        "user": user,
         "headers": {"Authorization": f"Bearer {create_access_token(subject=str(user.id))}"},
+        "session_factory": session_factory,
     }
 
     main_mod.app.dependency_overrides.pop(get_db, None)
@@ -81,6 +84,40 @@ def test_ollama_allowed_without_key_and_cloud_requires_key(provider_env):
     assert body["base_url"] == "http://localhost:11434"
     assert "encrypted_api_key" not in body
     assert "api_key" not in body
+
+
+def test_provider_model_catalog_is_scoped_to_provider_owner(provider_env):
+    bob = User(
+        id=uuid.uuid4(),
+        email="other-provider@test.local",
+        username="other_provider",
+        hashed_password=hash_password("strongpass123"),
+        is_active=True,
+        is_verified=True,
+    )
+    foreign_provider = ProviderAccount(
+        user_id=bob.id,
+        provider_type=ProviderType.OPENAI,
+        display_name="Bob's private provider",
+    )
+    foreign_model = ModelEntry(
+        provider=foreign_provider,
+        model_id_str="private-model",
+        display_name="Private model",
+    )
+
+    async def _seed_foreign_provider():
+        async with provider_env["session_factory"]() as db:
+            db.add_all([bob, foreign_provider, foreign_model])
+            await db.commit()
+
+    asyncio.run(_seed_foreign_provider())
+
+    response = TestClient(main_mod.app).get(
+        f"/api/providers/{foreign_provider.id}/models",
+        headers=provider_env["headers"],
+    )
+    assert response.status_code == 404
 
 
 def test_provider_validation_persists_state_and_never_leaks_secret(provider_env, monkeypatch):
