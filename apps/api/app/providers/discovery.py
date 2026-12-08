@@ -54,6 +54,12 @@ async def discover_models(provider_type: str, api_key: str, base_url: str | None
     cfg = _PROVIDERS.get(ptype)
     reg_provider = DB_TO_REGISTRY.get(ptype, ptype)
 
+    # Validate user-controlled destinations before any server-side HTTP request.
+    # Fixed built-in provider endpoints remain trusted constants.
+    if base_url and (cfg is None or cfg["style"] in ("openai", "ollama")):
+        from app.providers.url_security import validate_provider_url
+        base_url = await validate_provider_url(base_url, ptype)
+
     # CUSTOM / unknown provider with a base_url: treat as OpenAI-compatible.
     if cfg is None:
         if not base_url:
@@ -69,7 +75,7 @@ async def discover_models(provider_type: str, api_key: str, base_url: str | None
 
     out: list[dict] = []
     try:
-        async with httpx.AsyncClient(timeout=15, trust_env=ptype != "OLLAMA") as client:
+        async with httpx.AsyncClient(timeout=15, trust_env=False, follow_redirects=False) as client:
             if cfg["style"] == "ollama":
                 resp = await client.get(cfg["url"])
                 resp.raise_for_status()

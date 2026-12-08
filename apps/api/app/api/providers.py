@@ -252,8 +252,15 @@ async def test_provider(
         api_key = decrypt_api_key(provider.encrypted_api_key) if provider.encrypted_api_key else ""
         ptype = str(getattr(provider.provider_type, "value", provider.provider_type)).lower()
         base_url = (provider.base_url or "").rstrip("/") or None
+        if base_url and (
+            "ollama" in ptype or "nvidia" in ptype or "nim" in ptype
+            or "dahl" in ptype
+            or not any(name in ptype for name in ("gemini", "google", "anthropic", "groq", "openrouter", "github"))
+        ):
+            from app.providers.url_security import validate_provider_url
+            base_url = await validate_provider_url(base_url, ptype.upper())
 
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=False, trust_env=False) as client:
             if "ollama" in ptype:
                 url = base_url or "http://localhost:11434"
                 resp = await client.get(f"{url}/api/tags")
