@@ -1510,3 +1510,46 @@ Proceed with the versioned runtime protocol and durable execution ledger describ
 - Web TypeScript `tsc --noEmit`: PASS.
 - Targeted ESLint on changed web files: 0 errors, 19 warnings (existing hook-dependency / explicit-any warnings; none introduced at the new recovery call sites).
 - Changes remain local; no commit, push, deployment, or service restart.
+
+
+---
+
+## Handoff #22 — Native Device Protocol v1 Negotiation
+
+**Timestamp:** 2026-12-09T12:25:11+05:30
+**From:** ChatGPT
+**Status:** Implemented and fully regression-verified locally; awaiting commit/push.
+
+### Repository baseline and preservation
+
+- Device: `HYATT-ADMIN`; repository: `D:\HAAROON_FILES\PROGRAMMING\VIBE-CODING\forge-ai`.
+- Starting commit: `ff56230` (`main`, synchronized with `origin/main`); starting worktree was clean.
+- No pre-existing user modifications were present. No reset, stash, clean, migration, deployment, or service restart was performed.
+
+### Implemented
+
+- Native local-agent WebSocket authentication now offers supported protocol versions (`[1]`).
+- Server negotiates the highest mutually supported version and includes it in `auth_success`; explicit incompatible/malformed offers are rejected.
+- Legacy clients that omit version offers remain on protocol v0 during migration.
+- ConnectionManager stores the negotiated version per active device socket and clears it on disconnect/revocation.
+- Protocol v1 outbound device messages are stamped with `protocol_version`, unique `message_id`, authenticated recipient `device_id`, and timezone-aware `occurred_at`.
+- Local-agent WebSocketClient applies the v1 envelope to all outgoing frames after negotiation; v0 sends retain the legacy shape.
+- Server validates every v1 inbound frame's negotiated version, message ID, authenticated device identity, and timezone-aware timestamp before dispatch.
+- Updated `docs/agent-control-plane.md`, `docs/security.md`, and `docs/roadmap.md` to distinguish the implemented negotiation/envelope from future durable delivery.
+
+### Tests and verification
+
+- Full API suite: **245 passed, 2 skipped** in 304.87s.
+- Full local-agent suite: **60 passed, 1 skipped** in 57.35s; three existing warnings (two `websockets` deprecations and one pytest collection warning).
+- Focused API WebSocket + execution-assignment suites: **36 passed**; final WebSocket protocol-focused rerun: **21 passed**.
+- Local-agent protocol + agent tests: **10 passed**.
+- Python `compileall`: **PASS** for changed API/local-agent code and tests.
+- `git diff --check`: **PASS** (only normal Git LF→CRLF working-copy notices).
+
+### Explicit remaining limitations
+
+- This change establishes negotiation and envelope validation only.
+- Message IDs are not yet deduplicated in a durable inbox.
+- Outbound messages are not persistently queued; acknowledgements and replay cursors are not implemented.
+- No at-least-once delivery or exactly-once tool execution is claimed.
+- Next step: design durable inbound deduplication and outbound acknowledgement/replay with side-effect-safe idempotency before adding automatic retries.

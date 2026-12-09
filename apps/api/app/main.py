@@ -315,6 +315,25 @@ async def websocket_agent(websocket: WebSocket):
 
         device_id = auth_msg.get("device_id")
         auth_token = auth_msg.get("auth_token")
+        offered_versions = auth_msg.get("protocol_versions")
+        if offered_versions is None:
+            negotiated_protocol_version = 0  # Legacy clients remain supported during migration.
+        elif (
+            not isinstance(offered_versions, list)
+            or not offered_versions
+            or any(type(version) is not int for version in offered_versions)
+        ):
+            await websocket.send_json({"type": "auth_error", "message": "Invalid protocol version list"})
+            await websocket.close(code=1008, reason="Invalid protocol versions")
+            return
+        else:
+            supported_versions = {1}
+            compatible = supported_versions.intersection(offered_versions)
+            if not compatible:
+                await websocket.send_json({"type": "auth_error", "message": "No supported protocol version"})
+                await websocket.close(code=1008, reason="Unsupported protocol version")
+                return
+            negotiated_protocol_version = max(compatible)
 
         if not device_id or not auth_token:
             await websocket.send_json({"type": "auth_error", "message": "Missing credentials"})
@@ -353,9 +372,17 @@ async def websocket_agent(websocket: WebSocket):
 
         canonical_device_id = str(device.id)
         device_id = canonical_device_id
-        await connection_manager.connect_device(websocket, canonical_device_id)
+        await connection_manager.connect_device(
+            websocket,
+            canonical_device_id,
+            protocol_version=negotiated_protocol_version,
+        )
         authenticated = True
-        await websocket.send_json({"type": "auth_success", "message": "Connected"})
+        await websocket.send_json({
+            "type": "auth_success",
+            "message": "Connected",
+            "protocol_version": negotiated_protocol_version,
+        })
 
         while True:
             data = await websocket.receive_json()

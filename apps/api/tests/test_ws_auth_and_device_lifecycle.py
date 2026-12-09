@@ -45,6 +45,7 @@ def isolated_db(monkeypatch):
     main_mod.app.dependency_overrides[get_db] = _override_get_db
     connection_manager.user_connections.clear()
     connection_manager.device_connections.clear()
+    connection_manager.device_protocol_versions.clear()
     connection_manager.pending_approvals.clear()
 
     yield session_factory
@@ -52,6 +53,7 @@ def isolated_db(monkeypatch):
     main_mod.app.dependency_overrides.pop(get_db, None)
     connection_manager.user_connections.clear()
     connection_manager.device_connections.clear()
+    connection_manager.device_protocol_versions.clear()
     connection_manager.pending_approvals.clear()
     asyncio.run(engine.dispose())
 
@@ -278,7 +280,10 @@ def test_device_pairing_and_revocation_lifecycle(isolated_db):
     # 4. Connect agent with valid token, send heartbeat, then revoke device via REST
     with client.websocket_connect("/ws/agent") as ws:
         ws.send_json({"type": "auth", "device_id": device_id, "auth_token": auth_token})
-        assert ws.receive_json()["type"] == "auth_success"
+        auth_success = ws.receive_json()
+        assert auth_success["type"] == "auth_success"
+        assert auth_success["protocol_version"] == 0  # Existing clients remain on legacy v0.
+        assert connection_manager.device_protocol_versions[device_id] == 0
         assert connection_manager.is_device_connected(device_id) is True
 
         ws.send_json({"type": "heartbeat", "device_id": device_id})
@@ -430,3 +435,112 @@ def test_pairing_attempts_persist_and_lock_then_allow_after_expiry(isolated_db):
             assert device.pairing_locked_until is None
 
     asyncio.run(_assert_counters_reset())
+
+
+
+def test_device_websocket_negotiates_version_one_and_rejects_unsupported_version(isolated_db):
+    alice = _create_user(isolated_db, "protocol@test.local", "protocol")
+    token = create_access_token(subject=str(alice.id))
+    headers = {"Authorization": f"Bearer {token}"}
+    client = TestClient(main_mod.app)
+
+    registered = client.post(
+        "/api/devices/register",
+        json={"name": "Protocol Test", "device_type": "WINDOWS"},
+        headers=headers,
+    )
+    assert registered.status_code == 201
+    device_id = registered.json()["id"]
+    pairing_code = registered.json()["pairing_code"]
+    paired = client.post(
+        "/api/devices/pair",
+        json={"device_id": device_id, "pairing_code": pairing_code},
+    )
+    assert paired.status_code == 200
+    auth_token = paired.json()["auth_token"]
+
+    with client.websocket_connect("/ws/agent") as ws:
+        ws.send_json({
+            "type": "auth",
+            "device_id": device_id,
+            "auth_token": auth_token,
+            "protocol_versions": [1],
+        })
+        response = ws.receive_json()
+        assert response["type"] == "auth_success"
+        assert response["protocol_version"] == 1
+        assert connection_manager.device_protocol_versions[device_id] == 1
+
+    with client.websocket_connect("/ws/agent") as ws:
+        ws.send_json({
+            "type": "auth",
+            "device_id": device_id,
+            "auth_token": auth_token,
+            "protocol_versions": [999],
+        })
+        response = ws.receive_json()
+        assert response["type"] == "auth_error"
+        assert "supported protocol" in response["message"].lower()
+        assert device_id not in connection_manager.device_connections
+
+
+def test_v1_device_messages_require_matching_protocol_envelope(monkeypatch):
+    from app.websocket.handlers import handle_device_message
+
+    device_id = str(uuid.uuid4())
+    touched = []
+
+    async def _touch(actual_device_id):
+        touched.append(actual_device_id)
+
+    monkeypatch.setattr(connection_manager, "touch_device", _touch)
+    connection_manager.device_protocol_versions[device_id] = 1
+    try:
+        asyncio.run(handle_device_message({"type": "heartbeat"}, device_id))
+        assert touched == []
+
+        asyncio.run(handle_device_message({
+            "type": "heartbeat",
+            "protocol_version": 1,
+            "message_id": "heartbeat-invalid-time",
+            "device_id": device_id,
+            "occurred_at": "not-a-timestamp",
+        }, device_id))
+        assert touched == []
+
+        asyncio.run(handle_device_message({
+            "type": "heartbeat",
+            "protocol_version": 1,
+            "message_id": "heartbeat-1",
+            "device_id": device_id,
+            "occurred_at": datetime.now(timezone.utc).isoformat(),
+        }, device_id))
+        assert touched == [device_id]
+    finally:
+        connection_manager.device_protocol_versions.pop(device_id, None)
+
+
+def test_v1_server_to_device_messages_receive_protocol_envelope():
+    device_id = str(uuid.uuid4())
+
+    class _FakeSocket:
+        def __init__(self):
+            self.messages = []
+
+        async def send_json(self, message):
+            self.messages.append(message)
+
+    socket = _FakeSocket()
+    connection_manager.device_connections[device_id] = socket
+    connection_manager.device_protocol_versions[device_id] = 1
+    try:
+        asyncio.run(connection_manager.send_to_device(device_id, {"type": "probe"}))
+        sent = socket.messages[0]
+        assert sent["type"] == "probe"
+        assert sent["protocol_version"] == 1
+        assert sent["device_id"] == device_id
+        assert sent["message_id"]
+        assert sent["occurred_at"]
+    finally:
+        connection_manager.device_connections.pop(device_id, None)
+        connection_manager.device_protocol_versions.pop(device_id, None)
