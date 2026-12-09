@@ -94,7 +94,7 @@ Ship a narrow end-to-end coding workflow that is safe and understandable. Do not
 - [x] Enforce unique agent keys per owner, cross-user isolation, duplicate rejection, and soft-disable semantics.
 - [ ] Define and implement the versioned task/event adapter protocol (launch, stream, cancel, resume, recovery). *(Partial: native Device WebSocket v1 negotiation, encrypted durable inbox/outboxes, ACKs, duplicate suppression, conservative reconnect replay, operator reconciliation, and Agent Studio execution-event replay cursors are implemented. Device-level event acknowledgements and external runtime adapters remain.)*
 - [ ] Integrate one real external runtime end-to-end without bypassing its native approval or sandbox controls.
-- [ ] Add durable assignment, event replay cursors, timeout detection, and automated recovery semantics before multi-agent parallelism. *(Execution event cursors are now generation-pinned and replayed by Agent Studio on reconnect/gaps. Uncertain transport receipts have an explicit human reconciliation path; automated side-effect recovery is intentionally not claimed.)*
+- [ ] Add durable assignment, event replay cursors, timeout detection, and automated recovery semantics before multi-agent parallelism. *(Execution event cursors are now generation-pinned and replayed by Agent Studio on reconnect/gaps; Playwright fault-injection tests verify gap fill, deduplication, and generation reset. Uncertain transport receipts have an explicit human reconciliation path; automated side-effect recovery is intentionally not claimed.)*
 
 **Current implementation boundary:** registry, capability discovery, heartbeat, and disable are implemented and API-tested. External process launch and task dispatch are not implemented yet.
 

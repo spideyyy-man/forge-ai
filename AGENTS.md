@@ -1675,3 +1675,39 @@ Proceed with the versioned runtime protocol and durable execution ledger describ
 - The event ledger is authoritative for persisted workflow activity; streamed model token deltas remain ephemeral and the final assistant message is recovered from persisted conversation messages.
 - This is at-least-once delivery with client-side deduplication by sequence, not exactly-once WebSocket delivery.
 - Device transport-level ACKs/replay are separate and remain distinct from this user-facing execution event cursor.
+
+
+---
+
+## Handoff #26 — Browser Fault-Injection Coverage for Execution Replay
+
+**Timestamp:** 2026-12-09
+**Status:** Implemented; Playwright browser E2E suite passed.
+
+### Baseline
+- Device: HYATT-ADMIN; repository: D:\HAAROON_FILES\PROGRAMMING\VIBE-CODING\forge-ai.
+- Starting commit: 4254c5f on main; working tree was clean.
+- Preserved all existing work.
+
+### Implemented
+- Extended the Agent Studio Playwright acceptance fixture with a deterministic durable event-history endpoint and controllable execution-generation identity.
+- Added a browser fault-injection scenario that starts with a persisted tool-call event, drops live sequence 2, and delivers sequence 3. The browser must fetch the missing durable page and reconstruct both tool lifecycles in order.
+- Injected duplicate and stale live frames after replay and asserted the activity count does not increase.
+- Closed the active browser WebSocket during an active run, advanced the fixture to a new execution generation with a reset sequence, and verified reconnect authentication triggers replay from the new generation.
+- Asserted generation replacement clears the previous generation's activity instead of mixing sequence spaces.
+- Updated control-plane and roadmap documentation with the verified browser-level coverage.
+
+### Verification
+- Playwright E2E: 2 passed, including the existing approval flow and the new disconnect/gap/deduplication/generation-reset scenario.
+- The first test iteration exposed a test assertion issue (React Strict Mode can authenticate more than once); the final test correctly waits for a reconnect relative to the observed pre-disconnect authentication count.
+- Final Playwright E2E rerun after assertion hardening: 2 passed in 13.4s (exit code 0).
+- API event ledger + execution endpoint regression tests: 22 passed in 39.28s.
+- TypeScript `tsc --noEmit`: passed.
+- Focused ESLint on the updated Playwright spec: passed.
+- No application runtime code or database schema was changed.
+- No production deployment or service restart performed.
+
+### Guarantees and limitations
+- This test validates browser recovery against a deterministic mocked API/WebSocket boundary; it is not a live multi-process network-chaos test against a deployed API.
+- It verifies gap repair, duplicate/stale suppression, reconnect replay, and generation reset in Agent Studio.
+- Device transport ACK/replay remains a separate protocol and is not covered by this browser-level test.
