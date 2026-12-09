@@ -1711,3 +1711,40 @@ Proceed with the versioned runtime protocol and durable execution ledger describ
 - This test validates browser recovery against a deterministic mocked API/WebSocket boundary; it is not a live multi-process network-chaos test against a deployed API.
 - It verifies gap repair, duplicate/stale suppression, reconnect replay, and generation reset in Agent Studio.
 - Device transport ACK/replay remains a separate protocol and is not covered by this browser-level test.
+
+
+---
+
+## Handoff #27 — Real API/WebSocket Disconnect and Durable Replay Integration Test
+
+**Timestamp:** 2026-12-09
+**Status:** Implemented; real loopback HTTP/WebSocket integration test and focused regression suite passed.
+
+### Baseline
+- Device: HYATT-ADMIN; repository: D:\HAAROON_FILES\PROGRAMMING\VIBE-CODING\forge-ai.
+- Starting commit: f1fb373 on main; working tree was clean.
+- Preserved all existing work.
+
+### Implemented
+- Added `apps/api/tests/test_execution_event_network_recovery.py`.
+- Starts the actual FastAPI ASGI application under Uvicorn on an ephemeral loopback TCP port.
+- Uses actual HTTP requests and RFC 6455 WebSocket handshakes against production routes and authentication.
+- Uses an isolated, file-backed SQLite database through the real SQLAlchemy models and durable event store (NullPool permits safe test access across the API and test event-loop threads).
+- Creates a user, conversation, execution generation, and initial persisted event.
+- Authenticates a real WebSocket, abruptly closes its underlying TCP socket without a WebSocket close frame, and waits for the server's connection manager to observe the disconnect.
+- Appends additional events while the client is offline; retries one event with the same message ID and verifies the original sequence is returned.
+- Opens a new authenticated WebSocket connection and fetches the missing events through the actual owner-scoped HTTP replay endpoint, pinned to the original execution generation.
+- Asserts contiguous sequences, stable message IDs, persisted event payloads, high-water cursor, and terminal pagination metadata.
+- Updated control-plane and roadmap documentation.
+
+### Verification
+- New loopback network integration test: 1 passed in 17.99s.
+- Combined focused API regression suite (network recovery, execution assignments/event API, run store, and WebSocket auth/device lifecycle): 49 passed in 135.73s.
+- No production database or existing local development database was modified; the test creates and deletes an isolated temporary SQLite file.
+- No production deployment, migration, or service restart performed.
+
+### Guarantees and limitations
+- This validates the real FastAPI routes, authentication, WebSocket server, connection manager, SQLAlchemy persistence, and durable event replay over actual loopback TCP.
+- The database is isolated file-backed SQLite, not a production Postgres instance; production database engine parity still requires a staging integration run.
+- The test validates the backend replay contract after reconnect. Browser-side reconnect and cursor orchestration remain covered separately by the Playwright fault-injection test.
+- No external model provider or local agent runtime is launched; workflow event persistence is exercised directly through the durable store.
