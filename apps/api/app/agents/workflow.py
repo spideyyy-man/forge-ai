@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import re
+import uuid
 from typing import Dict, Any, List
 from langgraph.graph import StateGraph, END
 from app.agents.state import AgentExecutionState
@@ -342,19 +343,36 @@ async def coding_node(state: AgentExecutionState) -> Dict[str, Any]:
         return await connection_manager.request_user_approval(user_id, conv_id, proposal)
 
     async def emit(event):
-        try:
-            await connection_manager.send_to_user(user_id, {**event, "conversation_id": conv_id})
-        except Exception:
-            pass  # live events are best-effort
-        # Persist for refresh replay (also best-effort; never breaks the run).
+        # Commit to the append-only ledger before notifying live subscribers. The
+        # sequence is the client's durable cursor, so a reconnect can fill any gap.
         from app.agents import run_store
         event_type = str(event.get("event_type") or event.get("type") or "")
         critical = event_type in {"tool_call", "tool_result", "checkpoint_created"}
         if critical and not state.get("execution_id"):
             raise RuntimeError("Durable execution identity unavailable; refusing side-effecting workflow action")
-        await run_store.append_event(
-            conv_id, event, execution_id=state.get("execution_id"), strict=critical
+        event_message_id = event.get("message_id") or event.get("id")
+        stable_component = event.get("tool_call_id") or event.get("checkpoint_id")
+        if not event_message_id and stable_component and state.get("execution_id"):
+            event_message_id = str(uuid.uuid5(
+                uuid.UUID(str(state["execution_id"])),
+                f"{event_type}:{stable_component}",
+            ))
+        event_sequence = await run_store.append_event(
+            conv_id,
+            event,
+            message_id=event_message_id,
+            execution_id=state.get("execution_id"),
+            strict=critical,
         )
+        try:
+            await connection_manager.send_to_user(user_id, {
+                **event,
+                "conversation_id": conv_id,
+                "execution_id": state.get("execution_id"),
+                "event_sequence": event_sequence,
+            })
+        except Exception:
+            pass  # The durable ledger is authoritative; reconnect replay repairs live delivery.
 
     # On a self-repair pass, prepend the failing test output so the model fixes it.
     description = state["description"]

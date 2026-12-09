@@ -800,10 +800,11 @@ async def get_conversation_run_events(
     conversation_id: UUID,
     after_sequence: int = 0,
     limit: int = 100,
+    execution_id: UUID | None = None,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Page the durable event ledger after a reconnect without replaying old events."""
+    """Page one immutable execution's event ledger using a reconnect-safe cursor."""
     conv = await db.execute(
         select(Conversation.id).where(
             Conversation.id == conversation_id,
@@ -817,21 +818,42 @@ async def get_conversation_run_events(
     if limit < 1 or limit > 500:
         raise HTTPException(status_code=422, detail="limit must be between 1 and 500")
 
-    from app.agents.run_store import list_execution_events
-    events = await list_execution_events(
+    from app.agents.run_store import get_execution_event_page
+    page = await get_execution_event_page(
         conversation_id,
         current_user.id,
         after_sequence=after_sequence,
-        limit=limit + 1,
+        limit=limit,
+        execution_id=execution_id,
     )
-    has_more = len(events) > limit
-    events = events[:limit]
-    next_cursor = events[-1]["sequence"] if events else after_sequence
+    if page is None:
+        if execution_id is not None:
+            raise HTTPException(status_code=404, detail="Execution not found")
+        return {
+            "conversation_id": str(conversation_id),
+            "execution_id": None,
+            "execution_status": None,
+            "last_sequence": 0,
+            "events": [],
+            "next_after_sequence": after_sequence,
+            "has_more": False,
+        }
+    cursor_reset = False
+    if after_sequence > page["last_sequence"]:
+        if execution_id is not None:
+            raise HTTPException(status_code=409, detail="Cursor is ahead of this execution's event ledger")
+        page = await get_execution_event_page(
+            conversation_id,
+            current_user.id,
+            after_sequence=0,
+            limit=limit,
+        ) or page
+        cursor_reset = True
+
     return {
         "conversation_id": str(conversation_id),
-        "events": events,
-        "next_after_sequence": next_cursor,
-        "has_more": has_more,
+        "cursor_reset": cursor_reset,
+        **page,
     }
 
 

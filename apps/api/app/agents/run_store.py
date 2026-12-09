@@ -241,15 +241,15 @@ async def assign_to_device(execution_id, user_id, device_id, *, lease_seconds: i
             return False
 
 
-async def append_event(conversation_id, event: Dict[str, Any], message_id: str | None = None, *, execution_id=None, strict: bool = False) -> None:
+async def append_event(conversation_id, event: Dict[str, Any], message_id: str | None = None, *, execution_id=None, strict: bool = False) -> Optional[int]:
     """Append an event atomically; retries with the same message_id are idempotent."""
     cid = _coerce(conversation_id)
     if cid is None:
-        return
+        return None
     event_key = str(message_id or _uuid.uuid4())
     if len(event_key) > 64:
         logger.warning("append_event rejected oversized message_id")
-        return
+        return None
     payload = slim_event(event)
     event_type = str(payload.pop("type", "activity"))[:80]
     try:
@@ -260,7 +260,7 @@ async def append_event(conversation_id, event: Dict[str, Any], message_id: str |
             if row is None:
                 if strict:
                     raise RuntimeError("Run snapshot is unavailable; refusing an untracked side effect")
-                return
+                return None
 
             expected_execution_id = _coerce(execution_id) if execution_id is not None else None
             if execution_id is not None and expected_execution_id is None:
@@ -301,8 +301,9 @@ async def append_event(conversation_id, event: Dict[str, Any], message_id: str |
                 )
             )).scalar_one_or_none()
             if existing is not None:
+                existing_sequence = int(existing.sequence)
                 await db.rollback()
-                return
+                return existing_sequence
 
             occurred_at = datetime.now(timezone.utc)
             execution_updates = {
@@ -342,7 +343,7 @@ async def append_event(conversation_id, event: Dict[str, Any], message_id: str |
                 await db.rollback()
                 if strict:
                     raise RuntimeError("Execution generation is no longer active; event fenced")
-                return
+                return None
 
             db.add(AgentExecutionEvent(
                 execution_id=execution.id,
@@ -357,28 +358,72 @@ async def append_event(conversation_id, event: Dict[str, Any], message_id: str |
                 events.append({"seq": next_sequence - 1, "type": event_type, **payload})
                 row.events = events
             await db.commit()
+            return int(next_sequence)
     except IntegrityError:
-        # A concurrent retry may win the unique message_id constraint.
+        # A concurrent retry may win the unique message_id constraint. Recover its
+        # committed sequence so the live notification remains deduplicable.
         logger.debug("append_event duplicate message_id ignored for %s", conversation_id)
+        expected_id = _coerce(execution_id) if execution_id is not None else None
+        async with AsyncSessionLocal() as db:
+            if expected_id:
+                execution = await db.get(AgentExecution, expected_id)
+            else:
+                run = (await db.execute(select(AgentRun).where(AgentRun.conversation_id == cid))).scalar_one_or_none()
+                execution = await _latest_execution(db, cid, run.user_id) if run else None
+            if execution is not None:
+                existing = (await db.execute(select(AgentExecutionEvent.sequence).where(
+                    AgentExecutionEvent.execution_id == execution.id,
+                    AgentExecutionEvent.message_id == event_key,
+                ))).scalar_one_or_none()
+                if existing is not None:
+                    return int(existing)
+        if strict:
+            raise
+        return None
     except Exception as exc:
         logger.warning("append_event failed for %s: %s", conversation_id, exc)
         if strict:
             raise
+        return None
+    return None
 
 
-async def list_execution_events(
-    conversation_id, user_id, *, after_sequence: int = 0, limit: int = 100
-) -> List[Dict[str, Any]]:
-    """Return a user-scoped page of durable events, using a 1-based cursor."""
+async def get_execution_event_page(
+    conversation_id,
+    user_id,
+    *,
+    after_sequence: int = 0,
+    limit: int = 100,
+    execution_id=None,
+) -> Optional[Dict[str, Any]]:
+    """Return one immutable-generation page plus its cursor metadata.
+
+    Supplying execution_id pins pagination to the same generation even if a newer
+    execution starts while a client is fetching subsequent pages.
+    """
     cid, uid = _coerce(conversation_id), _coerce(user_id)
     if cid is None or uid is None:
-        return []
-    safe_limit = max(1, min(int(limit), 501))
+        return None
+    safe_limit = max(1, min(int(limit), 500))
     safe_cursor = max(0, int(after_sequence))
+    requested_execution_id = _coerce(execution_id) if execution_id is not None else None
+    if execution_id is not None and requested_execution_id is None:
+        return None
+
     async with AsyncSessionLocal() as db:
-        execution = await _latest_execution(db, cid, uid)
+        if requested_execution_id is not None:
+            execution = (await db.execute(
+                select(AgentExecution).where(
+                    AgentExecution.id == requested_execution_id,
+                    AgentExecution.conversation_id == cid,
+                    AgentExecution.user_id == uid,
+                )
+            )).scalar_one_or_none()
+        else:
+            execution = await _latest_execution(db, cid, uid)
         if execution is None:
-            return []
+            return None
+
         rows = (await db.execute(
             select(AgentExecutionEvent)
             .where(
@@ -386,9 +431,11 @@ async def list_execution_events(
                 AgentExecutionEvent.sequence > safe_cursor,
             )
             .order_by(AgentExecutionEvent.sequence.asc())
-            .limit(safe_limit)
+            .limit(safe_limit + 1)
         )).scalars().all()
-        return [
+        has_more = len(rows) > safe_limit
+        rows = rows[:safe_limit]
+        events = [
             {
                 "sequence": item.sequence,
                 "message_id": item.message_id,
@@ -398,6 +445,28 @@ async def list_execution_events(
             }
             for item in rows
         ]
+        return {
+            "execution_id": str(execution.id),
+            "execution_status": execution.status.value,
+            "last_sequence": int(execution.last_event_sequence or 0),
+            "events": events,
+            "next_after_sequence": events[-1]["sequence"] if events else safe_cursor,
+            "has_more": has_more,
+        }
+
+
+async def list_execution_events(
+    conversation_id, user_id, *, after_sequence: int = 0, limit: int = 100, execution_id=None
+) -> List[Dict[str, Any]]:
+    """Backward-compatible list helper; new clients should use get_execution_event_page."""
+    page = await get_execution_event_page(
+        conversation_id,
+        user_id,
+        after_sequence=after_sequence,
+        limit=limit,
+        execution_id=execution_id,
+    )
+    return page["events"] if page else []
 
 
 async def finish_run(

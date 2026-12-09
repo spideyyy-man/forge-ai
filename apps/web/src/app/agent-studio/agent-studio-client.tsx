@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { wsClient } from "@/lib/ws";
-import { AvailableModelOption, Conversation, Message } from "@/types";
+import { AvailableModelOption, Conversation, ExecutionEventRecord, Message } from "@/types";
 import { useDeviceStore } from "@/stores/device-store";
 import { useAuthStore } from "@/stores/auth-store";
 import { useSystemStore } from "@/stores/system-store";
@@ -17,6 +17,7 @@ import { StudioTabStrip } from "@/components/studio/studio-tab-strip";
 import {
   agentModeToApiType,
   applyHydratedConversation,
+  applyExecutionEventPageToTabs,
   applyWsEventToTabs,
   attachConversationToTab,
   closeTab,
@@ -365,6 +366,32 @@ function syncUrlConversationParam(conversationId: string | null, mode: "push" | 
   }
 }
 
+async function fetchExecutionEventHistory(conversationId: string): Promise<{
+  executionId: string | null;
+  events: ExecutionEventRecord[];
+  lastSequence: number;
+}> {
+  const events: ExecutionEventRecord[] = [];
+  let executionId: string | null = null;
+  let cursor = 0;
+  for (let pageNumber = 0; pageNumber < 100; pageNumber++) {
+    const page = await api.getConversationRunEvents(conversationId, cursor, 250, executionId);
+    if (!page.execution_id) break;
+    if (!executionId) executionId = page.execution_id;
+    if (page.execution_id !== executionId) {
+      throw new Error("Execution generation changed during event replay.");
+    }
+    events.push(...page.events);
+    if (!page.has_more || page.next_after_sequence <= cursor) break;
+    cursor = page.next_after_sequence;
+  }
+  return {
+    executionId,
+    events,
+    lastSequence: events.length ? events[events.length - 1].sequence : 0,
+  };
+}
+
 export default function AgentStudioPage() {
   const {
     devices,
@@ -579,17 +606,43 @@ export default function AgentStudioPage() {
       );
 
       try {
-        const [conv, msgs, run] = await Promise.all([
+        const [conv, msgs, runSnapshot] = await Promise.all([
           api.getConversation(conversationId).catch(() => null),
           api.getMessages(conversationId),
           api.getConversationRun(conversationId).catch(() => null),
         ]);
+        let run = runSnapshot;
+        let replay: {
+          executionId: string | null;
+          events: ExecutionEventRecord[];
+          lastSequence: number;
+        } = {
+          executionId: run?.recovery_assessment?.execution_id ?? null,
+          events: [],
+          lastSequence: 0,
+        };
+        let replayLoaded = false;
+        try {
+          replay = await fetchExecutionEventHistory(conversationId);
+          replayLoaded = true;
+          if (
+            replay.executionId &&
+            run?.recovery_assessment?.execution_id &&
+            replay.executionId !== run.recovery_assessment.execution_id
+          ) {
+            run = await api.getConversationRun(conversationId).catch(() => run);
+          }
+        } catch {
+          // The run snapshot remains a safe fallback if event paging is temporarily unavailable.
+        }
 
         setTabsState((prev) =>
           applyHydratedConversation(prev, tabId, requestId, {
             conversation: conv,
             messages: msgs,
             run,
+            replayEvents: replayLoaded ? replay.events : undefined,
+            executionId: replayLoaded ? replay.executionId : undefined,
             projects,
           })
         );
@@ -692,13 +745,73 @@ export default function AgentStudioPage() {
     return () => window.removeEventListener("popstate", onPopState);
   }, [user?.id, conversations, projects]);
 
-  // 8. Live WebSocket subscription: routes EVERY event strictly by `conversation_id` across all open tabs.
+  // 8. Live WebSocket events carry durable sequence numbers; replay repairs gaps and reconnects.
   useEffect(() => {
     if (!user?.id) return;
     wsClient.connect(user.id);
+
+    const replayConversation = async (
+      conversationId: string,
+      afterSequence: number,
+      previousExecutionId: string | null,
+    ) => {
+      try {
+        let page = await api.getConversationRunEvents(conversationId, afterSequence, 250);
+        const executionId = page.execution_id;
+        if (!executionId) return;
+
+        let cursor = afterSequence;
+        if (page.cursor_reset || (previousExecutionId && previousExecutionId !== executionId)) {
+          cursor = 0;
+          page = await api.getConversationRunEvents(conversationId, 0, 250, executionId);
+        }
+
+        const events: ExecutionEventRecord[] = [...page.events];
+        cursor = page.next_after_sequence;
+        for (let pageNumber = 0; page.has_more && pageNumber < 100; pageNumber++) {
+          const nextPage = await api.getConversationRunEvents(conversationId, cursor, 250, executionId);
+          if (nextPage.execution_id !== executionId) break;
+          events.push(...nextPage.events);
+          if (!nextPage.has_more || nextPage.next_after_sequence <= cursor) break;
+          cursor = nextPage.next_after_sequence;
+        }
+        setTabsState((prev) =>
+          applyExecutionEventPageToTabs(prev, conversationId, executionId, events)
+        );
+      } catch (err) {
+        console.warn("[Forge] Could not replay execution events:", err);
+      }
+    };
+
+    const replayOpenTabs = () => {
+      const openTabs = tabsStateRef.current.tabs.filter(
+        (tab) => tab.conversationId && tab.hydrated,
+      );
+      for (const tab of openTabs) {
+        if (!tab.conversationId) continue;
+        void replayConversation(tab.conversationId, tab.lastEventSequence, tab.executionId);
+      }
+    };
+
+    const unsubConnection = wsClient.subscribeConnection(replayOpenTabs);
     const unsub = wsClient.subscribe((msg: Record<string, unknown>) => {
       const convId = typeof msg?.conversation_id === "string" ? msg.conversation_id : null;
       if (!convId) return;
+
+      if (
+        msg.type === "agent_event" &&
+        typeof msg.execution_id === "string" &&
+        Number.isSafeInteger(msg.event_sequence)
+      ) {
+        const tab = tabsStateRef.current.tabs.find((item) => item.conversationId === convId);
+        if (tab) {
+          const sameExecution = tab.executionId === msg.execution_id;
+          const expectedSequence = sameExecution ? tab.lastEventSequence + 1 : 1;
+          if (Number(msg.event_sequence) > expectedSequence) {
+            void replayConversation(convId, tab.lastEventSequence, tab.executionId);
+          }
+        }
+      }
 
       setTabsState((prev) => applyWsEventToTabs(prev, msg));
 
@@ -716,6 +829,7 @@ export default function AgentStudioPage() {
     });
     return () => {
       unsub();
+      unsubConnection();
     };
   }, [user?.id, loadConversations]);
 

@@ -105,10 +105,14 @@ async def test_execution_ledger_is_append_only_idempotent_and_paginated(mem_db):
 
     event = {"event_type": "tool_call", "tool": "read_file",
              "arguments": {"path": "/src/a.py"}}
-    await rs.append_event(conv, event, message_id="event-001")
-    await rs.append_event(conv, event, message_id="event-001")
-    await rs.append_event(conv, {"event_type": "tool_result", "tool": "read_file", "ok": True},
-                          message_id="event-002")
+    first_sequence = await rs.append_event(conv, event, message_id="event-001")
+    duplicate_sequence = await rs.append_event(conv, event, message_id="event-001")
+    second_sequence = await rs.append_event(
+        conv, {"event_type": "tool_result", "tool": "read_file", "ok": True},
+        message_id="event-002",
+    )
+    assert first_sequence == duplicate_sequence == 1
+    assert second_sequence == 2
 
     page_one = await rs.list_execution_events(conv, user, after_sequence=0, limit=1)
     page_two = await rs.list_execution_events(conv, user, after_sequence=1, limit=10)
@@ -124,6 +128,13 @@ async def test_execution_ledger_is_append_only_idempotent_and_paginated(mem_db):
     latest = await _latest_execution(conv, user)
     assert latest.id != execution.id
     assert await rs.list_execution_events(conv, user) == []
+    old_generation_page = await rs.get_execution_event_page(
+        conv, user, after_sequence=0, limit=1, execution_id=execution.id,
+    )
+    assert old_generation_page is not None
+    assert old_generation_page["execution_id"] == str(execution.id)
+    assert old_generation_page["last_sequence"] == 2
+    assert old_generation_page["has_more"] is True
     async with rs.AsyncSessionLocal() as db:
         old_events = (await db.execute(
             select(AgentExecutionEvent).where(

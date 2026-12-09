@@ -1,6 +1,7 @@
 import { WSMessage } from "@/types";
 
 type MessageHandler = (message: WSMessage) => void;
+type ConnectionHandler = () => void;
 
 class WebSocketClient {
   private ws: WebSocket | null = null;
@@ -9,6 +10,7 @@ class WebSocketClient {
   private maxReconnectAttempts: number = 10;
   private reconnectInterval: number = 2000;
   private handlers: Set<MessageHandler> = new Set();
+  private connectionHandlers: Set<ConnectionHandler> = new Set();
   private isExplicitlyClosed: boolean = false;
   private isAuthenticated: boolean = false;
   private pendingMessages: unknown[] = [];
@@ -56,6 +58,7 @@ class WebSocketClient {
             this.isAuthenticated = true;
             this.reconnectAttempts = 0;
             this.flushPendingMessages();
+            this.connectionHandlers.forEach((handler) => handler());
             return;
           }
           if (parsed.type === "auth_error") {
@@ -131,6 +134,13 @@ class WebSocketClient {
     };
   }
 
+  subscribeConnection(handler: ConnectionHandler): () => void {
+    this.connectionHandlers.add(handler);
+    return () => {
+      this.connectionHandlers.delete(handler);
+    };
+  }
+
   disconnect() {
     this.isExplicitlyClosed = true;
     this.isAuthenticated = false;
@@ -140,6 +150,7 @@ class WebSocketClient {
       this.ws = null;
     }
     this.handlers.clear();
+    this.connectionHandlers.clear();
   }
 }
 

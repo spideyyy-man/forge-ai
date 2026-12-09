@@ -50,6 +50,7 @@ export interface Device {
 export interface RunEvent {
   seq: number;
   type: string; // "tool_call" | "tool_result" | ...
+  tool_call_id?: string;
   tool?: string;
   ok?: boolean;
   target?: string;
@@ -58,6 +59,31 @@ export interface RunEvent {
 }
 
 export type RunStatus = "RUNNING" | "COMPLETED" | "CANCELLED" | "FAILED" | null;
+
+export interface ExecutionEventRecord {
+  sequence: number;
+  message_id: string;
+  type: string;
+  tool?: string;
+  tool_call_id?: string;
+  ok?: boolean;
+  target?: string;
+  checkpoint_id?: string;
+  skill_ids?: string[];
+  sources?: string[];
+  occurred_at?: string | null;
+}
+
+export interface ExecutionEventPage {
+  conversation_id: string;
+  execution_id: string | null;
+  execution_status: string | null;
+  last_sequence: number;
+  events: ExecutionEventRecord[];
+  next_after_sequence: number;
+  has_more: boolean;
+  cursor_reset?: boolean;
+}
 
 export interface PendingApprovalRecord {
   approval_id: string;
