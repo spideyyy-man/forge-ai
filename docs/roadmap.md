@@ -92,9 +92,9 @@ Ship a narrow end-to-end coding workflow that is safe and understandable. Do not
 - [x] Define validated capability declarations for tools, streaming, cancellation, resume, workspace access, and execution modes.
 - [x] Add user-authenticated heartbeat and availability lifecycle.
 - [x] Enforce unique agent keys per owner, cross-user isolation, duplicate rejection, and soft-disable semantics.
-- [ ] Define and implement the versioned task/event adapter protocol (launch, stream, cancel, resume, recovery). *(Partial: native Device WebSocket v1 negotiation, encrypted durable inbox/outboxes, ACKs, duplicate suppression, and conservative reconnect replay are implemented. Durable event replay cursors, automated reconciliation, and external runtime adapters remain.)*
+- [ ] Define and implement the versioned task/event adapter protocol (launch, stream, cancel, resume, recovery). *(Partial: native Device WebSocket v1 negotiation, encrypted durable inbox/outboxes, ACKs, duplicate suppression, conservative reconnect replay, and an operator reconciliation screen are implemented. Durable event replay cursors and external runtime adapters remain.)*
 - [ ] Integrate one real external runtime end-to-end without bypassing its native approval or sandbox controls.
-- [ ] Add durable assignment, event replay, timeout detection, and recovery semantics before multi-agent parallelism.
+- [ ] Add durable assignment, event replay cursors, timeout detection, and automated recovery semantics before multi-agent parallelism. *(Uncertain transport receipts now have an explicit human reconciliation path; automated side-effect recovery is intentionally not claimed.)*
 
 **Current implementation boundary:** registry, capability discovery, heartbeat, and disable are implemented and API-tested. External process launch and task dispatch are not implemented yet.
 
