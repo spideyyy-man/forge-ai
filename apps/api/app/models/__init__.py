@@ -6,6 +6,7 @@ from app.models.conversation import Conversation, ConversationStatus, Message, M
 from app.models.conversation_context import ConversationContext
 from app.models.device import Device, DeviceStatus, DeviceType
 from app.models.execution import AgentExecution, AgentExecutionEvent, ExecutionStatus
+from app.models.device_transport import DeviceTransportMessage, TransportDirection, TransportStatus
 from app.models.login_attempt import LoginAttemptBucket
 from app.models.project import PrivacyMode, Project, ProjectStatus
 from app.models.provider import ModelEntry, ProviderAccount, ProviderType, SpeedTier
@@ -43,6 +44,9 @@ __all__ = [
     "AgentExecution",
     "AgentExecutionEvent",
     "ExecutionStatus",
+    "DeviceTransportMessage",
+    "TransportDirection",
+    "TransportStatus",
     "RegisteredAgent",
     "RegisteredAgentStatus",
     "ApprovalPolicy",

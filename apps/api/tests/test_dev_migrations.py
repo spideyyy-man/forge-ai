@@ -26,6 +26,18 @@ def _assert_head_schema(database_path):
         assert {"pairing_failed_attempts", "pairing_locked_until"} <= device_columns
 
         assert "login_attempt_buckets" in inspector.get_table_names()
+        assert "device_transport_messages" in inspector.get_table_names()
+        transport_columns = {
+            column["name"] for column in inspector.get_columns("device_transport_messages")
+        }
+        assert {
+            "device_id", "direction", "message_id", "payload_hash",
+            "encrypted_payload", "status", "replay_safe", "attempts",
+        } <= transport_columns
+        transport_indexes = {
+            index["name"] for index in inspector.get_indexes("device_transport_messages")
+        }
+        assert "ix_device_transport_pending" in transport_indexes
         login_columns = {
             column["name"] for column in inspector.get_columns("login_attempt_buckets")
         }
@@ -43,7 +55,7 @@ def _assert_head_schema(database_path):
             revision = connection.exec_driver_sql(
                 "SELECT version_num FROM alembic_version"
             ).scalar_one()
-        assert revision == "20261209_02"
+        assert revision == "20261209_03"
     finally:
         engine.dispose()
 

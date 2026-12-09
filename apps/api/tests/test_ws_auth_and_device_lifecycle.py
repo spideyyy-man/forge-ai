@@ -19,7 +19,7 @@ from app.core.security import (
     hash_password,
 )
 from app.models.conversation import Conversation, Message
-from app.models.device import Device, DeviceStatus
+from app.models.device import Device, DeviceStatus, DeviceType
 from app.models.user import User
 from app.websocket.manager import connection_manager
 
@@ -493,6 +493,22 @@ def test_v1_device_messages_require_matching_protocol_envelope(monkeypatch):
     async def _touch(actual_device_id):
         touched.append(actual_device_id)
 
+    from app.websocket import transport_store
+    async def _claim(_device_id, _data):
+        return "new"
+    async def _complete(_device_id, _message_id):
+        return None
+    ack_calls = []
+    async def _ack_outbound(actual_device_id, message_id, status):
+        ack_calls.append((actual_device_id, message_id, status))
+        return True
+    monkeypatch.setattr(transport_store, "acknowledge_outbound", _ack_outbound)
+    sent_acks = []
+    async def _send(_device_id, message):
+        sent_acks.append(message)
+    monkeypatch.setattr(transport_store, "claim_inbound", _claim)
+    monkeypatch.setattr(transport_store, "complete_inbound", _complete)
+    monkeypatch.setattr(connection_manager, "send_to_device", _send)
     monkeypatch.setattr(connection_manager, "touch_device", _touch)
     connection_manager.device_protocol_versions[device_id] = 1
     try:
@@ -516,11 +532,24 @@ def test_v1_device_messages_require_matching_protocol_envelope(monkeypatch):
             "occurred_at": datetime.now(timezone.utc).isoformat(),
         }, device_id))
         assert touched == [device_id]
+        assert sent_acks[-1]["status"] == "processed"
+        assert sent_acks[-1]["acknowledged_message_id"] == "heartbeat-1"
+
+        asyncio.run(handle_device_message({
+            "type": "message_ack",
+            "protocol_version": 1,
+            "message_id": "ack-frame-1",
+            "device_id": device_id,
+            "occurred_at": datetime.now(timezone.utc).isoformat(),
+            "acknowledged_message_id": "server-outbound-1",
+            "status": "processed",
+        }, device_id))
+        assert ack_calls == [(device_id, "server-outbound-1", "processed")]
     finally:
         connection_manager.device_protocol_versions.pop(device_id, None)
 
 
-def test_v1_server_to_device_messages_receive_protocol_envelope():
+def test_v1_server_to_device_messages_receive_protocol_envelope(monkeypatch):
     device_id = str(uuid.uuid4())
 
     class _FakeSocket:
@@ -530,6 +559,13 @@ def test_v1_server_to_device_messages_receive_protocol_envelope():
         async def send_json(self, message):
             self.messages.append(message)
 
+    from app.websocket import transport_store
+    async def _persist(_device_id, _payload, *, replay_safe):
+        assert replay_safe is False
+    async def _attempt(_device_id, _message_id):
+        return None
+    monkeypatch.setattr(transport_store, "persist_outbound", _persist)
+    monkeypatch.setattr(transport_store, "record_outbound_attempt", _attempt)
     socket = _FakeSocket()
     connection_manager.device_connections[device_id] = socket
     connection_manager.device_protocol_versions[device_id] = 1
@@ -541,6 +577,137 @@ def test_v1_server_to_device_messages_receive_protocol_envelope():
         assert sent["device_id"] == device_id
         assert sent["message_id"]
         assert sent["occurred_at"]
+    finally:
+        connection_manager.device_connections.pop(device_id, None)
+        connection_manager.device_protocol_versions.pop(device_id, None)
+
+
+def test_durable_transport_outbox_encrypts_replays_and_acknowledges(isolated_db):
+    from sqlalchemy import select
+    from app.models.device_transport import DeviceTransportMessage, TransportDirection, TransportStatus
+    from app.websocket.transport_store import (
+        acknowledge_outbound, persist_outbound, record_outbound_attempt, replayable_outbound,
+    )
+
+    user = _create_user(isolated_db, "transport-outbox@test.local", "transport-outbox")
+    device = Device(
+        id=uuid.uuid4(), user_id=user.id, name="Transport device",
+        device_type=DeviceType.WINDOWS, status=DeviceStatus.ACTIVE,
+    )
+
+    async def _run():
+        async with isolated_db() as db:
+            db.add(device)
+            await db.commit()
+
+        payload = {
+            "type": "execution_assignment",
+            "protocol_version": 1,
+            "message_id": "outbox-1",
+            "device_id": str(device.id),
+            "lease_token": "sensitive-lease-token",
+        }
+        await persist_outbound(str(device.id), payload, replay_safe=True)
+        await record_outbound_attempt(str(device.id), "outbox-1")
+        unsafe_payload = {
+            "type": "tool_request", "protocol_version": 1,
+            "message_id": "outbox-unsafe", "device_id": str(device.id),
+            "tool_name": "execute_command",
+        }
+        await persist_outbound(str(device.id), unsafe_payload, replay_safe=False)
+        await record_outbound_attempt(str(device.id), "outbox-unsafe")
+        replayed = await replayable_outbound(str(device.id))
+        assert replayed == [payload]
+
+        async with isolated_db() as db:
+            row = (await db.execute(select(DeviceTransportMessage).where(
+                DeviceTransportMessage.message_id == "outbox-1",
+                DeviceTransportMessage.direction == TransportDirection.OUTBOUND,
+            ))).scalar_one()
+            assert row.status == TransportStatus.PENDING
+            assert "sensitive-lease-token" not in row.encrypted_payload
+
+        assert await acknowledge_outbound(str(device.id), "outbox-1", "processed")
+        assert await acknowledge_outbound(str(device.id), "outbox-unsafe", "uncertain")
+        assert await replayable_outbound(str(device.id)) == []
+        assert not await acknowledge_outbound(str(device.id), "outbox-1", "processed")
+
+    asyncio.run(_run())
+
+
+def test_durable_transport_inbox_deduplicates_and_detects_message_id_reuse(isolated_db):
+    from sqlalchemy import select
+    from app.models.device_transport import DeviceTransportMessage, TransportDirection, TransportStatus
+    from app.websocket.transport_store import claim_inbound, complete_inbound
+
+    user = _create_user(isolated_db, "transport-inbox@test.local", "transport-inbox")
+    device = Device(
+        id=uuid.uuid4(), user_id=user.id, name="Inbox device",
+        device_type=DeviceType.WINDOWS, status=DeviceStatus.ACTIVE,
+    )
+
+    async def _run():
+        async with isolated_db() as db:
+            db.add(device)
+            await db.commit()
+
+        message = {
+            "type": "heartbeat", "protocol_version": 1, "message_id": "inbox-1",
+            "device_id": str(device.id), "occurred_at": datetime.now(timezone.utc).isoformat(),
+        }
+        assert await claim_inbound(str(device.id), message) == "new"
+        assert await claim_inbound(str(device.id), message) == "uncertain"
+        await complete_inbound(str(device.id), "inbox-1")
+        assert await claim_inbound(str(device.id), message) == "processed"
+
+        changed = dict(message, timestamp="different-payload")
+        assert await claim_inbound(str(device.id), changed) == "conflict"
+
+        async with isolated_db() as db:
+            row = (await db.execute(select(DeviceTransportMessage).where(
+                DeviceTransportMessage.message_id == "inbox-1",
+                DeviceTransportMessage.direction == TransportDirection.INBOUND,
+            ))).scalar_one()
+            assert row.status == TransportStatus.ACKED
+            assert row.encrypted_payload is None
+
+    asyncio.run(_run())
+
+
+def test_server_replays_only_store_selected_device_messages(monkeypatch):
+    from app.websocket import transport_store
+
+    device_id = str(uuid.uuid4())
+    payload = {
+        "type": "execution_assignment",
+        "protocol_version": 1,
+        "message_id": "replay-server-1",
+        "device_id": device_id,
+        "occurred_at": datetime.now(timezone.utc).isoformat(),
+    }
+    events = []
+
+    class _FakeSocket:
+        async def send_json(self, message):
+            events.append(("send", message))
+
+    async def _replay(_device_id):
+        return [payload]
+
+    async def _attempt(_device_id, message_id):
+        events.append(("attempt", message_id))
+
+    monkeypatch.setattr(transport_store, "replayable_outbound", _replay)
+    monkeypatch.setattr(transport_store, "record_outbound_attempt", _attempt)
+    socket = _FakeSocket()
+    connection_manager.device_connections[device_id] = socket
+    connection_manager.device_protocol_versions[device_id] = 1
+    try:
+        assert asyncio.run(connection_manager.replay_pending_device_messages(device_id)) == 1
+        assert events == [
+            ("attempt", "replay-server-1"),
+            ("send", payload),
+        ]
     finally:
         connection_manager.device_connections.pop(device_id, None)
         connection_manager.device_protocol_versions.pop(device_id, None)

@@ -157,8 +157,16 @@ authenticated socket before dispatching inbound messages. Server-to-device messa
 are stamped with the same envelope by the connection manager. Protocol 0 retains the
 existing unversioned message shape.
 
-This is a compatibility and validation foundation, not yet a durable transport:
-message IDs are not yet deduplicated in a durable inbox, outbound messages are not
-persistently queued, and acknowledgements/replay cursors are not implemented. Do not
-claim at-least-once delivery or exactly-once tool execution. Those are the next protocol
-stages and must include side-effect-safe idempotency before automatic retries.
+This negotiation/envelope layer is now backed by durable transport receipts and explicit ACKs (see the next section). Protocol 0 remains unversioned and does not receive these guarantees.
+
+## Durable device transport — 2026-12-09
+
+Migration `20261209_03` adds `device_transport_messages`, keyed uniquely by device, direction, and message ID. The server stores outbound payloads encrypted with the configured application encryption key before attempting a v1 socket write. The local agent stores outbound payloads encrypted in its SQLite transport database using a key derived from its device auth token. Both sides retain stable message IDs across retries and acknowledge `processed`, `duplicate`, or `uncertain` outcomes.
+
+Both directions maintain durable inbox receipts with payload hashes. The server does not retain inbound message bodies; it records the authenticated device, message ID, type, hash, and processing state. The local agent records received message IDs and processing state in a WAL-mode SQLite database under the user's application-data directory. A receiver commits the receipt before dispatch and marks it complete only after its handler returns. Repeated completed messages are not dispatched again. A message ID reused with a different payload is rejected.
+
+Automatic replay is deliberately allowlisted. Heartbeats are ephemeral (not written to the receipt tables) and prompt pending safe-message replay. Execution acceptance, tool responses, workspace approval responses, cancellation acknowledgements, execution assignments/releases, lease-status controls, and ping-style controls are considered safe under their current idempotent handling. A non-replay-safe message that was attempted but not acknowledged becomes `UNCERTAIN` and is never automatically re-executed. This is particularly important for `tool_request`, workspace approval mutations, and lease-renewal messages.
+
+If a process crashes after a receipt is committed as `PROCESSING` but before completion is recorded, a redelivery is classified as `uncertain`; it is not dispatched again. This intentionally prefers preventing duplicate side effects over silently guessing whether an operation ran. Such records require operational reconciliation. ACK frames themselves are not queued, and periodic heartbeats / subsequent traffic prompt pending safe messages to be retried. Acknowledged outbound receipts are pruned after 30 days and processed inbox receipts after 90 days; ambiguous and still-pending records are retained for reconciliation.
+
+This provides durable receipts, duplicate suppression, encrypted pending outboxes, ACKs, and conservative reconnect replay. It does **not** provide exactly-once side effects, and it does not promise at-least-once completion for non-idempotent operations. There is no automatic retry of ambiguous commands, and operators must inspect the execution/workspace state before deciding how to recover them. Protocol 0 clients retain the old best-effort behavior.

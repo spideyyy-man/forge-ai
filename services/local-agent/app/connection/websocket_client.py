@@ -5,6 +5,9 @@ import logging
 import uuid
 from typing import Optional, Callable, Awaitable
 from datetime import datetime, timezone
+from pathlib import Path
+
+from app.connection.transport_store import DeviceInboxStore
 
 try:
     import websockets
@@ -27,6 +30,7 @@ class WebSocketClient:
         on_message: Callable[[dict], Awaitable[None]],
         heartbeat_interval: int = 30,
         max_reconnect_delay: int = 60,
+        inbox_path: str | Path | None = None,
     ):
         self.server_url = server_url
         self.device_id = device_id
@@ -40,6 +44,11 @@ class WebSocketClient:
         self._reconnect_delay = 1
         self._should_run = True
         self._protocol_version = 0
+        self._deferred_tasks: set[asyncio.Task] = set()
+        self._inbox = DeviceInboxStore(
+            inbox_path or (Path.home() / ".forge-ai" / "transport-inbox.sqlite3"),
+            encryption_secret=auth_token,
+        )
 
     @property
     def is_connected(self) -> bool:
@@ -83,6 +92,12 @@ class WebSocketClient:
                     self._connected = True
                     self._reconnect_delay = 1
                     logger.info("Connected and authenticated.")
+                    if self._protocol_version == 1:
+                        await self._replay_outbound()
+                        await self.send({
+                            "type": "heartbeat",
+                            "timestamp": datetime.now(timezone.utc).isoformat(),
+                        })
 
                     # Start heartbeat and message loop
                     heartbeat_task = asyncio.create_task(self._heartbeat_loop())
@@ -94,7 +109,7 @@ class WebSocketClient:
                                     logger.error(f"Server revoked/rejected session: {message.get('message')}")
                                     self._should_run = False
                                     break
-                                await self.on_message(message)
+                                await self._dispatch_inbound(message)
                             except json.JSONDecodeError:
                                 logger.error(f"Invalid JSON received: {str(raw_message)[:100]}")
                             except Exception as e:
@@ -107,6 +122,7 @@ class WebSocketClient:
                             pass
                         self._connected = False
                         self._ws = None
+                        await asyncio.to_thread(self._inbox.mark_ambiguous)
 
             except Exception as e:
                 self._connected = False
@@ -134,20 +150,131 @@ class WebSocketClient:
             except Exception as e:
                 logger.error(f"Heartbeat error: {e}")
 
-    async def send(self, message: dict):
-        """Send a message using the negotiated device protocol envelope."""
-        if self._ws and self._connected:
+    async def _send_message_ack(self, message_id: str, status: str):
+        await self.send({
+            "type": "message_ack",
+            "acknowledged_message_id": message_id,
+            "status": status,
+        })
+
+    async def _dispatch_inbound(self, message: dict):
+        """Durably claim v1 messages before dispatch and ACK only completed handlers."""
+        if message.get("type") == "message_ack":
+            if (
+                self._protocol_version != 1
+                or type(message.get("protocol_version")) is not int
+                or message.get("protocol_version") != 1
+                or message.get("device_id") != self.device_id
+                or not isinstance(message.get("message_id"), str)
+                or not isinstance(message.get("occurred_at"), str)
+            ):
+                logger.warning("Rejected malformed server message acknowledgement")
+                return
+            acknowledged_id = message.get("acknowledged_message_id")
+            if isinstance(acknowledged_id, str) and len(acknowledged_id) <= 64:
+                await asyncio.to_thread(self._inbox.acknowledge, acknowledged_id, message.get("status"))
+            await self.on_message(message)
+            await self._replay_outbound()
+            return
+        if self._protocol_version != 1 or message.get("type") == "auth_error":
+            await self.on_message(message)
+            return
+        message_id = message.get("message_id")
+        if not isinstance(message_id, str) or not message_id or len(message_id) > 64:
+            logger.warning("Rejected server message without a valid v1 message_id")
+            return
+        claim = await asyncio.to_thread(self._inbox.claim, message)
+        if claim == "processed":
+            await self._send_message_ack(message_id, "duplicate")
+            await self._replay_outbound()
+            return
+        if claim != "new":
+            logger.warning("Server message %s is %s; refusing automatic re-execution", message_id, claim)
+            await self._send_message_ack(message_id, "uncertain")
+            return
+        try:
+            result = await self.on_message(message)
+        except Exception:
+            await asyncio.to_thread(self._inbox.mark_uncertain, message_id)
+            await self._send_message_ack(message_id, "uncertain")
+            raise
+        if isinstance(result, asyncio.Future):
+            task = asyncio.create_task(self._finish_deferred_inbound(message_id, result))
+            self._deferred_tasks.add(task)
+            task.add_done_callback(self._deferred_tasks.discard)
+            return
+        if result is False:
+            await asyncio.to_thread(self._inbox.mark_uncertain, message_id)
+            await self._send_message_ack(message_id, "uncertain")
+            return
+        await asyncio.to_thread(self._inbox.complete, message_id)
+        await self._send_message_ack(message_id, "processed")
+        await self._replay_outbound()
+
+    async def _finish_deferred_inbound(self, message_id: str, task: asyncio.Future):
+        try:
+            result = await task
+            if result is False:
+                await asyncio.to_thread(self._inbox.mark_uncertain, message_id)
+                await self._send_message_ack(message_id, "uncertain")
+                return
+            await asyncio.to_thread(self._inbox.complete, message_id)
+            await self._send_message_ack(message_id, "processed")
+            await self._replay_outbound()
+        except Exception:
+            logger.exception("Deferred server message %s failed", message_id)
+            await asyncio.to_thread(self._inbox.mark_uncertain, message_id)
+            await self._send_message_ack(message_id, "uncertain")
+
+    async def _replay_outbound(self):
+        """Replay safe receipts and never-attempted messages after reconnect."""
+        if not self._ws or not self._connected or self._protocol_version != 1:
+            return 0
+        messages = await asyncio.to_thread(self._inbox.replayable)
+        sent = 0
+        for message in messages:
+            if not self._connected or self._ws is None:
+                break
+            await asyncio.to_thread(self._inbox.mark_attempt, message["message_id"])
             try:
-                outbound = dict(message)
-                if self._protocol_version == 1:
-                    outbound.setdefault("protocol_version", 1)
-                    outbound.setdefault("message_id", str(uuid.uuid4()))
-                    outbound.setdefault("device_id", self.device_id)
-                    outbound.setdefault("occurred_at", datetime.now(timezone.utc).isoformat())
-                await self._ws.send(json.dumps(outbound, default=str))
-            except Exception as e:
-                logger.error(f"Send error: {e}")
+                await self._ws.send(json.dumps(message, default=str))
+                sent += 1
+            except Exception as exc:
+                logger.warning("Could not replay outbound message %s: %s", message.get("message_id"), exc)
                 self._connected = False
+                await asyncio.to_thread(self._inbox.mark_ambiguous)
+                break
+        return sent
+
+    async def send(self, message: dict) -> bool:
+        """Persist v1 outbound frames before sending; ACKs are deliberately not queued."""
+        if not self._ws or not self._connected:
+            return False
+        outbound = dict(message)
+        durable = self._protocol_version == 1 and outbound.get("type") not in {"message_ack", "heartbeat"}
+        if self._protocol_version == 1:
+            outbound.setdefault("protocol_version", 1)
+            outbound.setdefault("message_id", str(uuid.uuid4()))
+            outbound.setdefault("device_id", self.device_id)
+            outbound.setdefault("occurred_at", datetime.now(timezone.utc).isoformat())
+        if durable:
+            replay_safe = outbound.get("type") in {
+                "execution_accepted",
+                "tool_response",
+                "workspace_approval_response",
+                "cancel_ack",
+            }
+            await asyncio.to_thread(self._inbox.enqueue, outbound, replay_safe=replay_safe)
+            await asyncio.to_thread(self._inbox.mark_attempt, outbound["message_id"])
+        try:
+            await self._ws.send(json.dumps(outbound, default=str))
+            return True
+        except Exception as e:
+            logger.error(f"Send error: {e}")
+            self._connected = False
+            if durable:
+                await asyncio.to_thread(self._inbox.mark_ambiguous)
+            return False
 
     async def disconnect(self):
         """Gracefully disconnect."""
