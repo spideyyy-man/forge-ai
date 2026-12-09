@@ -1,8 +1,9 @@
 """Authentication schemas."""
-from pydantic import BaseModel, EmailStr, Field
-from uuid import UUID
+
 from datetime import datetime
-from typing import Optional
+from uuid import UUID
+
+from pydantic import BaseModel, Field
 
 
 class UserCreate(BaseModel):
@@ -12,8 +13,8 @@ class UserCreate(BaseModel):
 
 
 class UserLogin(BaseModel):
-    email: str
-    password: str
+    email: str = Field(..., min_length=3, max_length=255)
+    password: str = Field(..., min_length=1, max_length=128)
 
 
 class UserResponse(BaseModel):
@@ -23,14 +24,14 @@ class UserResponse(BaseModel):
     is_active: bool
     is_verified: bool
     created_at: datetime
-    updated_at: Optional[datetime] = None
+    updated_at: datetime | None = None
 
     model_config = {"from_attributes": True}
 
 
 class TokenResponse(BaseModel):
     access_token: str
-    refresh_token: Optional[str] = None
+    refresh_token: str | None = None
     token_type: str = "bearer"
 
 
@@ -43,4 +44,4 @@ class TokenPayload(BaseModel):
     exp: int
     iat: int
     type: str
-    email: Optional[str] = None
+    email: str | None = None
