@@ -1,4 +1,4 @@
-import { expect, test, type WebSocketRoute } from "@playwright/test";
+import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 
 const user = { id: "e2e-user", email: "e2e@forge.local", username: "E2E User", is_verified: true };
 const project = { id: "e2e-project", name: "Acceptance Project", description: "Isolated browser fixture", status: "ACTIVE", workspace_id: "e2e-workspace", root_path: "C:/forge-e2e", privacy_mode: "CLOUD_ASSISTED", settings: {}, created_at: new Date().toISOString() };
@@ -6,9 +6,24 @@ const conversation = { id: "e2e-conversation", title: "Approval acceptance task"
 const device = { id: "e2e-device", name: "E2E Local Agent", device_type: "WINDOWS", status: "ACTIVE", is_connected: true, os_info: "Windows", created_at: new Date().toISOString() };
 const workspace = { id: "e2e-workspace", device_id: device.id, name: "E2E Workspace", root_path: "C:/forge-e2e", is_active: true, created_at: new Date().toISOString() };
 
-async function mockApi(page: import("@playwright/test").Page) {
+type ReplayEvent = {
+  sequence: number;
+  message_id: string;
+  type: string;
+  tool?: string;
+  tool_call_id?: string;
+  ok?: boolean;
+  target?: string;
+};
+
+async function mockApi(
+  page: Page,
+  getEvents: () => ReplayEvent[] = () => [],
+  getExecutionId: () => string = () => "e2e-execution-1",
+) {
   await page.route("**/api/**", async (route) => {
-    const { pathname } = new URL(route.request().url());
+    const url = new URL(route.request().url());
+    const { pathname } = url;
     const path = pathname.replace(/^.*\/api/, "");
     const method = route.request().method();
     let body: unknown = {};
@@ -23,6 +38,24 @@ async function mockApi(page: import("@playwright/test").Page) {
     else if (["/conversations/", "/conversations"].includes(path)) body = [conversation];
     else if (path === `/conversations/${conversation.id}`) body = conversation;
     else if (path === `/conversations/${conversation.id}/messages`) body = [];
+    else if (path === `/conversations/${conversation.id}/run/events`) {
+      const allEvents = getEvents();
+      const after = Number(url.searchParams.get("after_sequence") || 0);
+      const limit = Number(url.searchParams.get("limit") || 250);
+      const executionId = getExecutionId();
+      const events = allEvents.filter((event) => event.sequence > after).slice(0, limit);
+      const lastSequence = allEvents.at(-1)?.sequence || 0;
+      body = {
+        conversation_id: conversation.id,
+        execution_id: executionId,
+        execution_status: "RUNNING",
+        last_sequence: lastSequence,
+        events,
+        next_after_sequence: events.at(-1)?.sequence || after,
+        has_more: events.length > 0 && events.at(-1)!.sequence < lastSequence,
+        cursor_reset: !url.searchParams.has("execution_id") && after > lastSequence,
+      };
+    }
     else if (path === `/conversations/${conversation.id}/run`) body = { status: "RUNNING", conversation_id: conversation.id, pending_approval: null, events: [] };
     else if (path === "/settings/approval-policy") body = { modes: { file_read: "auto", file_write: "approve", command_exec: "approve", git_write: "approve" } };
     else if (path === "/skills/preferences") body = { enabled_skill_ids: [] };
@@ -31,8 +64,19 @@ async function mockApi(page: import("@playwright/test").Page) {
   });
 }
 
-test("sign in, receive an edit approval, and send the approval decision", async ({ page }) => {
+async function signInAndOpenConversation(page: Page) {
   await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/agent-studio");
+  await expect(page.getByRole("heading", { name: "Sign in to FORGE AI" })).toBeVisible();
+  await page.getByLabel("Email").fill("e2e@forge.local");
+  await page.getByLabel("Password").fill("e2e-password");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByText("Agent Studio", { exact: true }).first()).toBeVisible();
+  await page.goto(`/agent-studio?c=${conversation.id}`);
+  await expect(page.getByRole("tab", { name: conversation.title })).toBeVisible();
+}
+
+test("sign in, receive an edit approval, and send the approval decision", async ({ page }) => {
   await mockApi(page);
   const decisions: Record<string, unknown>[] = [];
   let signalReady!: () => void;
@@ -48,16 +92,8 @@ test("sign in, receive an edit approval, and send the approval decision", async 
     });
   });
 
-  await page.goto("/agent-studio");
-  await expect(page.getByRole("heading", { name: "Sign in to FORGE AI" })).toBeVisible();
-  await page.getByLabel("Email").fill("e2e@forge.local");
-  await page.getByLabel("Password").fill("e2e-password");
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByText("Agent Studio", { exact: true }).first()).toBeVisible();
-  await page.goto(`/agent-studio?c=${conversation.id}`);
+  await signInAndOpenConversation(page);
   await ready;
-  await expect(page.getByRole("tab", { name: conversation.title })).toBeVisible();
-  // Let Agent Studio finish hydrating the deep-linked conversation and attach its WS subscriber.
   await page.waitForTimeout(500);
 
   expect(browserSocket).toBeTruthy();
@@ -70,4 +106,90 @@ test("sign in, receive an edit approval, and send the approval decision", async 
   await expect.poll(() => decisions.length).toBe(1);
   expect(decisions[0]).toMatchObject({ type: "approval_decision", approval_id: "e2e-approval-1", conversation_id: conversation.id, approved: true });
   await expect(approval).toHaveCount(0);
+});
+
+test("recovers sequence gaps and replays a new execution generation after reconnect without duplicates", async ({ page }) => {
+  let executionId = "e2e-execution-1";
+  const history: ReplayEvent[] = [
+    { sequence: 1, message_id: "event-1", type: "tool_call", tool: "read_file", tool_call_id: "call-1", target: "src/first.ts" },
+  ];
+  await mockApi(page, () => history, () => executionId);
+
+  let activeSocket: WebSocketRoute | undefined;
+  let authCount = 0;
+  await page.routeWebSocket(/\/ws\/user\//, (socket) => {
+    activeSocket = socket;
+    socket.onMessage((raw) => {
+      const message = JSON.parse(String(raw)) as Record<string, unknown>;
+      if (message.type === "auth") {
+        authCount += 1;
+        socket.send(JSON.stringify({ type: "auth_success" }));
+      }
+    });
+  });
+
+  await signInAndOpenConversation(page);
+  await expect(page.getByText("Task activity (1 step)")).toBeVisible();
+  await expect(page.getByText("Reading src/first.ts")).toBeVisible();
+  await expect.poll(() => authCount).toBeGreaterThanOrEqual(1);
+  const authCountBeforeDisconnect = authCount;
+
+  // The browser misses sequence 2 and receives sequence 3. The client must fetch
+  // both durable records and apply them in order rather than dropping the gap.
+  history.push(
+    { sequence: 2, message_id: "event-2", type: "tool_result", tool: "read_file", tool_call_id: "call-1", ok: true, target: "src/first.ts" },
+    { sequence: 3, message_id: "event-3", type: "tool_call", tool: "read_file", tool_call_id: "call-2", target: "src/second.ts" },
+  );
+  activeSocket!.send(JSON.stringify({
+    type: "agent_event",
+    conversation_id: conversation.id,
+    execution_id: executionId,
+    event_sequence: 3,
+    event_type: "tool_call",
+    message_id: "event-3",
+    tool: "read_file",
+    tool_call_id: "call-2",
+    target: "src/second.ts",
+  }));
+  await expect(page.getByText("Task activity (2 steps)")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Task activity" }).getByText("Reading src/second.ts")).toBeVisible();
+
+  // Duplicate and stale live frames must not create extra activity rows.
+  activeSocket!.send(JSON.stringify({
+    type: "agent_event", conversation_id: conversation.id, execution_id: executionId,
+    event_sequence: 3, event_type: "tool_call", message_id: "event-3",
+    tool: "read_file", tool_call_id: "call-2", target: "src/second.ts",
+  }));
+  activeSocket!.send(JSON.stringify({
+    type: "agent_event", conversation_id: conversation.id, execution_id: executionId,
+    event_sequence: 2, event_type: "tool_result", message_id: "event-2",
+    tool: "read_file", tool_call_id: "call-1", ok: true, target: "src/first.ts",
+  }));
+  await page.waitForTimeout(100);
+  await expect(page.getByText("Task activity (2 steps)")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Task activity" }).getByText("Reading src/second.ts")).toHaveCount(1);
+
+  // Disconnect while the run is active. On reconnect the server has advanced to
+  // a new execution generation whose sequence starts over at one.
+  executionId = "e2e-execution-2";
+  history.splice(0, history.length,
+    { sequence: 1, message_id: "generation-2-event-1", type: "tool_call", tool: "read_file", tool_call_id: "call-new", target: "src/new-generation.ts" },
+    { sequence: 2, message_id: "generation-2-event-2", type: "tool_result", tool: "read_file", tool_call_id: "call-new", ok: true, target: "src/new-generation.ts" },
+  );
+  await activeSocket!.close({ code: 1011, reason: "fault injection: browser disconnect" });
+  await expect.poll(() => authCount, { timeout: 15_000 }).toBeGreaterThan(authCountBeforeDisconnect);
+  await expect(page.getByText("Task activity (1 step)")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Task activity" }).getByText("Reading src/new-generation.ts")).toBeVisible();
+  await expect(page.getByText("Reading src/first.ts")).toHaveCount(0);
+
+  // Replayed events may race with already queued live frames; the cursor must
+  // remain idempotent across both delivery paths.
+  activeSocket!.send(JSON.stringify({
+    type: "agent_event", conversation_id: conversation.id, execution_id: executionId,
+    event_sequence: 1, event_type: "tool_call", message_id: "generation-2-event-1",
+    tool: "read_file", tool_call_id: "call-new", target: "src/new-generation.ts",
+  }));
+  await page.waitForTimeout(100);
+  await expect(page.getByText("Task activity (1 step)")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Task activity" }).getByText("Reading src/new-generation.ts")).toHaveCount(1);
 });
