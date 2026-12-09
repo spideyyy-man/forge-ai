@@ -1,15 +1,16 @@
 """Development startup migrations must work on fresh and older SQLite databases."""
 
-from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, inspect
 
+from alembic import command
 from app.core.config import settings
 from app.main import _run_dev_migrations
 
 
 def _migration_config():
     from pathlib import Path
+
     return Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
 
 
@@ -23,11 +24,26 @@ def _assert_head_schema(database_path):
         assert "conversation_contexts" in inspector.get_table_names()
         device_columns = {column["name"] for column in inspector.get_columns("devices")}
         assert {"pairing_failed_attempts", "pairing_locked_until"} <= device_columns
+
+        assert "login_attempt_buckets" in inspector.get_table_names()
+        login_columns = {
+            column["name"] for column in inspector.get_columns("login_attempt_buckets")
+        }
+        required_login_columns = {
+            "bucket_key",
+            "failed_attempts",
+            "window_started_at",
+            "locked_until",
+        }
+        assert required_login_columns <= login_columns
+        login_indexes = {index["name"] for index in inspector.get_indexes("login_attempt_buckets")}
+        assert "ix_login_attempt_buckets_window_started_at" in login_indexes
+
         with engine.connect() as connection:
             revision = connection.exec_driver_sql(
                 "SELECT version_num FROM alembic_version"
             ).scalar_one()
-        assert revision == "20261209_01"
+        assert revision == "20261209_02"
     finally:
         engine.dispose()
 
