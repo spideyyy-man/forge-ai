@@ -2,6 +2,7 @@
 import asyncio
 import json
 import logging
+import uuid
 from typing import Optional, Callable, Awaitable
 from datetime import datetime, timezone
 
@@ -38,6 +39,7 @@ class WebSocketClient:
         self._connected = False
         self._reconnect_delay = 1
         self._should_run = True
+        self._protocol_version = 0
 
     @property
     def is_connected(self) -> bool:
@@ -60,6 +62,7 @@ class WebSocketClient:
                         "type": "auth",
                         "device_id": self.device_id,
                         "auth_token": self.auth_token,
+                        "protocol_versions": [1],
                     }))
 
                     # Wait for explicit auth_success within timeout
@@ -72,6 +75,10 @@ class WebSocketClient:
                     if response.get("type") != "auth_success":
                         logger.error(f"Unexpected authentication response: {response.get('type')}")
                         raise ConnectionError("Unexpected authentication response from server")
+                    negotiated_version = response.get("protocol_version", 0)
+                    if type(negotiated_version) is not int or negotiated_version not in (0, 1):
+                        raise ConnectionError("Server selected an unsupported device protocol version")
+                    self._protocol_version = negotiated_version
 
                     self._connected = True
                     self._reconnect_delay = 1
@@ -128,10 +135,16 @@ class WebSocketClient:
                 logger.error(f"Heartbeat error: {e}")
 
     async def send(self, message: dict):
-        """Send a message to the server."""
+        """Send a message using the negotiated device protocol envelope."""
         if self._ws and self._connected:
             try:
-                await self._ws.send(json.dumps(message, default=str))
+                outbound = dict(message)
+                if self._protocol_version == 1:
+                    outbound.setdefault("protocol_version", 1)
+                    outbound.setdefault("message_id", str(uuid.uuid4()))
+                    outbound.setdefault("device_id", self.device_id)
+                    outbound.setdefault("occurred_at", datetime.now(timezone.utc).isoformat())
+                await self._ws.send(json.dumps(outbound, default=str))
             except Exception as e:
                 logger.error(f"Send error: {e}")
                 self._connected = False
@@ -140,6 +153,7 @@ class WebSocketClient:
         """Gracefully disconnect."""
         self._should_run = False
         self._connected = False
+        self._protocol_version = 0
         if self._ws:
             try:
                 await self._ws.close()

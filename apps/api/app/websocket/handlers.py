@@ -1,6 +1,7 @@
 """WebSocket message handlers."""
 import logging
 import uuid
+from datetime import datetime
 from typing import Optional
 
 from sqlalchemy import select
@@ -43,6 +44,29 @@ async def handle_websocket_message(
 async def handle_device_message(data: dict, device_id: str):
     """Handle messages from local workspace agents."""
     msg_type = data.get("type")
+    protocol_version = connection_manager.device_protocol_versions.get(device_id, 0)
+    if protocol_version == 1:
+        message_id = data.get("message_id")
+        occurred_at = data.get("occurred_at")
+        if (
+            type(data.get("protocol_version")) is not int
+            or data.get("protocol_version") != 1
+            or data.get("device_id") != device_id
+            or not isinstance(message_id, str)
+            or not message_id
+            or len(message_id) > 64
+            or not isinstance(occurred_at, str)
+            or len(occurred_at) > 40
+        ):
+            logger.warning("Rejected malformed or mismatched v1 message from device %s", device_id)
+            return
+        try:
+            parsed_timestamp = datetime.fromisoformat(occurred_at.replace("Z", "+00:00"))
+            if parsed_timestamp.tzinfo is None:
+                raise ValueError("timestamp must include a timezone")
+        except ValueError:
+            logger.warning("Rejected invalid v1 occurrence timestamp from device %s", device_id)
+            return
 
     if msg_type == "heartbeat":
         logger.debug(f"Heartbeat from device {device_id}")

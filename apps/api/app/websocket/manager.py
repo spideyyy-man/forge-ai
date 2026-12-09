@@ -16,6 +16,8 @@ class ConnectionManager:
     def __init__(self):
         self.user_connections: Dict[str, WebSocket] = {}
         self.device_connections: Dict[str, WebSocket] = {}
+        # Negotiated per-socket protocol version; 0 is the legacy unversioned contract.
+        self.device_protocol_versions: Dict[str, int] = {}
         self.pending_requests: Dict[str, dict] = {}
         # approval_id -> {"future": Future, "user_id": str, "conversation_id": str, "proposal": dict}
         self.pending_approvals: Dict[str, dict] = {}
@@ -39,8 +41,8 @@ class ConnectionManager:
         self.user_connections[user_id] = websocket
         logger.info(f"User {user_id} connected via WebSocket")
 
-    async def connect_device(self, websocket: WebSocket, device_id: str):
-        """Register a device WebSocket connection (already accepted)."""
+    async def connect_device(self, websocket: WebSocket, device_id: str, *, protocol_version: int = 0):
+        """Register a device WebSocket connection and its negotiated protocol version."""
         previous = self.device_connections.get(device_id)
         if previous is not None and previous is not websocket:
             try:
@@ -48,7 +50,8 @@ class ConnectionManager:
             except Exception:
                 pass
         self.device_connections[device_id] = websocket
-        logger.info(f"Device {device_id} connected via WebSocket")
+        self.device_protocol_versions[device_id] = protocol_version
+        logger.info("Device %s connected via WebSocket (protocol v%s)", device_id, protocol_version)
         await self._persist_device_presence(device_id, connected=True)
 
     def disconnect_user(self, user_id: str, websocket: Optional[WebSocket] = None):
@@ -69,6 +72,7 @@ class ConnectionManager:
         if websocket is not None and current is not websocket:
             return
         self.device_connections.pop(device_id, None)
+        self.device_protocol_versions.pop(device_id, None)
         self._fail_device_requests(device_id)
         logger.info(f"Device {device_id} disconnected")
 
@@ -81,6 +85,7 @@ class ConnectionManager:
     ) -> bool:
         """Immediately disconnect and close an active device WebSocket (e.g. on revocation)."""
         ws = self.device_connections.pop(device_id, None)
+        self.device_protocol_versions.pop(device_id, None)
         self._fail_device_requests(device_id)
         if ws is None:
             return False
@@ -236,8 +241,15 @@ class ConnectionManager:
         ws = self.device_connections.get(device_id)
         if ws is None:
             raise ConnectionError(f"Local agent {device_id} is not connected")
+        protocol_version = self.device_protocol_versions.get(device_id, 0)
+        outbound = dict(message)
+        if protocol_version == 1:
+            outbound.setdefault("protocol_version", 1)
+            outbound.setdefault("message_id", str(uuid.uuid4()))
+            outbound.setdefault("device_id", device_id)
+            outbound.setdefault("occurred_at", datetime.now(timezone.utc).isoformat())
         try:
-            await ws.send_json(message)
+            await ws.send_json(outbound)
         except Exception as exc:
             logger.error("Error sending to device %s: %s", device_id, exc)
             self.disconnect_device(device_id, websocket=ws)

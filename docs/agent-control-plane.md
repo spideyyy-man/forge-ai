@@ -140,3 +140,25 @@ Critical event sequence allocation now includes `status = RUNNING` in the same c
 - Alembic migration `20261203_07`: SQLite upgrade/downgrade/re-upgrade passed; current head is `20261203_07`.
 - API compileall and `git diff --check`: passed.
 - Web TypeScript `tsc --noEmit`: passed. Targeted ESLint on changed web files: zero errors, with existing repository warnings reported.
+
+
+## Device Protocol v1 Negotiation — 2026-12-09
+
+The native paired-device WebSocket now negotiates a session protocol version during
+authentication. Updated local agents offer `protocol_versions: [1]`; the server selects
+the highest mutually supported version and returns it in `auth_success`. The current
+server supports v1. Clients that omit the offer remain on protocol 0 during migration;
+an explicit offer with no supported version is rejected.
+
+For v1 sessions, the local-agent send boundary adds a common envelope:
+`protocol_version`, `message_id`, authenticated `device_id`, and `occurred_at`.
+The server validates the version, message ID, and device identity against the
+authenticated socket before dispatching inbound messages. Server-to-device messages
+are stamped with the same envelope by the connection manager. Protocol 0 retains the
+existing unversioned message shape.
+
+This is a compatibility and validation foundation, not yet a durable transport:
+message IDs are not yet deduplicated in a durable inbox, outbound messages are not
+persistently queued, and acknowledgements/replay cursors are not implemented. Do not
+claim at-least-once delivery or exactly-once tool execution. Those are the next protocol
+stages and must include side-effect-safe idempotency before automatic retries.
