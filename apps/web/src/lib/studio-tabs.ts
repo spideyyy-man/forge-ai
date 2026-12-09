@@ -1,4 +1,4 @@
-import type { Conversation, Message, Project, RunRecord } from "@/types";
+import type { Conversation, ExecutionEventRecord, Message, Project, RunRecord } from "@/types";
 
 export const MAX_STUDIO_TABS = 8;
 export const MAX_DRAFT_CHARS = 16_000;
@@ -21,6 +21,7 @@ export interface StudioActivityItem {
   id: string;
   label: string;
   tool?: string;
+  toolCallId?: string;
   status: "running" | "done" | "error";
 }
 
@@ -71,6 +72,8 @@ export interface StudioTab {
   activityOpen: boolean;
   currentActivity: string | null;
   runRecord: RunRecord | null;
+  executionId: string | null;
+  lastEventSequence: number;
   approval: StudioApproval | null;
   cancelling: boolean;
   error: string | null;
@@ -213,6 +216,8 @@ export function createDraftTab(defaults: DraftTabDefaults = {}, tabId?: string):
     activityOpen: true,
     currentActivity: null,
     runRecord: null,
+    executionId: null,
+    lastEventSequence: 0,
     approval: null,
     cancelling: false,
     error: null,
@@ -254,6 +259,8 @@ export function createConversationTab(
     activityOpen: true,
     currentActivity: null,
     runRecord: null,
+    executionId: null,
+    lastEventSequence: 0,
     approval: null,
     cancelling: false,
     error: null,
@@ -460,6 +467,42 @@ export function attachConversationToTab(
   }));
 }
 
+type ReplayActivityEvent = {
+  sequence?: number;
+  seq?: number;
+  message_id?: string;
+  type?: string;
+  tool?: string;
+  tool_call_id?: string;
+  ok?: boolean;
+  target?: string;
+};
+
+function buildReplayActivity(events: ReplayActivityEvent[]): StudioActivityItem[] {
+  const items = new Map<string, StudioActivityItem>();
+  for (const event of events) {
+    if (event.type === "tool_call" && event.tool) {
+      const toolCallId = event.tool_call_id || event.message_id || String(event.sequence ?? event.seq ?? items.size);
+      const id = `call-${toolCallId}`;
+      items.set(id, {
+        id,
+        toolCallId: event.tool_call_id,
+        tool: event.tool,
+        label: formatToolLabel(event.tool, event.target ? { path: event.target } : undefined),
+        status: "running",
+      });
+    } else if (event.type === "tool_result") {
+      const match = event.tool_call_id
+        ? items.get(`call-${event.tool_call_id}`)
+        : [...items.values()].reverse().find((item) => item.status === "running");
+      if (match) {
+        items.set(match.id, { ...match, status: event.ok === false ? "error" : "done" });
+      }
+    }
+  }
+  return [...items.values()].slice(-300);
+}
+
 export function applyHydratedConversation(
   state: StudioTabsState,
   tabId: string,
@@ -468,6 +511,8 @@ export function applyHydratedConversation(
     conversation?: Conversation | null;
     messages: Message[];
     run: RunRecord | null;
+    replayEvents?: ExecutionEventRecord[];
+    executionId?: string | null;
     projects?: Project[];
   }
 ): StudioTabsState {
@@ -505,14 +550,20 @@ export function applyHydratedConversation(
       });
 
     const run = payload.run;
-    const persistedEvents: StudioActivityItem[] = (run?.events || [])
-      .filter((ev) => ev.tool)
-      .map((ev, idx) => ({
-        id: `persisted-${ev.seq ?? idx}`,
-        tool: ev.tool,
-        label: formatToolLabel(ev.tool || "tool", ev.target ? { path: ev.target } : undefined),
-        status: ev.ok === false ? "error" : "done",
-      }));
+    const replayEvents: ReplayActivityEvent[] = payload.replayEvents ?? (run?.events || []);
+    const persistedEvents = buildReplayActivity(replayEvents);
+    const lastEventSequence = replayEvents.reduce(
+      (cursor, event) => Math.max(
+        cursor,
+        Number(event.sequence ?? (event.seq !== undefined ? event.seq + 1 : 0)),
+      ),
+      0,
+    );
+    const hasReplaySnapshot = payload.replayEvents !== undefined;
+    const nextExecutionId = hasReplaySnapshot
+      ? payload.executionId ?? null
+      : run?.recovery_assessment?.execution_id ?? tab.executionId;
+    const executionChanged = nextExecutionId !== tab.executionId;
 
     const pendingApproval: StudioApproval | null =
       run?.pending_approval?.approval_id && run.pending_approval.proposal
@@ -567,7 +618,13 @@ export function applyHydratedConversation(
       agentMode: conv ? parseAgentModeFromApi(conv.agent_type) : tab.agentMode,
       messages: nextMessages,
       runRecord: run,
-      activityLog: persistedEvents.length > 0 ? persistedEvents : tab.activityLog,
+      executionId: nextExecutionId,
+      lastEventSequence: hasReplaySnapshot
+        ? lastEventSequence
+        : executionChanged
+          ? lastEventSequence
+          : Math.max(tab.lastEventSequence, lastEventSequence),
+      activityLog: replayEvents.length > 0 ? persistedEvents : (hasReplaySnapshot || executionChanged ? [] : tab.activityLog),
       runStatus: nextRunStatus,
       currentActivity: isActivelyRunning
         ? pendingApproval
@@ -585,6 +642,37 @@ export function applyHydratedConversation(
   });
 }
 
+export function applyExecutionEventPageToTabs(
+  state: StudioTabsState,
+  conversationId: string,
+  executionId: string | null,
+  events: ExecutionEventRecord[],
+): StudioTabsState {
+  if (!executionId) return state;
+  let next = updateTabByConversationId(state, conversationId, (tab) => {
+    if (tab.executionId === executionId) return tab;
+    return { ...tab, executionId, lastEventSequence: 0, activityLog: [] };
+  });
+  for (const event of events) {
+    next = applyWsEventToTabs(next, {
+      type: "agent_event",
+      conversation_id: conversationId,
+      execution_id: executionId,
+      event_sequence: event.sequence,
+      event_type: event.type,
+      message_id: event.message_id,
+      tool: event.tool,
+      tool_call_id: event.tool_call_id,
+      ok: event.ok,
+      target: event.target,
+      checkpoint_id: event.checkpoint_id,
+      skill_ids: event.skill_ids,
+      sources: event.sources,
+    });
+  }
+  return next;
+}
+
 export function applyWsEventToTabs(
   state: StudioTabsState,
   msg: Record<string, unknown>
@@ -592,7 +680,19 @@ export function applyWsEventToTabs(
   const convId = typeof msg?.conversation_id === "string" ? msg.conversation_id : null;
   if (!convId) return state;
 
-  return updateTabByConversationId(state, convId, (tab) => {
+  return updateTabByConversationId(state, convId, (originalTab) => {
+    let tab = originalTab;
+    const incomingExecutionId = typeof msg.execution_id === "string" ? msg.execution_id : null;
+    const incomingSequence = Number.isSafeInteger(msg.event_sequence) ? Number(msg.event_sequence) : null;
+    if (incomingExecutionId && tab.executionId !== incomingExecutionId) {
+      tab = { ...tab, executionId: incomingExecutionId, lastEventSequence: 0, activityLog: [] };
+    }
+    if (incomingSequence !== null) {
+      if (incomingSequence <= tab.lastEventSequence) return tab;
+      if (incomingSequence !== tab.lastEventSequence + 1) return tab;
+      tab = { ...tab, lastEventSequence: incomingSequence };
+    }
+
     if (msg.type === "agent_delta") {
       const nextStream = tab.streamingText + String(msg.delta || "");
       return {
@@ -642,7 +742,9 @@ export function applyWsEventToTabs(
           String(msg.tool || "tool"),
           msg.arguments && typeof msg.arguments === "object"
             ? (msg.arguments as Record<string, unknown>)
-            : undefined
+            : typeof msg.target === "string"
+              ? { path: msg.target }
+              : undefined
         );
         return {
           ...tab,
@@ -655,12 +757,29 @@ export function applyWsEventToTabs(
               item.status === "running" ? { ...item, status: "done" as const } : item
             ),
             {
-              id: `ev-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              id: `call-${String(msg.tool_call_id || msg.message_id || incomingSequence || Date.now())}`,
+              toolCallId: typeof msg.tool_call_id === "string" ? msg.tool_call_id : undefined,
               tool: typeof msg.tool === "string" ? msg.tool : undefined,
               label,
               status: "running",
             },
           ],
+        };
+      }
+
+      if (msg.event_type === "tool_result") {
+        const callId = typeof msg.tool_call_id === "string" ? msg.tool_call_id : null;
+        const runningIndex = tab.activityLog.findIndex((item) =>
+          callId ? item.toolCallId === callId : item.status === "running"
+        );
+        if (runningIndex < 0) return tab;
+        return {
+          ...tab,
+          activityLog: tab.activityLog.map((item, index) =>
+            index === runningIndex
+              ? { ...item, status: msg.ok === false ? "error" : "done" }
+              : item
+          ),
         };
       }
 

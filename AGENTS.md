@@ -1638,3 +1638,40 @@ Proceed with the versioned runtime protocol and durable execution ledger describ
 - Confirming processed is an operator assertion, not cryptographic proof of execution.
 - Abandoning a receipt only clears it from the unresolved queue; it does not cancel, reverse, or delete the underlying operation.
 - There is no retry button by design. Recovery of non-idempotent operations still requires inspecting the target system and deciding on a separate safe recovery action.
+
+---
+
+## Handoff #25 — Generation-Pinned Execution Event Replay
+
+**Timestamp:** 2026-12-09
+**Status:** Implemented; API tests, TypeScript, production build, and focused lint verified.
+
+### Baseline
+- Device: HYATT-ADMIN; repository: D:\HAAROON_FILES\PROGRAMMING\VIBE-CODING\forge-ai.
+- Starting commit: 908dddc on main; working tree was clean.
+- Preserved all existing work.
+
+### Implemented
+- append_event now returns the committed 1-based sequence. Duplicate message IDs return the original sequence; strict critical-event persistence failures still stop the workflow.
+- Workflow events are committed before live WebSocket delivery. Live frames carry execution_id and event_sequence, allowing clients to reject duplicates and detect gaps.
+- Stable UUIDv5 event IDs are generated for tool-call/result and checkpoint events from the execution generation and event identity.
+- Event pagination returns execution ID/status, high-water sequence, next cursor, and has_more. Subsequent pages can pin an execution_id so a new run cannot change cursor meaning mid-pagination.
+- A stale cursor against the latest generation resets to sequence zero; an ahead-of-range cursor against a pinned generation returns HTTP 409.
+- Agent Studio hydrates activity from the full paginated ledger, maintains per-tab execution ID and last-applied sequence, ignores duplicate/out-of-order live events, fetches missing pages on gaps, and replays open tabs after WebSocket authentication/reconnect.
+- Tool-call and tool-result activity is reconstructed as one lifecycle item with deterministic IDs and final status.
+- Updated event-ledger and control-plane roadmap documentation.
+
+### Verification
+- API execution ledger + execution assignment/event endpoint tests: 22 passed.
+- TypeScript tsc --noEmit: passed after final edits.
+- Next.js production build: passed after final edits; output includes /agent-studio and /transport.
+- Focused ESLint: 0 errors; 19 warnings remain (one React hook dependency warning and shared any type warnings).
+- Python compileall: passed.
+- No database migration was required; event sequence and event tables already existed.
+- No production deployment or service restart performed.
+
+### Guarantees and limitations
+- Event ordering and replay are per execution generation, not across generations.
+- The event ledger is authoritative for persisted workflow activity; streamed model token deltas remain ephemeral and the final assistant message is recovered from persisted conversation messages.
+- This is at-least-once delivery with client-side deduplication by sequence, not exactly-once WebSocket delivery.
+- Device transport-level ACKs/replay are separate and remain distinct from this user-facing execution event cursor.

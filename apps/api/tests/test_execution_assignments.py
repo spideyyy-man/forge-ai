@@ -704,3 +704,69 @@ async def test_ambiguous_tool_resume_requires_server_side_acknowledgement(assign
             select(Message).where(Message.conversation_id == conversation_id).order_by(Message.created_at.desc()).limit(1)
         )).scalar_one()
     assert "acknowledge that the previous in-flight operation may have partially completed" in resume_message.content
+
+
+
+@pytest.mark.asyncio
+async def test_execution_event_endpoint_pins_generation_and_recovers_cursor(assignment_client, monkeypatch):
+    client, session_factory = assignment_client
+    owner_headers = await _auth(client, "event-cursor-owner@example.com", "event_cursor_owner")
+    stranger_headers = await _auth(client, "event-cursor-stranger@example.com", "event_cursor_stranger")
+    monkeypatch.setattr(run_store, "AsyncSessionLocal", session_factory)
+
+    async with session_factory() as db:
+        owner = (await db.execute(
+            select(User).where(User.email == "event-cursor-owner@example.com")
+        )).scalar_one()
+        conversation = Conversation(user_id=owner.id, title="Cursor replay")
+        db.add(conversation)
+        await db.commit()
+        conversation_id, user_id = conversation.id, owner.id
+
+    execution_id = await run_store.start_run(conversation_id, user_id, "cursor replay")
+    assert execution_id
+    await run_store.append_event(
+        conversation_id,
+        {"event_type": "tool_call", "tool": "read_file", "tool_call_id": "call-1", "arguments": {"path": "a.py"}},
+        message_id="cursor-event-1",
+        execution_id=execution_id,
+    )
+    await run_store.append_event(
+        conversation_id,
+        {"event_type": "tool_result", "tool": "read_file", "tool_call_id": "call-1", "ok": True},
+        message_id="cursor-event-2",
+        execution_id=execution_id,
+    )
+
+    first = await client.get(
+        f"/api/conversations/{conversation_id}/run/events?after_sequence=0&limit=1",
+        headers=owner_headers,
+    )
+    assert first.status_code == 200, first.text
+    first_body = first.json()
+    assert first_body["execution_id"] == execution_id
+    assert first_body["last_sequence"] == 2
+    assert first_body["events"][0]["sequence"] == 1
+    assert first_body["has_more"] is True
+
+    second = await client.get(
+        f"/api/conversations/{conversation_id}/run/events?after_sequence=1&limit=10&execution_id={execution_id}",
+        headers=owner_headers,
+    )
+    assert second.status_code == 200, second.text
+    assert [event["sequence"] for event in second.json()["events"]] == [2]
+    assert second.json()["has_more"] is False
+
+    hidden = await client.get(
+        f"/api/conversations/{conversation_id}/run/events?after_sequence=0",
+        headers=stranger_headers,
+    )
+    assert hidden.status_code == 404
+
+    reset = await client.get(
+        f"/api/conversations/{conversation_id}/run/events?after_sequence=99&limit=1",
+        headers=owner_headers,
+    )
+    assert reset.status_code == 200, reset.text
+    assert reset.json()["cursor_reset"] is True
+    assert reset.json()["events"][0]["sequence"] == 1

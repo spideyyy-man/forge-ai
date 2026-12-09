@@ -9,6 +9,7 @@ import {
   Message,
   AgentTask,
   RunRecord,
+  ExecutionEventPage,
   ApprovalPolicyResponse,
   IndexStatus,
   IndexStats,
@@ -443,6 +444,20 @@ class ApiClient {
 
   async getConversationRun(conversationId: string): Promise<RunRecord> {
     return this.request(`/conversations/${conversationId}/run`);
+  }
+
+  async getConversationRunEvents(
+    conversationId: string,
+    afterSequence = 0,
+    limit = 250,
+    executionId?: string | null,
+  ): Promise<ExecutionEventPage> {
+    const query = new URLSearchParams({
+      after_sequence: String(afterSequence),
+      limit: String(limit),
+    });
+    if (executionId) query.set("execution_id", executionId);
+    return this.request(`/conversations/${conversationId}/run/events?${query.toString()}`);
   }
 
   async resumeConversation(
