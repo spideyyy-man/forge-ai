@@ -194,6 +194,11 @@ class ConnectionManager:
         if websocket is not None and self.device_connections.get(device_id) is not websocket:
             return
         self.disconnect_device(device_id, websocket=websocket)
+        try:
+            from app.websocket.transport_store import mark_ambiguous_outbound
+            await mark_ambiguous_outbound(device_id)
+        except Exception:
+            logger.exception("Could not mark ambiguous outbound messages for %s", device_id)
         await self._persist_device_presence(device_id, connected=False)
 
     async def touch_device(self, device_id: str):
@@ -248,12 +253,53 @@ class ConnectionManager:
             outbound.setdefault("message_id", str(uuid.uuid4()))
             outbound.setdefault("device_id", device_id)
             outbound.setdefault("occurred_at", datetime.now(timezone.utc).isoformat())
+        durable = protocol_version == 1 and outbound.get("type") != "message_ack"
+        if durable:
+            from app.websocket.transport_store import persist_outbound, record_outbound_attempt
+            replay_safe = outbound.get("type") in {
+                "execution_assignment",
+                "execution_release",
+                "cancel_execution",
+                "execution_lease_status",
+                "ping",
+            }
+            # Persist before any network write. A failure here must fail closed.
+            await persist_outbound(device_id, outbound, replay_safe=replay_safe)
+            await record_outbound_attempt(device_id, outbound["message_id"])
         try:
             await ws.send_json(outbound)
         except Exception as exc:
             logger.error("Error sending to device %s: %s", device_id, exc)
             self.disconnect_device(device_id, websocket=ws)
+            if durable:
+                from app.websocket.transport_store import mark_ambiguous_outbound
+                await mark_ambiguous_outbound(device_id)
             raise ConnectionError(f"Failed to send a message to local agent {device_id}") from exc
+
+    async def replay_pending_device_messages(self, device_id: str) -> int:
+        """Replay safe messages and never-attempted messages after a v1 reconnect."""
+        if self.device_protocol_versions.get(device_id) != 1:
+            return 0
+        from app.websocket.transport_store import replayable_outbound, record_outbound_attempt
+        ws = self.device_connections.get(device_id)
+        if ws is None:
+            return 0
+        messages = await replayable_outbound(device_id)
+        sent = 0
+        for message in messages:
+            if self.device_connections.get(device_id) is not ws:
+                break
+            await record_outbound_attempt(device_id, message["message_id"])
+            try:
+                await ws.send_json(message)
+                sent += 1
+            except Exception:
+                logger.exception("Could not replay device message %s", message.get("message_id"))
+                self.disconnect_device(device_id, websocket=ws)
+                from app.websocket.transport_store import mark_ambiguous_outbound
+                await mark_ambiguous_outbound(device_id)
+                break
+        return sent
 
     def is_device_connected(self, device_id: str) -> bool:
         """Check if a device is connected."""

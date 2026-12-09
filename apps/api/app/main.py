@@ -383,7 +383,6 @@ async def websocket_agent(websocket: WebSocket):
             "message": "Connected",
             "protocol_version": negotiated_protocol_version,
         })
-
         while True:
             data = await websocket.receive_json()
             if isinstance(data, dict):

@@ -1553,3 +1553,48 @@ Proceed with the versioned runtime protocol and durable execution ledger describ
 - Outbound messages are not persistently queued; acknowledgements and replay cursors are not implemented.
 - No at-least-once delivery or exactly-once tool execution is claimed.
 - Next step: design durable inbound deduplication and outbound acknowledgement/replay with side-effect-safe idempotency before adding automatic retries.
+
+
+---
+
+## Handoff #23 — Durable Device Transport, ACKs, and Conservative Replay
+
+**Timestamp:** 2026-12-09
+**From:** ChatGPT
+**Status:** Implemented; full API and local-agent suites passed. Final focused checks and commit/push in progress.
+
+### Repository baseline and preservation
+
+- Device: HYATT-ADMIN; repository: D:\HAAROON_FILES\PROGRAMMING\VIBE-CODING\forge-ai.
+- Starting commit: 21e0b3b (main, synchronized with origin/main); starting worktree was clean.
+- No reset, stash, clean, deployment, service restart, or production database migration was performed.
+
+### Implemented
+
+- Added Alembic migration 20261209_03 and DeviceTransportMessage model: per-device, per-direction unique message IDs; payload hash; processing status; encrypted payload for outbound rows; replay policy; attempt count; ACK timestamp.
+- Server outbox persists encrypted v1 frames before socket writes. Server inbound inbox stores message IDs, types, payload hashes, and state only; inbound payload bodies are deliberately not retained.
+- Local agent now has a WAL-mode SQLite inbox/outbox in the user application-data directory. Outbound frames are encrypted with a Fernet key derived from the paired device auth token.
+- Added message_ack frames with processed, duplicate, and uncertain outcomes. ACK frames are authenticated with the same v1 envelope and are not themselves queued.
+- Stable message IDs survive retries. Completed duplicates are not dispatched again; reuse of an ID with a different payload is rejected.
+- Both server and local agent replay only explicit idempotent-message allowlists and messages that were durably queued but never attempted. Heartbeats/subsequent traffic prompt retries while a connection remains alive.
+- Non-replay-safe messages that were attempted but not ACKed become UNCERTAIN; they are not automatically executed again. A crash after a receipt enters PROCESSING is likewise treated as uncertain.
+- Deferred tool requests are ACKed only after their task and response send complete. Deferred tasks are strongly referenced until completion.
+- ACKed outbox receipts are pruned after 30 days; processed inbox receipts after 90 days. Ambiguous and pending receipts remain available for reconciliation.
+- Updated architecture, security, roadmap, and this handoff.
+
+### Verification
+
+- Full API suite: 247 passed, 2 skipped in 332.92s. One PytestUnhandledThreadExceptionWarning from an aiosqlite worker occurred in the inbox test during teardown; the test passed. Duplicate-read transaction handling was tightened afterward and the focused suite is being rerun.
+- Full local-agent suite: 65 passed, 1 skipped in 59.18s; existing warnings: two websockets deprecations and one pytest collection warning.
+- Local protocol tests after the final deferred-task and replay changes: 7 passed.
+- Migration head: 20261209_03.
+- git diff --check: passed before the final small edits; rerun before commit.
+- No production migration, deployment, service restart, or remote runtime smoke test was performed.
+
+### Delivery guarantees and limitations
+
+- This is durable receipt/queue + ACK + conservative replay, not exactly-once execution.
+- There is no automatic replay for ambiguous non-idempotent operations such as tool_request or workspace approval mutations.
+- Ambiguous records require workspace/execution inspection and manual reconciliation.
+- Protocol v0 remains best-effort and receives none of the v1 transport guarantees.
+- Durable event replay cursors, automated reconciliation UI, and external runtime adapters remain future work.

@@ -2,6 +2,7 @@
 import asyncio
 import signal
 import logging
+import os
 import uuid
 from pathlib import Path
 from typing import Optional
@@ -82,6 +83,11 @@ class ForgeAgent:
                 logger.warning(f"Could not read stored credentials: {exc}")
 
         # WebSocket client
+        transport_root = (
+            Path(os.environ["LOCALAPPDATA"]) / "ForgeAI"
+            if os.environ.get("LOCALAPPDATA")
+            else Path.home() / ".forge-ai"
+        )
         self.ws_client = WebSocketClient(
             server_url=self.config.server_url,
             device_id=self.device_id,
@@ -89,6 +95,7 @@ class ForgeAgent:
             on_message=self._handle_message,
             heartbeat_interval=self.config.heartbeat_interval,
             max_reconnect_delay=self.config.max_reconnect_delay,
+            inbox_path=transport_root / "transport.sqlite3",
         )
 
         self._shutdown_event = asyncio.Event()
@@ -148,14 +155,17 @@ class ForgeAgent:
         """Handle incoming WebSocket messages without blocking cancel/control frames."""
         msg_type = message.get("type", "unknown")
 
-        if msg_type == "tool_request":
+        if msg_type == "message_ack":
+            return None
+        elif msg_type == "tool_request":
             task = asyncio.create_task(self._handle_tool_request(message))
             self._inflight_tasks.add(task)
             task.add_done_callback(self._inflight_tasks.discard)
+            return task
         elif msg_type == "workspace_approval_request":
-            await self._handle_workspace_approval_request(message)
+            return await self._handle_workspace_approval_request(message)
         elif msg_type == "execution_assignment":
-            await self._handle_execution_assignment(message)
+            return await self._handle_execution_assignment(message)
         elif msg_type == "execution_lease_status":
             await self._handle_execution_lease_status(message)
         elif msg_type == "execution_release":
@@ -164,13 +174,13 @@ class ForgeAgent:
             execution_id = str(message.get("execution_id") or "")
             cancelled = await self.cmd_executor.cancel(execution_id) if execution_id else False
             logger.info("Cancel execution request for %s (cancelled=%s)", execution_id, cancelled)
-            await self.ws_client.send({
+            return await self.ws_client.send({
                 "type": "cancel_ack",
                 "execution_id": execution_id,
                 "cancelled": cancelled,
             })
         elif msg_type == "ping":
-            await self.ws_client.send({"type": "pong", "correlation_id": message.get("id")})
+            return await self.ws_client.send({"type": "pong", "correlation_id": message.get("id")})
         else:
             logger.warning(f"Unknown message type: {msg_type}")
 
@@ -224,7 +234,7 @@ class ForgeAgent:
             "lease_seconds": lease_seconds,
             "assignment_message_id": assignment_message_id,
         }
-        await self.ws_client.send({
+        accepted = await self.ws_client.send({
             "type": "execution_accepted",
             "protocol_version": 1,
             "message_id": str(uuid.uuid4()),
@@ -232,8 +242,12 @@ class ForgeAgent:
             "assignment_message_id": assignment_message_id,
             "lease_token": lease_token,
         })
+        if accepted is False:
+            await self._stop_execution_lease(execution_id)
+            return False
         task = asyncio.create_task(self._execution_lease_heartbeat_loop(execution_id))
         self._lease_heartbeat_tasks[execution_id] = task
+        return True
 
     async def _execution_lease_heartbeat_loop(self, execution_id: str):
         """Renew accepted assignments independently of tool execution and UI traffic."""
@@ -327,7 +341,7 @@ class ForgeAgent:
             response["error"] = str(exc)
             response["approved_workspaces"] = list(self.config.approved_workspaces)
 
-        await self.ws_client.send(response)
+        return await self.ws_client.send(response)
 
     async def _handle_tool_request(self, message: dict):
         """Execute a tool and send the response."""
@@ -342,7 +356,7 @@ class ForgeAgent:
             result = await self.tool_registry.execute(tool_name, arguments)
             elapsed = (time.time() - start) * 1000
 
-            await self.ws_client.send({
+            return await self.ws_client.send({
                 "type": "tool_response",
                 "correlation_id": correlation_id,
                 "success": True,
@@ -353,7 +367,7 @@ class ForgeAgent:
             elapsed = (time.time() - start) * 1000
             logger.error(f"Tool execution error ({tool_name}): {e}")
 
-            await self.ws_client.send({
+            return await self.ws_client.send({
                 "type": "tool_response",
                 "correlation_id": correlation_id,
                 "success": False,
