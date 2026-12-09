@@ -711,3 +711,133 @@ def test_server_replays_only_store_selected_device_messages(monkeypatch):
     finally:
         connection_manager.device_connections.pop(device_id, None)
         connection_manager.device_protocol_versions.pop(device_id, None)
+
+
+def test_transport_reconciliation_lists_only_owned_unresolved_and_resolves_without_resend(isolated_db):
+    from app.models.device_transport import DeviceTransportMessage, TransportDirection, TransportStatus
+
+    owner = _create_user(isolated_db, "transport-review@test.local", "transport-review")
+    other = _create_user(isolated_db, "transport-review-other@test.local", "transport-review-other")
+    owned_device = Device(
+        id=uuid.uuid4(), user_id=owner.id, name="Owner workstation",
+        device_type=DeviceType.WINDOWS, status=DeviceStatus.ACTIVE,
+    )
+    other_device = Device(
+        id=uuid.uuid4(), user_id=other.id, name="Other workstation",
+        device_type=DeviceType.WINDOWS, status=DeviceStatus.ACTIVE,
+    )
+
+    async def _seed():
+        async with isolated_db() as db:
+            db.add_all([owned_device, other_device])
+            await db.flush()
+            db.add_all([
+                DeviceTransportMessage(
+                    device_id=owned_device.id, direction=TransportDirection.OUTBOUND,
+                    message_id="uncertain-owned", message_type="tool_request",
+                    payload_hash="a" * 64, encrypted_payload="encrypted-secret",
+                    status=TransportStatus.UNCERTAIN, replay_safe=False, attempts=1,
+                ),
+                DeviceTransportMessage(
+                    device_id=other_device.id, direction=TransportDirection.OUTBOUND,
+                    message_id="uncertain-other", message_type="tool_request",
+                    payload_hash="b" * 64, encrypted_payload="encrypted-secret",
+                    status=TransportStatus.UNCERTAIN, replay_safe=False, attempts=1,
+                ),
+            ])
+            await db.commit()
+
+    asyncio.run(_seed())
+    token = create_access_token(subject=str(owner.id))
+    headers = {"Authorization": f"Bearer {token}"}
+    client = TestClient(main_mod.app)
+
+    listed = client.get("/api/devices/transport/reconciliation", headers=headers)
+    assert listed.status_code == 200
+    body = listed.json()
+    assert body["total"] == 1
+    assert body["items"][0]["message_id"] == "uncertain-owned"
+    assert body["items"][0]["device_name"] == "Owner workstation"
+    assert "encrypted_payload" not in body["items"][0]
+    assert "encrypted-secret" not in listed.text
+
+    resolved = client.post(
+        f"/api/devices/{owned_device.id}/transport/uncertain-owned/resolve",
+        headers=headers,
+        json={"action": "confirm_processed"},
+    )
+    assert resolved.status_code == 200
+    assert resolved.json()["resolution"] == "confirmed_processed"
+    assert resolved.json()["resent"] is False
+    duplicate_resolution = client.post(
+        f"/api/devices/{owned_device.id}/transport/uncertain-owned/resolve",
+        headers=headers,
+        json={"action": "abandon"},
+    )
+    assert duplicate_resolution.status_code == 409
+
+    empty = client.get("/api/devices/transport/reconciliation", headers=headers)
+    assert empty.status_code == 200
+    assert empty.json()["total"] == 0
+
+    async def _assert_persisted():
+        async with isolated_db() as db:
+            from sqlalchemy import select
+            row = (await db.execute(select(DeviceTransportMessage).where(
+                DeviceTransportMessage.message_id == "uncertain-owned"
+            ))).scalar_one()
+            assert row.status == TransportStatus.ACKED
+            assert row.resolution == "confirmed_processed"
+            assert row.resolved_at is not None
+
+    asyncio.run(_assert_persisted())
+
+
+def test_transport_reconciliation_abandon_is_audit_only_and_owner_scoped(isolated_db):
+    from app.models.device_transport import DeviceTransportMessage, TransportDirection, TransportStatus
+
+    owner = _create_user(isolated_db, "transport-abandon@test.local", "transport-abandon")
+    stranger = _create_user(isolated_db, "transport-stranger@test.local", "transport-stranger")
+    device = Device(
+        id=uuid.uuid4(), user_id=owner.id, name="Abandon workstation",
+        device_type=DeviceType.WINDOWS, status=DeviceStatus.ACTIVE,
+    )
+
+    async def _seed():
+        async with isolated_db() as db:
+            db.add(device)
+            await db.flush()
+            db.add(DeviceTransportMessage(
+                device_id=device.id, direction=TransportDirection.OUTBOUND,
+                message_id="uncertain-abandon", message_type="tool_request",
+                payload_hash="c" * 64, encrypted_payload="encrypted-secret",
+                status=TransportStatus.UNCERTAIN, replay_safe=False, attempts=1,
+            ))
+            await db.commit()
+
+    asyncio.run(_seed())
+    stranger_token = create_access_token(subject=str(stranger.id))
+    client = TestClient(main_mod.app)
+    path = f"/api/devices/{device.id}/transport/uncertain-abandon/resolve"
+    denied = client.post(path, headers={"Authorization": f"Bearer {stranger_token}"}, json={"action": "abandon"})
+    assert denied.status_code == 404
+
+    owner_token = create_access_token(subject=str(owner.id))
+    abandoned = client.post(path, headers={"Authorization": f"Bearer {owner_token}"}, json={"action": "abandon"})
+    assert abandoned.status_code == 200
+    assert abandoned.json()["resolution"] == "abandoned"
+    assert abandoned.json()["resent"] is False
+    duplicate_resolution = client.post(path, headers={"Authorization": f"Bearer {owner_token}"}, json={"action": "confirm_processed"})
+    assert duplicate_resolution.status_code == 409
+
+    async def _assert_persisted():
+        async with isolated_db() as db:
+            from sqlalchemy import select
+            row = (await db.execute(select(DeviceTransportMessage).where(
+                DeviceTransportMessage.message_id == "uncertain-abandon"
+            ))).scalar_one()
+            assert row.status == TransportStatus.UNCERTAIN
+            assert row.resolution == "abandoned"
+            assert row.resolved_at is not None
+
+    asyncio.run(_assert_persisted())

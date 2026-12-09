@@ -11,6 +11,26 @@ export interface User {
 export type DeviceType = "WINDOWS" | "MACOS" | "LINUX";
 export type DeviceStatus = "PENDING" | "ACTIVE" | "DISCONNECTED" | "REVOKED";
 
+export interface TransportReconciliationItem {
+  id: string;
+  device_id: string;
+  device_name: string;
+  message_id: string;
+  message_type: string;
+  direction: "INBOUND" | "OUTBOUND";
+  status: "UNCERTAIN";
+  replay_safe: boolean;
+  attempts: number;
+  last_sent_at?: string | null;
+  created_at: string;
+}
+
+export interface TransportReconciliationResponse {
+  total: number;
+  items: TransportReconciliationItem[];
+  policy: string;
+}
+
 export interface Device {
   id: string;
   user_id: string;

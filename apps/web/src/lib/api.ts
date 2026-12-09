@@ -23,6 +23,7 @@ import {
   WorkspaceRollbackResponse,
   DeviceFoldersResponse,
   DeviceFolderCreateResponse,
+  TransportReconciliationResponse,
   ProjectHistoryResponse,
   SkillCatalogResponse,
   SkillIntelOverview,
@@ -113,6 +114,21 @@ class ApiClient {
 
   async getDevice(id: string): Promise<Device> {
     return this.request(`/devices/${id}`);
+  }
+
+  async getTransportReconciliation(): Promise<TransportReconciliationResponse> {
+    return this.request("/devices/transport/reconciliation");
+  }
+
+  async resolveTransportMessage(
+    deviceId: string,
+    messageId: string,
+    action: "confirm_processed" | "abandon",
+  ): Promise<{ message_id: string; resolution: string; resolved_at: string; resent: false }> {
+    return this.request(`/devices/${deviceId}/transport/${encodeURIComponent(messageId)}/resolve`, {
+      method: "POST",
+      body: JSON.stringify({ action }),
+    });
   }
 
   async getApprovedWorkspaces(deviceId: string): Promise<{ device_id: string; approved_workspaces: string[] }> {

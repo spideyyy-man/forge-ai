@@ -1598,3 +1598,43 @@ Proceed with the versioned runtime protocol and durable execution ledger describ
 - Ambiguous records require workspace/execution inspection and manual reconciliation.
 - Protocol v0 remains best-effort and receives none of the v1 transport guarantees.
 - Durable event replay cursors, automated reconciliation UI, and external runtime adapters remain future work.
+
+
+---
+
+## Handoff #24 — Transport Reconciliation API and Operator Screen
+
+**Timestamp:** 2026-12-09
+**Status:** Implemented; focused API/migration tests, TypeScript, ESLint, and production build passed. Broad API-suite run was stopped after stalling at 85% with no new output; no test failure was emitted.
+
+### Baseline
+- Device: HYATT-ADMIN; repository: D:\HAAROON_FILES\PROGRAMMING\VIBE-CODING\forge-ai.
+- Starting commit: e2f9013 on main; worktree was clean.
+- Preserved all existing work.
+
+### Implemented
+- Added Alembic migration 20261209_04 with nullable resolution metadata and a reconciliation query index.
+- Added a user-scoped API to list unresolved UNCERTAIN receipts. Responses omit encrypted payloads and expose only operational metadata.
+- Added explicit resolution actions: confirm_processed (sets the receipt ACKED) or abandon (keeps the receipt UNCERTAIN but marks it resolved). Both are audit-only; the API never sends or retries the underlying message.
+- Added a Transport screen at /transport and a sidebar entry. It displays device, message type/direction, message ID, attempt count, and timestamps.
+- Both actions require browser confirmation and communicate that neither reverses nor retries side effects.
+- Added API coverage for ownership isolation, response redaction, explicit resolution, and no-resend semantics.
+- Updated control-plane and roadmap documentation.
+
+### Verification
+- Full lifecycle + migration test modules: 28 passed in 30.16s after adding atomic compare-and-set resolution and duplicate-resolution conflict coverage.
+- Migration tests: 2 passed, including fresh and legacy upgrade paths, with the new index and columns asserted.
+- TypeScript tsc --noEmit: passed after final UI changes.
+- Next.js production build: passed; build output includes /transport.
+- Focused ESLint: exit 0; 0 errors. Existing no-explicit-any warnings remain in shared types/API files; the new screen's initial effect warning was fixed.
+- Broad API suite: started and progressed to 85%, then emitted no new output for several minutes; stopped rather than leaving a potentially hung process. This run is inconclusive, not a pass or a reported test failure.
+- Alembic head: 20261209_04. git diff --check: passed (only expected LF/CRLF notices).
+
+- No production migration, deployment, or service restart performed.
+
+### Guarantees and limitations
+- The reconciliation endpoint does not reveal encrypted outbound payloads or inbound message bodies.
+- A user can only inspect/resolve receipts belonging to their own device.
+- Confirming processed is an operator assertion, not cryptographic proof of execution.
+- Abandoning a receipt only clears it from the unresolved queue; it does not cancel, reverse, or delete the underlying operation.
+- There is no retry button by design. Recovery of non-idempotent operations still requires inspecting the target system and deciding on a separate safe recovery action.

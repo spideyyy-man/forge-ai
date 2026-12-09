@@ -20,6 +20,7 @@ from app.core.deps import get_current_user
 from app.core.security import generate_device_token, generate_pairing_code, hash_device_token
 from app.models.user import User
 from app.models.device import Device, DeviceStatus
+from app.models.device_transport import DeviceTransportMessage, TransportStatus
 from app.schemas.device import (
     DeviceRegister,
     DevicePair,
@@ -199,6 +200,83 @@ async def list_devices(
     """List user's devices."""
     result = await db.execute(select(Device).where(Device.user_id == current_user.id))
     return [_with_presence(d) for d in result.scalars().all()]
+
+
+class TransportResolutionRequest(BaseModel):
+    action: str = Field(..., pattern="^(confirm_processed|abandon)$")
+
+
+@router.get("/transport/reconciliation")
+async def list_transport_reconciliation(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """List unresolved uncertain transport receipts belonging to the current user."""
+    result = await db.execute(
+        select(DeviceTransportMessage, Device.name)
+        .join(Device, Device.id == DeviceTransportMessage.device_id)
+        .where(
+            Device.user_id == current_user.id,
+            DeviceTransportMessage.status == TransportStatus.UNCERTAIN,
+            DeviceTransportMessage.resolution.is_(None),
+        )
+        .order_by(DeviceTransportMessage.created_at.desc())
+        .limit(250)
+    )
+    rows = result.all()
+    items = [{
+        "id": str(message.id),
+        "device_id": str(message.device_id),
+        "device_name": device_name,
+        "message_id": message.message_id,
+        "message_type": message.message_type,
+        "direction": message.direction.value,
+        "status": message.status.value,
+        "replay_safe": message.replay_safe,
+        "attempts": message.attempts,
+        "last_sent_at": message.last_sent_at.isoformat() if message.last_sent_at else None,
+        "created_at": message.created_at.isoformat(),
+    } for message, device_name in rows]
+    return {
+        "total": len(items),
+        "items": items,
+        "policy": "Uncertain messages are never automatically retried. Resolve only after checking the real-world outcome.",
+    }
+
+
+@router.post("/{device_id}/transport/{message_id}/resolve")
+async def resolve_transport_message(
+    device_id: UUID,
+    message_id: str,
+    data: TransportResolutionRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Record an explicit human decision; this endpoint never resends a message."""
+    device = await _get_owned_device(device_id, current_user, db)
+    now = datetime.now(timezone.utc)
+    resolution = "confirmed_processed" if data.action == "confirm_processed" else "abandoned"
+    values = {"resolution": resolution, "resolved_at": now}
+    if data.action == "confirm_processed":
+        values.update({
+            "status": TransportStatus.ACKED,
+            "acknowledged_at": now,
+        })
+    result = await db.execute(update(DeviceTransportMessage).where(
+        DeviceTransportMessage.device_id == device.id,
+        DeviceTransportMessage.message_id == message_id,
+        DeviceTransportMessage.status == TransportStatus.UNCERTAIN,
+        DeviceTransportMessage.resolution.is_(None),
+    ).values(**values))
+    await db.commit()
+    if result.rowcount != 1:
+        raise HTTPException(status_code=409, detail="Transport message was already resolved or is no longer available.")
+    return {
+        "message_id": message_id,
+        "resolution": resolution,
+        "resolved_at": now.isoformat(),
+        "resent": False,
+    }
 
 
 @router.get("/{device_id}", response_model=DeviceResponse)
