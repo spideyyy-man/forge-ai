@@ -7,6 +7,7 @@ import re
 import uuid
 from typing import Dict, Any, List
 from langgraph.graph import StateGraph, END
+from app.core.client_paths import path_rules
 from app.agents.state import AgentExecutionState
 from app.agents.tool_dispatcher import execute_remote_tool
 from app.providers.router import model_router, RouterPolicy
@@ -36,11 +37,12 @@ def resolve_workspace_tool_arguments(name: str, arguments: Dict[str, Any], works
     unchanged and are independently checked by the local agent's path validator.
     """
     resolved = dict(arguments)
+    paths = path_rules(workspace_path)
     for key in _WORKSPACE_PATH_ARGUMENTS.get(name, ()):
         value = resolved.get(key)
-        if not isinstance(value, str) or not value.strip() or os.path.isabs(value):
+        if not isinstance(value, str) or not value.strip() or paths.isabs(value):
             continue
-        resolved[key] = os.path.join(workspace_path, value)
+        resolved[key] = paths.join(workspace_path, value)
     return resolved
 
 

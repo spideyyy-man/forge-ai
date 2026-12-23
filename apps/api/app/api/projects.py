@@ -4,8 +4,8 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from uuid import UUID
-import os
 
+from app.core.client_paths import path_rules
 from app.agents.tool_dispatcher import execute_remote_tool
 from app.core.database import get_db
 from app.core.deps import get_current_user
@@ -37,10 +37,11 @@ async def create_project(
     if workspace is None:
         raise HTTPException(status_code=404, detail="Workspace not found")
 
-    workspace_root = os.path.realpath(os.path.abspath(workspace.root_path))
-    project_root = os.path.realpath(os.path.abspath(data.root_path))
+    paths = path_rules(workspace.root_path)
+    workspace_root = paths.realpath(paths.abspath(workspace.root_path))
+    project_root = paths.realpath(paths.abspath(data.root_path))
     try:
-        within_workspace = os.path.normcase(os.path.commonpath([workspace_root, project_root])) == os.path.normcase(workspace_root)
+        within_workspace = paths.normcase(paths.commonpath([workspace_root, project_root])) == paths.normcase(workspace_root)
     except ValueError:
         within_workspace = False
     if not within_workspace:

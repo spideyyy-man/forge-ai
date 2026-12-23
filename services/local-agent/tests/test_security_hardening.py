@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 
+import shutil
+
 import pytest
 
 from app.filesystem.operations import FileSystemOperations
@@ -60,6 +62,8 @@ async def test_search_query_cannot_inject_ripgrep_flags(env, monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("engine", ["_rg_search", "_python_search", "search"])
 async def test_search_never_returns_protected_file_contents(env, engine):
+    if engine == "_rg_search" and not shutil.which("rg"):
+        pytest.skip("ripgrep is not installed")
     (env.ws / ".env").write_text(f"KEY={SECRET}\n")
     (env.ws / "server.pem").write_text(f"{SECRET}\n")
     patterns = [".env", "*.pem"]

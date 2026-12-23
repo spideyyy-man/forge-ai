@@ -9,9 +9,10 @@ records.
 from __future__ import annotations
 
 import logging
-import os
 import re
 from typing import Any, Dict, List, Optional, Tuple
+
+from app.core.client_paths import path_rules
 
 logger = logging.getLogger(__name__)
 
@@ -156,16 +157,17 @@ def resolve_workstream_workspace_path(project_root: str, relative_path: str) -> 
 
     Returns ``(resolved_path, warning_or_none)``. Falls back to ``project_root`` on invalid path.
     """
-    abs_root = os.path.realpath(os.path.abspath(project_root))
+    paths = path_rules(project_root)
+    abs_root = paths.realpath(paths.abspath(project_root))
     rel = (relative_path or "").strip()
     if not rel or rel == ".":
         return abs_root, None
     if not is_safe_relative_workstream_path(rel):
         return abs_root, f"Rejected unsafe workstream path '{rel}'; using project root."
 
-    candidate = os.path.realpath(os.path.abspath(os.path.join(abs_root, rel)))
+    candidate = paths.realpath(paths.abspath(paths.join(abs_root, rel)))
     try:
-        within = os.path.normcase(os.path.commonpath([abs_root, candidate])) == os.path.normcase(abs_root)
+        within = paths.normcase(paths.commonpath([abs_root, candidate])) == paths.normcase(abs_root)
     except ValueError:
         within = False
 
@@ -193,7 +195,8 @@ def build_project_task_context(
         if effective_mode not in VALID_WORK_MODES:
             effective_mode = "fullstack"
 
-    workspace_path = os.path.realpath(os.path.abspath(project_root))
+    paths = path_rules(project_root)
+    workspace_path = paths.realpath(paths.abspath(project_root))
     scope_warning: Optional[str] = None
 
     instruction_parts: List[str] = []

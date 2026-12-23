@@ -197,6 +197,8 @@ def test_8b_large_package_hash_invariance_and_duplicate_destination_conflict(tmp
     assert ver[0]["verified"] is True
 
     # Duplicate destination conflict on Windows (case-insensitive existing unmanaged folder)
+    if os.name != "nt":
+        return
     _write_skill(roots["claude"], "DupTarget", "---\nname: Existing\n---\n# existing\n")
     dup_src = _write_skill(tmp_path / "8b_dup", "duptarget", "---\nname: Canonical\nlicense: MIT\n---\n# canonical\n")
     r_dup = svc.import_local_directory(dup_src)
