@@ -1767,7 +1767,10 @@ Proceed with the versioned runtime protocol and durable execution ledger describ
 - PostgreSQL 17 (throwaway cluster): migrations to head; 95 unique events contiguous from 100 concurrent calls across two processes.
 
 ### Not verified / open
-- Docker images never built or run; new CI jobs not yet run; no live agent + real model end-to-end run; no screen-reader or keyboard QA.
+- No real server deployment; no live agent + real model end-to-end run; no screen-reader or keyboard QA.
 - **Single API worker required** (sockets, approvals, cancel are in memory).
 - Token refresh without revocation; no roles; server can approve agent workspaces without on-device confirmation.
 - License undecided (D-008).
+
+### Follow-up (same day)
+- CI had been failing before this work; all jobs now pass. Causes: Linux native binaries missing from the web lockfile, Windows-only test assumptions, and a real bug where a Linux API server mangled Windows device paths (`app/core/client_paths.py`).

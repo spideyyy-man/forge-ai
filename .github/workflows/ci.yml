@@ -138,5 +138,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker compose -f infrastructure/docker-compose.yml up -d --build --wait
+      - name: Smoke test the running stack
+        run: |
+          owner='{"email":"owner@example.com","username":"owner","password":"ci-throwaway-pw"}'
+          other='{"email":"other@example.com","username":"other","password":"ci-throwaway-pw"}'
+          curl -fsS http://localhost:3000/ > /dev/null
+          curl -fsS http://localhost:8000/api/health/db
+          curl -fsS -H 'Content-Type: application/json' -d "$owner" http://localhost:8000/api/auth/register > /dev/null
+          curl -fsS -H 'Content-Type: application/json' -d "$owner" http://localhost:8000/api/auth/login > /dev/null
+          code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d "$other" http://localhost:8000/api/auth/register)
+          test "$code" = 403
       - if: failure()
         run: docker compose -f infrastructure/docker-compose.yml logs

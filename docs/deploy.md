@@ -1,7 +1,7 @@
 # FORGE AI — Self-hosting
 
-**Status: Partial.** The compose configuration validates, but the images have **not** been
-built or run with Docker (see *Verification*).
+**Status: Partial.** CI builds and starts the whole stack and smoke-tests sign-up and
+sign-in. No real server deployment has been done yet (see *Verification*).
 
 One Docker host runs PostgreSQL, a one-shot migration job, the API and the web app.
 The local agent (`services/local-agent`) is not part of this: each user runs it on the
@@ -102,13 +102,9 @@ PostgreSQL via `apps/api/.env`.
 
 ## Verification
 
-Verified on Windows without a Docker daemon:
+- CI (Linux, every push): images build, the stack starts and passes healthchecks, the web page and
+  database health respond, the first account registers and signs in, and a second sign-up is refused.
+- PostgreSQL 17: `alembic upgrade head`, and concurrent event writes from two processes.
 
-- `docker compose config` succeeds, and fails when a required secret is empty.
-- On PostgreSQL 17: `alembic upgrade head` (again after all changes), then register, login and authenticated reads against the API in
-  production mode, using the image's directory layout.
-- A standalone web build (copy of the working tree) serves the security headers; four pages
-  loaded in Chromium with the backend unreachable logged no CSP violations.
-- The API smoke run predates later concurrent API hardening changes; rerun after merging.
-
-Not verified: image builds, container start, healthchecks, signed-in pages under the CSP, the new CI jobs, backup/restore commands, TLS proxy setup.
+Not verified: signed-in pages under the CSP against a real API, backup/restore commands, TLS proxy
+setup, and an end-to-end task with a paired agent and a real model.
