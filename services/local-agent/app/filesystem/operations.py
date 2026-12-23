@@ -180,7 +180,7 @@ class FileSystemOperations:
         """Write content to a file."""
         if self.validator.is_protected(path):
             return {"success": False, "error": f"Protected file: {path}"}
-        p = self.validator.resolve_and_validate(path)
+        p = self.validator.resolve_for_write(path)
         if create_parents:
             p.parent.mkdir(parents=True, exist_ok=True)
 
@@ -220,7 +220,7 @@ class FileSystemOperations:
         # approval UI rather than raising out of path containment validation.
         if self.validator.is_protected(path):
             return {"success": False, "error": f"Protected file: {path}"}
-        p = self.validator.resolve_and_validate(path)
+        p = self.validator.resolve_for_write(path)
         existed = p.exists()
         if expected_exists is not None and existed != expected_exists:
             return {"success": False, "stale_preview": True, "error": "File existence changed after preview; request a fresh diff."}
@@ -295,7 +295,7 @@ class FileSystemOperations:
         if expected_replacements < 1:
             return {"success": False, "error": "expected_replacements must be at least 1."}
 
-        p = self.validator.resolve_and_validate(path, allow_nonexistent=False)
+        p = self.validator.resolve_for_write(path, allow_nonexistent=False)
         if not p.is_file():
             return {"success": False, "error": f"Not a file: {path}"}
         size = p.stat().st_size
@@ -359,7 +359,7 @@ class FileSystemOperations:
         """
         if self.validator.is_protected(path):
             return {"success": False, "error": f"Protected file: {path}"}
-        p = self.validator.resolve_and_validate(path)
+        p = self.validator.resolve_for_write(path)
 
         if was_created:
             if p.exists():
@@ -385,7 +385,7 @@ class FileSystemOperations:
         """Create a new file."""
         if self.validator.is_protected(path):
             return {"success": False, "error": f"Protected file: {path}"}
-        p = self.validator.resolve_and_validate(path)
+        p = self.validator.resolve_for_write(path)
 
         if p.exists():
             return {"success": False, "error": f"File already exists: {path}"}
@@ -400,7 +400,7 @@ class FileSystemOperations:
 
     async def create_directory(self, path: str, **kwargs) -> Dict[str, Any]:
         """Create a directory."""
-        p = self.validator.resolve_and_validate(path)
+        p = self.validator.resolve_for_write(path)
         try:
             p.mkdir(parents=True, exist_ok=True)
             self.audit.log("create_directory", path, True)
@@ -414,8 +414,8 @@ class FileSystemOperations:
             return {"success": False, "error": f"Protected file: {old_path}"}
         if self.validator.is_protected(new_path):
             return {"success": False, "error": f"Protected file: {new_path}"}
-        src_p = self.validator.resolve_and_validate(old_path, allow_nonexistent=False)
-        dst_p = self.validator.resolve_and_validate(new_path, allow_nonexistent=True)
+        src_p = self.validator.resolve_for_write(old_path, allow_nonexistent=False, allow_root=False)
+        dst_p = self.validator.resolve_for_write(new_path, allow_root=False)
         try:
             src_p.rename(dst_p)
             self.audit.log("rename_file", old_path, True, {"new_path": new_path})
@@ -431,7 +431,7 @@ class FileSystemOperations:
         """Delete a file."""
         if self.validator.is_protected(path):
             return {"success": False, "error": f"Protected file: {path}"}
-        p = self.validator.resolve_and_validate(path)
+        p = self.validator.resolve_for_write(path, allow_root=False)
         if not p.exists():
             return {"success": False, "error": f"Not found: {path}"}
 

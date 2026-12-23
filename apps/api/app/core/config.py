@@ -1,11 +1,12 @@
 """Application configuration using Pydantic Settings."""
 
+import json
 from functools import lru_cache
-from typing import Dict, List, Optional, Tuple, Union
+from typing import Annotated, Dict, List, Optional, Tuple, Union
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from pydantic import field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 DEFAULT_DEV_SECRET_KEY = "forge-ai-production-super-secret-key-change-in-production-min-32-chars"
@@ -18,7 +19,6 @@ _INSECURE_SECRET_MARKERS = (
     "dev-secret",
     "default-secret",
 )
-_DEV_ENVIRONMENTS = {"development", "dev", "test", "testing", "local"}
 _PROD_ENVIRONMENTS = {"production", "prod"}
 _MIN_PROD_SECRET_LENGTH = 32
 
@@ -103,8 +103,15 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440  # 24 hours
     ENCRYPTION_KEY: Optional[str] = None
 
+    # Server-host features (skill install/import/scan by path, host shared memory)
+    # affect every user, so hardened deployments must opt in.
+    ALLOW_HOST_OPERATIONS: bool = False
+
+    # None = open in development; on hardened servers only the first account can register.
+    ALLOW_REGISTRATION: Optional[bool] = None
+
     # CORS
-    CORS_ORIGINS: List[str] = [
+    CORS_ORIGINS: Annotated[List[str], NoDecode] = [
         "http://localhost:3000",
         "http://127.0.0.1:3000",
         "http://localhost:8000",
@@ -125,6 +132,8 @@ class Settings(BaseSettings):
     @classmethod
     def assemble_cors_origins(cls, v: Union[str, List[str]]) -> List[str]:
         if isinstance(v, str):
+            if v.lstrip().startswith("["):
+                return json.loads(v)
             return [i.strip() for i in v.split(",") if i.strip()]
         elif isinstance(v, list):
             return v
@@ -138,13 +147,24 @@ class Settings(BaseSettings):
     @property
     def requires_strong_secret(self) -> bool:
         """True when insecure default/placeholder secrets must fail startup."""
-        env = self.ENVIRONMENT.strip().lower()
-        return env in _PROD_ENVIRONMENTS or (not self.DEBUG and env not in _DEV_ENVIRONMENTS)
+        return self.is_production or not self.DEBUG
+
+    @property
+    def registration_open(self) -> bool:
+        if self.ALLOW_REGISTRATION is not None:
+            return self.ALLOW_REGISTRATION
+        return not self.requires_strong_secret
+
+    @property
+    def host_operations_allowed(self) -> bool:
+        return self.ALLOW_HOST_OPERATIONS or not self.requires_strong_secret
 
     def validate_security_settings(self) -> None:
         """Fail safely if production or non-dev startup uses an insecure secret."""
         if not self.requires_strong_secret:
             return
+        if "*" in self.CORS_ORIGINS:
+            raise ValueError("CORS_ORIGINS must list explicit origins outside development.")
         secret = (self.SECRET_KEY or "").strip()
         lowered = secret.lower()
         if (

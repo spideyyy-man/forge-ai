@@ -8,7 +8,10 @@ SECRET_PATTERNS = [
     (r"(?i)(api[_-]?key|secret|token|password|auth|bearer)\s*[:=]\s*['\"]([A-Za-z0-9_\-\.]{8,})['\"]", r"\1: '***REDACTED***'"),
     (r"ghp_[0-9a-zA-Z]{36}", "***REDACTED_GITHUB_TOKEN***"),
     (r"xox[baprs]-[0-9a-zA-Z]{10,48}", "***REDACTED_SLACK_TOKEN***"),
-    (r"sk-[a-zA-Z0-9]{20,}", "***REDACTED_API_KEY***"),
+    (r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_\-]{20,}", "***REDACTED_API_KEY***"),
+    (r"(?<![A-Za-z0-9])(?:gsk_|nvapi-|forge_dev_|github_pat_|gh[ousr]_)[A-Za-z0-9_\-]{20,}", "***REDACTED_TOKEN***"),
+    (r"(?<![A-Z0-9])AKIA[0-9A-Z]{16}", "***REDACTED_AWS_KEY***"),
+    (r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", "***REDACTED_PRIVATE_KEY***"),
     (r"AIza[0-9A-Za-z\-_]{35}", "***REDACTED_GOOGLE_API_KEY***"),
 ]
 

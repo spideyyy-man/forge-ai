@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 DB_TO_REGISTRY = {"GOOGLE": "GEMINI", "NVIDIA": "NVIDIA_NIM"}
 
 # provider_type (DB, upper) -> how to list its models.
-# style: "openai" (GET {url} Bearer -> {data:[{id}]}), "gemini" (key as query param),
+# style: "openai" (GET {url} Bearer -> {data:[{id}]}), "gemini" (x-goog-api-key header),
 #        "anthropic" (x-api-key header).  prefix is the litellm model prefix.
 _PROVIDERS = {
     "GROQ":       {"url": "https://api.groq.com/openai/v1/models",            "style": "openai",    "prefix": "groq/"},
@@ -56,7 +56,7 @@ async def discover_models(provider_type: str, api_key: str, base_url: str | None
 
     # Validate user-controlled destinations before any server-side HTTP request.
     # Fixed built-in provider endpoints remain trusted constants.
-    if base_url and (cfg is None or cfg["style"] in ("openai", "ollama")):
+    if base_url:  # every style: base_url is later handed to LiteLLM as api_base
         from app.providers.url_security import validate_provider_url
         base_url = await validate_provider_url(base_url, ptype)
 
@@ -84,7 +84,7 @@ async def discover_models(provider_type: str, api_key: str, base_url: str | None
                     if mid:
                         out.append({"model_id": mid, "litellm_id": cfg["prefix"] + mid, "provider": reg_provider, "api_base": ab})
             elif cfg["style"] == "gemini":
-                resp = await client.get(cfg["url"], params={"key": api_key})
+                resp = await client.get(cfg["url"], headers={"x-goog-api-key": api_key})
                 resp.raise_for_status()
                 for m in resp.json().get("models", []):
                     if "generateContent" in m.get("supportedGenerationMethods", []):

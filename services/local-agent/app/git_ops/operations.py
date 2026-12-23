@@ -58,6 +58,15 @@ class GitOperations:
         except Exception as e:
             raise ValueError(f"Not a git repository: {repo_path} - {e}")
 
+    def _safe_pathspecs(self, *paths: str) -> List[str]:
+        """Pathspecs that keep protected files (.env, keys) out of diffs and commits."""
+        excludes = [
+            f":(exclude,icase,glob)**/{pattern}{suffix}"
+            for pattern in self.validator.protected_patterns
+            for suffix in ("", "/**")
+        ]
+        return ["--", *(paths or (".",)), *excludes]
+
     def _checkpoints_dir(self, repo) -> Path:
         d = Path(repo.git_dir) / "forge-checkpoints"
         d.mkdir(parents=True, exist_ok=True)
@@ -142,10 +151,10 @@ class GitOperations:
         self.validator.validate(repo_path)
         try:
             repo = self._get_repo(repo_path)
-            if staged:
-                diff_text = repo.git.diff("--staged", file) if file else repo.git.diff("--staged")
-            else:
-                diff_text = repo.git.diff(file) if file else repo.git.diff()
+            if file and (file.startswith("-") or self.validator.is_protected(file)):
+                return {"success": False, "error": f"Protected file or invalid path: {file}"}
+            options = ["--staged"] if staged else []
+            diff_text = repo.git.diff(*options, *self._safe_pathspecs(*([file] if file else [])))
             return {"success": True, "diff": diff_text}
         except Exception as e:
             return {"success": False, "error": str(e)}
@@ -189,6 +198,8 @@ class GitOperations:
         self.validator.validate(repo_path)
         try:
             repo = self._get_repo(repo_path)
+            if branch_name.startswith("-"):
+                return {"success": False, "error": f"Invalid branch name: {branch_name}"}
             if create:
                 repo.git.checkout("-b", branch_name)
             else:
@@ -204,9 +215,11 @@ class GitOperations:
         try:
             repo = self._get_repo(repo_path)
             if files:
+                if any(self.validator.is_protected(f) for f in files):
+                    return {"success": False, "error": "Refusing to commit a protected file"}
                 repo.index.add(files)
             else:
-                repo.git.add("-A")
+                repo.git.add("-A", *self._safe_pathspecs())
             commit = repo.index.commit(message)
             self.audit.log("git_commit", repo_path, True, {"hash": commit.hexsha[:8]})
             return {"success": True, "hash": commit.hexsha[:8], "message": message}
@@ -402,6 +415,8 @@ class GitOperations:
                     ),
                 }
 
+            if ref.startswith("-"):
+                return {"success": False, "error": f"Invalid ref: {ref}"}
             repo.git.reset("--hard", ref)
             self.audit.log("git_rollback", canonical_repo, True, {"ref": ref})
             return {"success": True, "repo_path": canonical_repo, "rolled_back_to": ref}

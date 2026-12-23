@@ -51,6 +51,11 @@ _HIGH_RISK_PATTERNS = [
     r":\(\)\s*\{",                 # fork bomb
     r"\bchmod\s+-R\b",
     r"\b(curl|wget)\b.*\|\s*(ba)?sh",  # piped installer
+    # PowerShell / cmd: any delete verb in command position, content wipes, download-and-run.
+    r"(^|[;&|({]|/c)\s*(remove-item|ri|rm|del|erase|rd)\b",
+    r"\bremove-item\b", r"\bclear-content\b", r"\bgit\s+restore\b",
+    r"\|\s*(iex|invoke-expression)\b",
+    r"\b(powershell|pwsh)\b.*\s-e(nc|ncodedcommand)?\s",
 ]
 _HIGH_RISK_RE = re.compile("|".join(_HIGH_RISK_PATTERNS), re.IGNORECASE)
 

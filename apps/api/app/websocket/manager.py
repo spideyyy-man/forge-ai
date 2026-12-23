@@ -228,6 +228,11 @@ class ConnectionManager:
                     device.status = DeviceStatus.ACTIVE if connected else DeviceStatus.DISCONNECTED
                 device.last_seen_at = datetime.now(timezone.utc)
                 await db.commit()
+                revoked = device.status == DeviceStatus.REVOKED
+            # Revocation may have been handled by another worker, which cannot
+            # close a socket this process holds; the next heartbeat does.
+            if revoked and connected:
+                await self.disconnect_and_close_device(str(dev_uuid))
         except Exception as e:  # pragma: no cover - defensive; presence is non-critical
             logger.warning("Could not persist presence for device %s: %s", device_id, e)
 

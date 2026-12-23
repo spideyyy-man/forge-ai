@@ -9,6 +9,11 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # PostgreSQL enforces VARCHAR length: the column was sized for 'CANCELLED' (9).
+    if op.get_bind().dialect.name == "postgresql":
+        op.alter_column("agent_executions", "status", type_=sa.String(11),
+                        existing_type=sa.String(9), existing_nullable=False)
+
     # Quarantine older duplicate RUNNING generations before enforcing uniqueness.
     op.execute(sa.text("""
         WITH ranked AS (

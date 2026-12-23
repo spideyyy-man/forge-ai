@@ -8,7 +8,7 @@ from typing import Optional, Dict, Any
 class WorkspaceCreate(BaseModel):
     device_id: UUID
     name: str = Field(..., min_length=1, max_length=200)
-    root_path: str = Field(..., min_length=1)
+    root_path: str = Field(..., min_length=1, max_length=4096)
     settings: Optional[Dict[str, Any]] = None
 
 
@@ -36,15 +36,15 @@ class WorkspaceUpdate(BaseModel):
 
 
 class WorkspaceEditRequest(BaseModel):
-    path: str = Field(..., min_length=1)
-    content: str
+    path: str = Field(..., min_length=1, max_length=4096)
+    content: str = Field(..., max_length=5_000_000)
     dry_run: bool = True
     approved: bool = False
 
 
 class WorkspaceRevertRequest(BaseModel):
     path: str = Field(..., min_length=1)
-    original_content: Optional[str] = None
+    original_content: Optional[str] = Field(default=None, max_length=5_000_000)
     was_created: bool = False
     approved: bool = False
 

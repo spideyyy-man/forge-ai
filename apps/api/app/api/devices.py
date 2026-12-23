@@ -123,7 +123,7 @@ async def pair_device(
 
     supplied_code = data.pairing_code.strip().upper()
     expected_code = device.pairing_code or ""
-    if not secrets.compare_digest(expected_code, supplied_code):
+    if not secrets.compare_digest(expected_code.encode(), supplied_code.encode()):
         next_attempt_count = Device.pairing_failed_attempts + 1
         await db.execute(
             update(Device)

@@ -39,7 +39,7 @@ class MessageCreate(BaseModel):
     # Clients may submit user messages only. Assistant/system/tool records are
     # created exclusively by trusted backend execution components.
     role: Literal["user", "USER"] = "user"
-    content: str = Field(..., min_length=1)
+    content: str = Field(..., min_length=1, max_length=200_000)
     model_override: Optional[str] = None
     work_mode: Optional[WorkMode] = None
     agent_mode: Optional[AgentMode] = None

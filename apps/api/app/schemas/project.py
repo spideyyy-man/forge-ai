@@ -1,17 +1,24 @@
 """Project schemas."""
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from uuid import UUID
 from datetime import datetime
 from typing import Optional, Dict, Any, List
+
+from app.models.project import PrivacyMode
 
 
 class ProjectCreate(BaseModel):
     workspace_id: UUID
     name: str = Field(..., min_length=1, max_length=200)
-    description: Optional[str] = None
-    root_path: str = Field(..., min_length=1)
-    privacy_mode: str = Field(default="CLOUD_ASSISTED")
+    description: Optional[str] = Field(default=None, max_length=10_000)
+    root_path: str = Field(..., min_length=1, max_length=4096)
+    privacy_mode: PrivacyMode = PrivacyMode.CLOUD_ASSISTED
     settings: Optional[Dict[str, Any]] = None
+
+    @field_validator("privacy_mode", mode="before")
+    @classmethod
+    def _upper(cls, v):
+        return v.upper() if isinstance(v, str) else v
 
 
 class ProjectResponse(BaseModel):
@@ -34,7 +41,12 @@ class ProjectResponse(BaseModel):
 
 
 class ProjectUpdate(BaseModel):
-    name: Optional[str] = None
-    description: Optional[str] = None
-    privacy_mode: Optional[str] = None
+    name: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    description: Optional[str] = Field(default=None, max_length=10_000)
+    privacy_mode: Optional[PrivacyMode] = None
     settings: Optional[Dict[str, Any]] = None
+
+    @field_validator("privacy_mode", mode="before")
+    @classmethod
+    def _upper(cls, v):
+        return v.upper() if isinstance(v, str) else v

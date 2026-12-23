@@ -71,7 +71,7 @@ async def reindex(
 
 @router.get("/search")
 async def search_symbols(
-    q: str = Query(..., min_length=1),
+    q: str = Query(..., min_length=1, max_length=200),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):

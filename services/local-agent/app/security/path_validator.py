@@ -283,6 +283,19 @@ class PathValidator:
             allow_nonexistent=allow_nonexistent,
         )
 
+    def resolve_for_write(
+        self, path: str | Path, allow_nonexistent: bool = True, allow_root: bool = True
+    ) -> Path:
+        """Like resolve_and_validate, but also refuse Git internals (hooks/config execute code)."""
+        resolved = self.resolve_and_validate(path, allow_nonexistent=allow_nonexistent)
+        if any(part.rstrip(" .").lower() == ".git" for part in resolved.parts):
+            raise PermissionError(f"Writing inside .git is not permitted: {path}")
+        if not allow_root and _norm_for_compare(resolved) in map(
+            _norm_for_compare, _resolve_approved_roots(self.approved_workspaces)
+        ):
+            raise PermissionError(f"An approved workspace root cannot be deleted or renamed: {path}")
+        return resolved
+
     def validate(self, path: str | Path, allow_nonexistent: bool = True) -> bool:
         """Validate path containment within approved workspaces.
 

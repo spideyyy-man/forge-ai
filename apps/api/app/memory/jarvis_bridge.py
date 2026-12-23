@@ -14,6 +14,8 @@ from typing import Any
 
 import httpx
 
+from app.core.config import settings
+
 logger = logging.getLogger(__name__)
 _ALLOWED_HOSTS = {"127.0.0.1", "localhost"}
 
@@ -46,6 +48,9 @@ class JarvisBridge:
             raise RuntimeError("Unexpected JARVIS gateway port")
 
     async def _post(self, path: str, payload: dict | None = None) -> dict:
+        # The token belongs to the server operator, not to whichever user is asking.
+        if not settings.host_operations_allowed:
+            raise RuntimeError("Host shared memory is disabled (set ALLOW_HOST_OPERATIONS)")
         self._validate_base_url()
         token = await self._get_token()
         if not token:

@@ -86,7 +86,8 @@ _RISK_ORDER = {
     CommandRisk.HIGH: 3,
     CommandRisk.CRITICAL: 4,
 }
-_CHAIN_SPLIT_RE = re.compile(r"\s*(?:&&|\|\||;|\||\r?\n)\s*")
+# A lone "&" chains commands on cmd.exe; ">&" and "&>" are redirections.
+_CHAIN_SPLIT_RE = re.compile(r"\s*(?:&&|\|\||;|\||(?<!>)&(?!>)|\r?\n)\s*")
 _SHELL_ESCAPE_OR_REDIRECT_RE = re.compile(r"(?:>>?|\$\(|`|<\()")
 
 

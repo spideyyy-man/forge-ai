@@ -1,14 +1,21 @@
 """Device schemas."""
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from uuid import UUID
 from datetime import datetime
 from typing import Optional, Dict, Any, Literal
 
+from app.models.device import DeviceType
+
 
 class DeviceRegister(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
-    device_type: str = Field(default="WINDOWS")
+    device_type: DeviceType = DeviceType.WINDOWS
     os_info: Optional[Dict[str, Any]] = None
+
+    @field_validator("device_type", mode="before")
+    @classmethod
+    def _upper(cls, v):
+        return v.upper() if isinstance(v, str) else v
 
 
 class DevicePair(BaseModel):

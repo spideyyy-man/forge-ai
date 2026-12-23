@@ -4,12 +4,14 @@ from uuid import UUID
 from datetime import datetime
 from typing import Optional, List, Dict, Any
 
+from app.models.task import TaskComplexity
+
 
 class TaskCreate(BaseModel):
     conversation_id: UUID
     project_id: UUID
-    description: str = Field(..., min_length=1)
-    complexity: str = Field(default="MODERATE")
+    description: str = Field(..., min_length=1, max_length=20_000)
+    complexity: TaskComplexity = TaskComplexity.MODERATE
     priority: int = Field(default=5, ge=1, le=10)
     model_override: Optional[str] = None
     agent_type: Optional[str] = None

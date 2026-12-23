@@ -353,6 +353,9 @@ async def append_event(conversation_id, event: Dict[str, Any], message_id: str |
                 payload=payload,
                 occurred_at=datetime.now(timezone.utc),
             ))
+            # The fence UPDATE above serializes writers; re-read the snapshot under
+            # that lock so another process's entries are not overwritten.
+            await db.refresh(row, attribute_names=["events"])
             events = list(row.events or [])
             if len(events) < MAX_EVENTS:
                 events.append({"seq": next_sequence - 1, "type": event_type, **payload})

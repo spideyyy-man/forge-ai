@@ -43,7 +43,11 @@ class ForgeAgent:
         setup_logging(self.config.log_level)
 
         # Initialize security
-        self.path_validator = PathValidator(self.config.approved_workspaces)
+        # Configured patterns extend the built-in ones; they never remove them.
+        self.path_validator = PathValidator(
+            self.config.approved_workspaces,
+            list(dict.fromkeys(PathValidator().protected_patterns + self.config.protected_patterns)),
+        )
         self.command_policy = CommandPolicy()
         self.audit_logger = AuditLogger()
 
@@ -146,8 +150,10 @@ class ForgeAgent:
         self.tool_registry.register("collect_diagnostics", self.diagnostics.collect)
 
         # Code Intelligence & Indexing tools
-        self.tool_registry.register("inspect_project_architecture", lambda root_path: ProjectDiscovery.inspect_repository(root_path))
-        self.tool_registry.register("index_workspace", lambda root_path, force=False: self.indexer.index_workspace(root_path, force_reindex=force))
+        self.tool_registry.register("inspect_project_architecture", lambda root_path: ProjectDiscovery.inspect_repository(
+            str(self.path_validator.resolve_and_validate(root_path))))
+        self.tool_registry.register("index_workspace", lambda root_path, force=False: self.indexer.index_workspace(
+            str(self.path_validator.resolve_and_validate(root_path)), force_reindex=force))
         self.tool_registry.register("search_symbols", lambda query, limit=50: self.indexer.search_symbols(query, limit))
         self.tool_registry.register("index_stats", lambda: self.indexer.index_stats())
 

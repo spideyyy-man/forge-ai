@@ -33,10 +33,11 @@ class TextSearch:
 
     async def _rg_search(self, root_path: str, query: str, patterns: Optional[List[str]], max_results: int) -> Dict[str, Any]:
         """Search using ripgrep."""
-        cmd = ["rg", "--json", "-m", str(max_results), query, root_path]
-        if patterns:
-            for p in patterns:
-                cmd.extend(["-g", p])
+        cmd = ["rg", "--json", "-m", str(max_results)]
+        for p in patterns or []:
+            cmd.extend(["-g", p])
+        # -e / -- keep a model-supplied query from being parsed as a flag (--pre runs programs).
+        cmd.extend(["-e", query, "--", root_path])
 
         proc = await asyncio.create_subprocess_exec(
             *cmd,
@@ -50,7 +51,7 @@ class TextSearch:
         for line in stdout.decode(errors="replace").splitlines():
             try:
                 data = json.loads(line)
-                if data.get("type") == "match":
+                if data.get("type") == "match" and self.validator.is_valid(data["data"]["path"]["text"]):
                     match_data = data["data"]
                     results.append({
                         "file": match_data["path"]["text"],
@@ -78,6 +79,8 @@ class TextSearch:
                 if len(results) >= max_results:
                     break
                 filepath = Path(root) / file
+                if not self.validator.is_valid(filepath):
+                    continue
                 try:
                     content = filepath.read_text(encoding="utf-8", errors="ignore")
                     for i, line in enumerate(content.splitlines(), 1):

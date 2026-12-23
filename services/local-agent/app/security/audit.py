@@ -11,6 +11,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from app.logging_config.setup import redact_sensitive_data
 from app.security.command_policy import CommandRisk
 
 
@@ -118,6 +119,7 @@ class AuditLogger:
         if not event.device_id and self.device_id:
             event.device_id = self.device_id
         payload = event.model_dump()
+        payload["target"] = redact_sensitive_data(payload["target"])
         self._logger.info(json.dumps(payload, default=str))
 
     def log_file_operation(

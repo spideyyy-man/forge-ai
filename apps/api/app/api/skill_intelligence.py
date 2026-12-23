@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,6 +24,7 @@ if _PKG_SRC.is_dir() and str(_PKG_SRC) not in sys.path:
 from skill_intelligence.adapters.agents import list_adapter_ids
 from skill_intelligence.service import SkillIntelligenceService
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.models.project import Project
@@ -32,7 +33,18 @@ from app.skills import runtime as legacy_skill_runtime
 from app.skills.runtime import enabled_skill_ids
 
 
-router = APIRouter()
+_READ_ONLY_POSTS = ("/discovery/search", "/installations/plan", "/recommendations")
+
+
+async def require_host_operator(request: Request, current_user: User = Depends(get_current_user)) -> None:
+    """Writes here read server paths and change skills shared by every user; there is no admin role."""
+    if request.method == "GET" or request.url.path.endswith(_READ_ONLY_POSTS):
+        return
+    if not settings.host_operations_allowed:
+        raise HTTPException(status_code=403, detail="Host skill operations are disabled on this server.")
+
+
+router = APIRouter(dependencies=[Depends(require_host_operator)])
 
 
 def get_skill_intelligence_service() -> SkillIntelligenceService:

@@ -14,6 +14,9 @@ class TestRunner:
 
     async def discover(self, project_path: str, **kwargs) -> Dict[str, Any]:
         """Discover test framework and test files."""
+        validator = getattr(self.executor, "path_validator", None)
+        if validator is not None:
+            validator.resolve_and_validate(project_path)
         p = Path(project_path)
         frameworks = []
 

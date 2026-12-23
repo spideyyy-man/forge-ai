@@ -242,7 +242,8 @@ class AgentConfig(BaseSettings):
         if resolved == Path(resolved.anchor):
             raise ValueError("A drive or filesystem root is too broad to approve.")
         try:
-            if resolved == Path.home().resolve():
+            home = Path.home().resolve()
+            if resolved == home or resolved in home.parents:
                 raise ValueError("Approving the entire home folder is too broad. Choose a project folder inside it.")
         except (OSError, RuntimeError):
             pass
