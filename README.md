@@ -61,7 +61,7 @@ Copy-Item forge-agent.example.toml forge-agent.toml
 python run.py --config forge-agent.toml
 ```
 
-See [docs/configuration.md](docs/configuration.md) for development defaults vs. production-safe configuration.
+See [docs/configuration.md](docs/configuration.md) for development defaults vs. production-safe configuration, and [docs/deploy.md](docs/deploy.md) to self-host with Docker Compose.
 
 ### Development Scripts
 

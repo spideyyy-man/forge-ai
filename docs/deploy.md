@@ -1,205 +1,114 @@
-# FORGE AI — Deploying a Free Public Demo
+# FORGE AI — Self-hosting
 
-**Status:** Procedure. The application changes it relies on are implemented and tested
-(see *Verification* at the end); the hosting steps below are a written procedure and
-have **not** been executed against live Render/Vercel/Neon accounts from this repo.
+**Status: Partial.** The compose configuration validates, but the images have **not** been
+built or run with Docker (see *Verification*).
 
-This guide covers one goal: a **free, public URL you can link people to**, using
-Vercel (web) + Render (API) + Neon (Postgres). It is not a production hardening guide.
+One Docker host runs PostgreSQL, a one-shot migration job, the API and the web app.
+The local agent (`services/local-agent`) is not part of this: each user runs it on the
+machine that holds their code.
 
----
+## Requirements
 
-## 1. What actually gets hosted — and what a demo can show
+Docker Engine or Docker Desktop with Compose v2.
 
-The product has three parts, but only two are "hosted":
+## Deploy
 
-| Part | Where it runs | In this guide |
-|------|---------------|---------------|
-| `apps/web` (Next.js) | Vercel | Hosted |
-| `apps/api` (FastAPI + WebSockets) | Render | Hosted |
-| `services/local-agent` (Python) | **Each user's own machine** | Not hosted — by design |
-
-**Be honest with visitors about the limits:**
-
-- The **local agent runs on the visitor's own Windows machine** and dials into your
-  API to pair. A random person clicking your link will not download and run it, so a
-  public demo realistically shows the **UI and the API-backed state** (provider
-  config, plan/approval screens, Code Intelligence, device list), **not** the live
-  edit → test → repair loop end-to-end.
-- **There is no sign-in / sign-up screen in the frontend.** Authentication is handled
-  by an automatic login (see §5). With a public demo as-is, **all visitors share one
-  account** (`dev@forge.local`). That means **anything one visitor types in — including
-  provider API keys on the Models page — is visible to every other visitor.**
-  Put a visible notice in the demo: *"Shared public demo — do not enter real API keys."*
-
-If you need per-visitor isolation or a real login, that is additional work (a login/
-register page plus removing the shared autologin); it is out of scope here.
-
----
-
-## 2. Cost reality
-
-- No inference cost on the host: FORGE AI is BYOK, so the server never pays for model
-  calls. The host only runs the small API process + database.
-- **Nothing in the recommended stack expires** if you use **Neon** for the database.
-  (Render's *own* free Postgres is deleted after ~30 days — do not use it; use Neon.)
-- Render's free web service **sleeps after ~15 min idle**; §4 adds a keep-alive ping so
-  the demo link does not feel broken on first click. One always-awake service uses
-  ~720 of Render's 750 free instance-hours/month.
-- Vercel's Hobby plan is free and permanent, but is for **non-commercial** use per
-  Vercel's terms. A demo of this open-source project is fine; a paid product is not.
-
----
-
-## 3. Prerequisites
-
-- GitHub repo pushed (Render and Vercel deploy from Git).
-- Free accounts: [Neon](https://neon.tech), [Render](https://render.com),
-  [Vercel](https://vercel.com).
-- A password/key generator. For `SECRET_KEY`:
-  ```bash
-  python -c "import secrets; print(secrets.token_urlsafe(48))"
-  ```
-
----
-
-## 4. Step-by-step
-
-### Part A — Database (Neon)
-
-1. Create a Neon project. Pick a region close to your Render region.
-2. Copy the **connection string**. It looks like:
+1. Create the settings file in the repository root and fill in `POSTGRES_PASSWORD` and
+   `SECRET_KEY` (each: `openssl rand -hex 32`). There are no defaults; compose stops if
+   either is empty.
+   ```bash
+   cp .env.example .env
    ```
-   postgresql://USER:PASSWORD@ep-xxxx.REGION.aws.neon.tech/DBNAME?sslmode=require
+2. Start:
+   ```bash
+   docker compose --env-file .env -f infrastructure/docker-compose.yml up -d --build
    ```
-3. Use it **verbatim** as `DATABASE_URL`. The API normalizes it automatically:
-   the `postgresql://` scheme is upgraded to the async driver and `sslmode=require`
-   is translated to an SSL connection (see `apps/api/app/core/config.py`,
-   `normalize_db_url`). You do **not** need to hand-edit it to `postgresql+asyncpg://`.
-4. (Optional) To inspect the DB in TablePlus/DBeaver, use the **same credentials** but
-   the plain `postgresql://` form — GUI clients do not want the `+asyncpg` driver.
+3. Open <http://localhost:3000> and register your account. On a hardened server only the first
+   account can sign up.
 
-### Part B — API (Render, Docker)
+The same command upgrades after `git pull`; migrations run before the API starts. Take a
+backup first.
 
-Create a new **Web Service** → **Build from a Dockerfile**.
-
-- **Dockerfile path:** `infrastructure/Dockerfile.api`
-- **Docker build context directory:** `apps/api`
-- **Instance type:** Free
-
-> **Docker Command (override).** The repo's Dockerfile hardcodes port 8000 and does
-> **not** run migrations. With `DEBUG=false` the app does **not** auto-create tables
-> (table creation is dev-only, see `apps/api/app/main.py`). Override the start command
-> in Render so it runs migrations and binds to Render's injected `$PORT`:
-> ```
-> sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT"
-> ```
-> This keeps the repo's Dockerfile unchanged. (Alternative for other hosts: change the
-> Dockerfile `CMD` to the shell form `uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}`
-> and run `alembic upgrade head` as a separate release step.)
-
-**Environment variables** (Render → Environment):
-
-| Key | Value | Notes |
-|-----|-------|-------|
-| `DATABASE_URL` | *Neon connection string from Part A* | Paste as-is (with `?sslmode=require`). |
-| `SECRET_KEY` | *output of the generator above* | **Keep this stable.** It also derives the key that encrypts stored provider API keys — changing it makes previously saved provider keys undecryptable. |
-| `DEBUG` | `false` | Disables SQL echo and dev-only table seeding. |
-| `CORS_ORIGINS` | `https://YOUR-APP.vercel.app` | Your Vercel URL, **no trailing slash**. Comma-separate if more than one. Fill in after Part C, then redeploy. |
-| `ENCRYPTION_KEY` | *optional* | If unset, the provider-key encryption key is derived from `SECRET_KEY`. Set an explicit stable value if you prefer to rotate it independently. |
-| `REDIS_URL` | *leave unset* | Redis is optional. |
-
-After the first deploy, note the service URL, e.g. `https://forge-ai-api.onrender.com`.
-
-**Keep-alive (beat the 15-min sleep).** Create a free cron on
-[cron-job.org](https://cron-job.org) (or similar) that GETs your health endpoint every
-~10 minutes:
+Status and logs:
+```bash
+docker compose --env-file .env -f infrastructure/docker-compose.yml ps
+docker compose --env-file .env -f infrastructure/docker-compose.yml logs -f api
 ```
-https://forge-ai-api.onrender.com/api/health
+Health: `GET /api/health` (process), `GET /api/health/db` (database).
+
+## Exposing it
+
+Ports are bound to `127.0.0.1`. Before exposing them:
+
+- **Registration** closes after the first account. Register before exposing the server.
+  `ALLOW_REGISTRATION=true` lets anyone who can reach the API sign up.
+- Put a TLS reverse proxy in front (it must forward WebSocket upgrades for `/ws/`). Then set
+  `NEXT_PUBLIC_API_URL=https://HOST/api`, `NEXT_PUBLIC_WS_URL=wss://HOST/ws/user` and
+  `CORS_ORIGINS=["https://WEB_HOST"]`, and rerun the deploy command (the URLs are compiled
+  into the web bundle).
+- Behind a proxy, set `FORWARDED_ALLOW_IPS` to the address the API sees the proxy as
+  (usually the compose network gateway). Otherwise all users share one login-throttle
+  source address.
+- `ALLOW_HOST_OPERATIONS` is off: host-level skill installs and scans are refused. Turning it
+  on affects every user of the server.
+- Local agents on other machines need `url = "wss://HOST/ws/agent"` in
+  `forge-agent.toml`.
+
+## Backup and restore
+
+Back up the database **and** `.env`: without the same `SECRET_KEY`, stored provider keys
+cannot be decrypted. The commands below assume:
+```bash
+alias dc='docker compose --env-file .env -f infrastructure/docker-compose.yml'
 ```
 
-### Part C — Web (Vercel)
+Backup (`pg_dump` is consistent while the app runs). The file is written inside the
+container and then copied out, which also works from PowerShell:
+```bash
+dc exec postgres pg_dump -U forge -d forge_ai -Fc -f /tmp/forge.dump
+dc cp postgres:/tmp/forge.dump ./forge.dump
+dc cp api:/home/forge/.forge ./forge-state      # skill library and imported skills
+```
 
-Import the repo in Vercel.
+Restore (replaces the current database):
+```bash
+dc stop api web
+dc cp ./forge.dump postgres:/tmp/forge.dump
+dc exec postgres dropdb -U forge --force forge_ai
+dc exec postgres createdb -U forge forge_ai
+dc exec postgres pg_restore -U forge -d forge_ai --exit-on-error /tmp/forge.dump
+dc up -d
+```
 
-- **Root directory:** `apps/web`
-- **Framework preset:** Next.js (auto-detected)
+To roll back a bad upgrade, check out the previous commit, restore the pre-upgrade backup
+and rebuild. Do not use `alembic downgrade`: it fails on PostgreSQL.
 
-**Environment variables** (Vercel → Settings → Environment Variables):
+`dc down` keeps data. `dc down -v` **deletes** it.
 
-| Key | Value | Notes |
-|-----|-------|-------|
-| `NEXT_PUBLIC_API_URL` | `https://forge-ai-api.onrender.com/api` | Keep the `/api` suffix. |
-| `NEXT_PUBLIC_WS_URL` | `wss://forge-ai-api.onrender.com/ws/user` | Use `wss://` (TLS), not `ws://`. |
-| `NEXT_PUBLIC_DEV_AUTOLOGIN` | `true` | Required for visitors to get in without a login screen (see §5). |
-| `NEXT_PUBLIC_AGENT_SCRIPT` | *leave unset* | Local-dev only. |
+## Limits
 
-Deploy, then copy the Vercel URL **back into Render's `CORS_ORIGINS`** and redeploy the
-API, or the browser will block all API calls.
+- **One API process only.** Do not add workers or replicas. User and device sockets, pending
+  approvals, tool-call replies and cancel signals live in process memory, so on a second worker
+  Cancel would not stop a run and approvals could not be answered. The durable event ledger
+  and replay do work across processes. A restart interrupts running tasks.
+- The Content-Security-Policy allows inline scripts (no nonces).
+- Redis is not used.
 
----
+## Changes from the earlier compose file
 
-## 5. Sign-in with `DEBUG=false` — verified behavior
+The development compose file (fixed passwords, published Postgres, `--reload`) was
+replaced. Its volume is left untouched. For local development use SQLite or your own
+PostgreSQL via `apps/api/.env`.
 
-There is no login UI; the frontend signs in automatically on load
-(`apps/web/src/components/providers/app-bootstrap.tsx`). With `DEBUG=false`:
+## Verification
 
-1. The dev account is **not** seeded (seeding is `DEBUG`-only).
-2. The frontend tries to log in as `dev@forge.local`; that fails on a fresh DB (`401`).
-3. It then calls `/api/auth/register` (an **open**, non-`DEBUG`-gated endpoint) to
-   create `dev@forge.local`, and logs in successfully.
+Verified on Windows without a Docker daemon:
 
-**This was runtime-verified** against a fresh migrated DB with `DEBUG=false`:
-`login → 401`, `register → 201`, `login → 200` (token works), `GET /me → 200`.
+- `docker compose config` succeeds, and fails when a required secret is empty.
+- On PostgreSQL 17: `alembic upgrade head` (again after all changes), then register, login and authenticated reads against the API in
+  production mode, using the image's directory layout.
+- A standalone web build (copy of the working tree) serves the security headers; four pages
+  loaded in Chromium with the backend unreachable logged no CSP violations.
+- The API smoke run predates later concurrent API hardening changes; rerun after merging.
 
-Consequence: the demo works, but **every visitor is the same shared `dev@forge.local`
-user**. See the honesty notice in §1. If you set `NEXT_PUBLIC_DEV_AUTOLOGIN=false`
-there is currently **no way to sign in** — the app loads signed-out with no login form.
-
----
-
-## 6. Post-deploy smoke check
-
-1. `GET https://<api>/api/health` returns OK; `GET https://<api>/api/health/db`
-   confirms the Neon connection works.
-2. Open the Vercel URL. The "Connecting to backend…" banner should clear to online.
-   If it shows *"Can't reach the FORGE AI backend on https://<api>"*, check
-   `NEXT_PUBLIC_API_URL` and the API's `CORS_ORIGINS`.
-3. Browser devtools → Network: the WebSocket to `wss://<api>/ws/user/...` connects.
-4. The provider/workspace/device panels load without errors (they will be empty).
-
-See also `docs/smoke-test.md`.
-
----
-
-## 7. Known limitations & security notes for a public demo
-
-- **Shared account** (§1/§5): no per-visitor isolation; provider keys are shared.
-  Display a "do not enter real API keys" notice.
-- **Open registration:** `/api/auth/register` is unauthenticated and not rate-limited.
-  Anyone can create accounts against your public API.
-- **User WebSocket is unauthenticated:** `/ws/user/{user_id}` accepts any `user_id`
-  with no token check (`apps/api/app/main.py`). The *agent* WebSocket is authenticated;
-  the user one is not. Acceptable for a throwaway demo, not for real users.
-- **Cold starts:** even with the keep-alive ping, a sleeping free service drops live
-  WebSocket connections; a reconnect/refresh is sometimes needed.
-- **Secret stability:** keep `SECRET_KEY` (and `ENCRYPTION_KEY` if set) stable across
-  redeploys, or stored provider credentials become undecryptable.
-
-These are consistent with the gaps tracked in `docs/roadmap.md` and `docs/security.md`;
-this guide does not resolve them.
-
----
-
-## 8. Verification status of the supporting code
-
-Changes this deploy relies on (made in the branch that added this doc):
-
-- `DATABASE_URL` normalization for managed Postgres DSNs — **unit-checked** against
-  Neon/Supabase/Render/local/sqlite URL shapes.
-- API test suite — **40 passed** (sqlite-backed).
-- Web type-check (`tsc --noEmit`) — **clean**.
-- `DEBUG=false` register → login path — **runtime-verified** (see §5).
-
-**Not** verified: an actual end-to-end deploy to live Render/Vercel/Neon accounts, and
-the full agent editing loop over a hosted connection.
+Not verified: image builds, container start, healthchecks, signed-in pages under the CSP, the new CI jobs, backup/restore commands, TLS proxy setup.

@@ -13,10 +13,13 @@ Copy `apps/api/.env.example` to `apps/api/.env` for local runs.
 | `SECRET_KEY` | Dev placeholder | **Required, >= 32 random chars** | Signs JWTs and derives Fernet key if `ENCRYPTION_KEY` is unset. Startup **fails closed** in production if default, placeholder, or `< 32` chars. |
 | `ENCRYPTION_KEY` | Derived from `SECRET_KEY` | Optional 44-char Fernet key | Dedicated symmetric key for encrypting stored BYOK provider API keys. |
 | `DATABASE_URL` | `postgresql+asyncpg://...` (or SQLite `sqlite+aiosqlite:///./forge.db`) | Managed Postgres TLS URL | Async SQLAlchemy DSN (`postgres://` and `sslmode=require` are normalized automatically). |
-| `CORS_ORIGINS` | `["http://localhost:3000", ...]` | Exact frontend origin(s) | JSON list or comma-separated allowed browser origins. |
+| `CORS_ORIGINS` | `["http://localhost:3000", ...]` | Exact frontend origin(s) | Allowed browser origins: JSON list or comma-separated. `*` is rejected outside development. |
+| `ALLOW_HOST_OPERATIONS` | unset (`false`) | `false` unless required | Server-host skill install/scan and shared memory. Always allowed in development. |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `1440` | `60`–`1440` | JWT access token lifetime. |
 | `PAIRING_CODE_EXPIRE_MINUTES` | `15` | `5`–`15` | Lifetime of one-time device pairing codes (`XXXX-XXXX`). |
 | `DEVICE_HEARTBEAT_TIMEOUT_SECONDS` | `60` | `60` | Agent heartbeat timeout threshold. |
+
+Docker deployments read the root `.env` instead (copy `.env.example`); see [deploy.md](deploy.md).
 
 ## 2. Web Frontend (`apps/web/.env.local`)
 
@@ -26,7 +29,6 @@ Copy `apps/web/.env.example` to `apps/web/.env.local`.
 |----------|---------|---------|
 | `NEXT_PUBLIC_API_URL` | `http://localhost:8000/api` | REST API base URL. |
 | `NEXT_PUBLIC_WS_URL` | `ws://localhost:8000/ws/user` | User WebSocket base URL (JWT sent in first frame, never query string). |
-| `NEXT_PUBLIC_DEV_AUTOLOGIN` | `true` | Auto-signs into the local dev account in local dev; set `false` in production. |
 
 ## 3. Local Workspace Agent (`services/local-agent/forge-agent.toml`)
 

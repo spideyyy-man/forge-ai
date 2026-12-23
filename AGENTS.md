@@ -1748,3 +1748,26 @@ Proceed with the versioned runtime protocol and durable execution ledger describ
 - The database is isolated file-backed SQLite, not a production Postgres instance; production database engine parity still requires a staging integration run.
 - The test validates the backend replay contract after reconnect. Browser-side reconnect and cursor orchestration remain covered separately by the Playwright fault-injection test.
 - No external model provider or local agent runtime is launched; workflow event persistence is exercised directly through the durable store.
+
+---
+
+## Handoff #28 — UI redesign, two-worker recovery, security hardening, self-host packaging
+
+**Timestamp:** 2026-12-24
+**Status:** Release candidate. Not deployed; no production database touched.
+
+### Implemented
+- UI: new tokens (`globals.css`), self-hosted fonts, shell/sidebar, public landing + sign-in, redesigned pages, error/404 pages. `/full-stack` now redirects to Projects (it saved a legacy key the API ignored).
+- Recovery: two-process test on shared SQLite; fixed lost run-snapshot entries under concurrent writers and device revocation not reaching another worker.
+- Security: local-agent search/git command and path escapes, protected-file leaks, host-level operations gated, weak production defaults, size limits, Windows delete commands now always require approval, registration closed after first account on hardened servers.
+- Deploy: API/web Dockerfiles, compose with PostgreSQL, CI jobs, `docs/deploy.md`; fixed PostgreSQL migration failure in `20261203_07`.
+
+### Verification
+- API 275 passed / 2 skipped; local agent 82 passed / 1 skipped; skill-intelligence 42; web unit 12; tsc; lint 0 errors (55 warnings); production build; Playwright 2 passed against `next start`.
+- PostgreSQL 17 (throwaway cluster): migrations to head; 95 unique events contiguous from 100 concurrent calls across two processes.
+
+### Not verified / open
+- Docker images never built or run; new CI jobs not yet run; no live agent + real model end-to-end run; no screen-reader or keyboard QA.
+- **Single API worker required** (sockets, approvals, cancel are in memory).
+- Token refresh without revocation; no roles; server can approve agent workspaces without on-device confirmation.
+- License undecided (D-008).

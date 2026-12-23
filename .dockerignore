@@ -1,0 +1,18 @@
+# Context for infrastructure/Dockerfile.api: allow only what it copies.
+**
+!apps/api
+!packages/skill-intelligence/src
+!.agents/skills
+apps/api/venv
+apps/api/.venv
+apps/api/tests
+**/.env*
+**/__pycache__
+**/.pytest_cache
+**/.pytest_tmp
+**/*.db
+**/*.db.*
+**/*.sqlite3
+**/*.log
+**/*.pem
+**/*.key

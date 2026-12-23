@@ -1,17 +1,25 @@
-FROM python:3.11-slim
+# Build context is the REPOSITORY ROOT (see docker-compose.yml).
+FROM python:3.12-slim
 
-WORKDIR /app
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+RUN useradd --create-home --uid 10001 forge \
+    && install -d -o forge -g forge /home/forge/.forge
 
-RUN apt-get update && apt-get install -y \
-    build-essential \
-    libpq-dev \
-    && rm -rf /var/lib/apt/lists/*
-
-COPY requirements.txt .
+# The app resolves the repo root relative to its own files (packages/, .agents/skills),
+# so the repository layout is preserved inside the image.
+WORKDIR /srv/forge/apps/api
+COPY apps/api/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY . .
+COPY apps/api .
+COPY packages/skill-intelligence/src /srv/forge/packages/skill-intelligence/src
+COPY .agents/skills /srv/forge/.agents/skills
 
+USER forge
 EXPOSE 8000
+HEALTHCHECK --interval=15s --timeout=5s --start-period=40s --retries=5 \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health/db', timeout=4)"
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Exactly one worker: WebSocket connections, pending approvals and cancellation
+# state live in process memory (app/websocket/manager.py).
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]

@@ -15,6 +15,13 @@ This document describes FORGE AI's implemented security controls, known limitati
 - Paired devices receive a high-entropy token (`forge_dev_...`) stored only as a SHA-256 hash (`auth_token_hash`).
 - Revoking a device clears `auth_token_hash`/`pairing_code`, marks `REVOKED`, and immediately closes any active agent WebSocket.
 
+**Hardened servers** (`ENVIRONMENT=production` or `DEBUG=False`):
+- Wildcard CORS and weak secrets fail startup.
+- Only the first account can register unless `ALLOW_REGISTRATION=true`.
+- Host-level operations that affect all users (skill import/scan by path, shared memory) return 403 unless `ALLOW_HOST_OPERATIONS=true`.
+
+**Known gaps:** access tokens can be refreshed indefinitely and cannot be revoked; there are no roles or global request-size limit; the server can approve new agent workspaces without on-device confirmation; defaults are development defaults, so deployments must set the hardened values.
+
 ## 2. Workspace Filesystem Security *(Implemented & Tested)*
 
 - All filesystem, Git, and terminal `cwd` paths are canonically validated against explicitly approved workspace roots (`PathValidator.resolve_and_validate`).
@@ -29,7 +36,7 @@ This document describes FORGE AI's implemented security controls, known limitati
 - `CommandPolicy` classifies commands across 5 risk tiers (`SAFE`, `LOW`, `MEDIUM`, `HIGH`, `CRITICAL`), evaluating chained segments (`&&`, `||`, `;`, `|`, newlines) at maximum risk and flooring redirections/subshells at `MEDIUM`.
 - Generic verification first performs non-executing test-command discovery, then routes the exact discovered command through the shared `command_exec` approval policy before execution. Configured verification commands use the same policy resolver; the high-risk command floor still applies.
 - `CommandExecutor` validates `cwd` against `PathValidator`, strips sensitive environment variables (`SECRET`, `TOKEN`, `API_KEY`, `PASSWORD`, `DATABASE_URL`, etc.), bounds stdout/stderr capture with truncation reporting, and recursively terminates process trees (`psutil`) on timeout or end-to-end cancellation (`cancel_execution`).
-- **Residual limitation:** Regex/segment classification and environment filtering are defense-in-depth, NOT an OS sandbox (containers, Job Objects, or restricted Windows tokens are out of v0.1 scope).
+- **Residual limitation:** Destructive shell, PowerShell and cmd commands always require approval even when commands are set to auto. Regex/segment classification and environment filtering are defense-in-depth, NOT an OS sandbox (containers, Job Objects, or restricted Windows tokens are out of v0.1 scope).
 
 ## 4. Credential & Privacy Security *(Implemented & Tested)*
 
