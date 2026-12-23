@@ -2,7 +2,9 @@
 
 import React, { useEffect, useState } from "react";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
-import { Settings, Shield, Loader2, AlertTriangle, Check } from "lucide-react";
+import { Shield, Loader2, AlertTriangle, Check } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { PageHeader } from "@/components/layout/page-header";
 import { api } from "@/lib/api";
 import { ApprovalMode } from "@/types";
 
@@ -22,12 +24,15 @@ export default function SettingsPage() {
   const [saving, setSaving] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
-  useEffect(() => {
+  const load = () =>
     api
       .getApprovalPolicy()
       .then((p) => setModes(p.modes))
       .catch((e) => setError(e.message || "Could not load settings."))
       .finally(() => setLoading(false));
+
+  useEffect(() => {
+    load();
   }, []);
 
   const setMode = async (cls: string, mode: ApprovalMode) => {
@@ -52,48 +57,46 @@ export default function SettingsPage() {
   };
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
-      <div className="pb-2 border-b border-[#202035]">
-        <h1 className="text-xl font-bold text-white tracking-tight flex items-center gap-2">
-          <Settings className="h-5 w-5 text-indigo-400" />
-          Settings & Policies
-        </h1>
-        <p className="text-xs text-slate-400">Control when the agent may act on its own versus ask you first.</p>
-      </div>
+    <div className="mx-auto w-full max-w-4xl space-y-6 pb-8">
+      <PageHeader title="Settings" description="Choose what the agent may do on its own and what it must ask you about first." />
 
       <Card>
         <CardHeader>
           <div className="flex items-center gap-2">
             <Shield className="h-4 w-4 text-emerald-400" />
-            <CardTitle className="text-sm">Autonomy & Human Approval</CardTitle>
+            <CardTitle className="text-sm">Approvals</CardTitle>
             {saved && (
-              <span className="flex items-center gap-1 text-[11px] text-emerald-400">
+              <span role="status" className="flex items-center gap-1 text-xs text-emerald-400">
                 <Check className="h-3 w-3" /> Saved
               </span>
             )}
           </div>
           <CardDescription>
-            Enforced by FORGE AI itself, not the model. “Approve” pauses the run for your decision; “Auto” lets it proceed.
+            Enforced by FORGE AI itself, not the model. “Ask first” pauses the run for your decision; “Auto” lets it proceed.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3 text-xs">
           {error && (
-            <div className="text-[11px] text-rose-300 bg-rose-500/10 border border-rose-500/25 rounded-lg px-3 py-2">
+            <div role="alert" className="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/25 rounded-lg px-3 py-2">
               {error}
             </div>
           )}
-          {loading || !modes ? (
-            <div className="flex items-center gap-2 text-slate-400 py-4">
+          {loading ? (
+            <div className="flex items-center gap-2 text-muted-foreground py-4">
               <Loader2 className="h-4 w-4 animate-spin" /> Loading policy…
             </div>
+          ) : !modes ? (
+            <Button size="sm" variant="outline" onClick={() => { setLoading(true); setError(null); load(); }}>
+              Try again
+            </Button>
           ) : (
             CLASS_ORDER.filter((c) => c in modes).map((cls) => (
-              <div key={cls} className="flex items-center justify-between gap-3 p-2.5 rounded-lg bg-[#151522]">
+              <div key={cls} className="flex flex-wrap items-center justify-between gap-3 p-2.5 rounded-lg bg-[var(--color-surface-elevated)]">
                 <div className="min-w-0">
                   <span className="font-semibold text-slate-200">{CLASS_META[cls]?.title ?? cls}</span>
-                  <p className="text-[11px] text-slate-400">{CLASS_META[cls]?.desc}</p>
+                  <p className="text-xs text-slate-400">{CLASS_META[cls]?.desc}</p>
                 </div>
-                <div className="flex items-center gap-1 shrink-0">
+                <div role="group" aria-label={CLASS_META[cls]?.title ?? cls} className="flex items-center gap-1 shrink-0">
                   {saving === cls && <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-400" />}
                   {(["approve", "auto"] as ApprovalMode[]).map((m) => {
                     const active = modes[cls] === m;
@@ -102,12 +105,12 @@ export default function SettingsPage() {
                         key={m}
                         onClick={() => setMode(cls, m)}
                         disabled={saving === cls}
-                        className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition border ${
+                        className={`px-3 py-1.5 rounded-md text-xs font-medium transition border ${
                           active
                             ? m === "auto"
                               ? "bg-amber-500/15 border-amber-500/40 text-amber-300"
                               : "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
-                            : "border-transparent text-slate-400 hover:text-slate-200 hover:bg-[#1c1c2c]"
+                            : "border-transparent text-slate-400 hover:text-slate-200 hover:bg-[var(--color-surface-elevated)]"
                         } disabled:opacity-50`}
                         aria-pressed={active}
                       >
@@ -119,7 +122,7 @@ export default function SettingsPage() {
               </div>
             ))
           )}
-          <div className="flex items-start gap-2 text-[11px] text-slate-400 pt-1">
+          <div className="flex items-start gap-2 text-xs text-slate-400 pt-1">
             <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400 mt-px" />
             <span>
               Safety floor: high-risk commands (<code>git push</code>, <code>rm -rf</code>, <code>git reset --hard</code>,

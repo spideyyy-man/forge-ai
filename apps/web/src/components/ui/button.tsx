@@ -9,19 +9,19 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
   ({ className, variant = "primary", size = "md", children, ...props }, ref) => {
     const baseStyles =
-      "inline-flex items-center justify-center font-medium rounded-lg transition-all duration-150 disabled:opacity-50 disabled:pointer-events-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-0";
+      "inline-flex items-center justify-center font-medium rounded-md transition-colors duration-150 disabled:opacity-50 disabled:pointer-events-none cursor-pointer";
 
     const variants = {
-      // The forge spark: warm molten action against the cool console.
+      // Straw fill: the one action waiting on the user.
       primary:
-        "bg-gradient-to-b from-ember-hot to-ember-deep text-white shadow-[0_3px_18px_-6px_rgba(249,115,22,0.75)] hover:brightness-110 active:scale-[0.98] focus-visible:ring-ember/50",
+        "bg-ember text-on-ember font-semibold hover:bg-ember-hot active:bg-ember-deep",
       secondary:
-        "bg-surface-elevated hover:bg-[#1f1f2e] text-slate-200 border border-border-strong focus-visible:ring-iris/40",
+        "bg-surface-elevated hover:bg-border text-slate-200 border border-border-strong",
       outline:
-        "border border-border-strong hover:bg-surface-elevated text-slate-300 hover:text-white focus-visible:ring-iris/40",
-      ghost: "hover:bg-surface-elevated text-slate-300 hover:text-white focus-visible:ring-iris/30",
+        "border border-border-strong hover:bg-surface-elevated text-slate-300 hover:text-white",
+      ghost: "hover:bg-surface-elevated text-slate-300 hover:text-white",
       danger:
-        "bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/25 focus-visible:ring-rose-500/40",
+        "bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/25",
     };
 
     const sizes = {

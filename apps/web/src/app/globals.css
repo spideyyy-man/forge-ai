@@ -1,44 +1,59 @@
 @import "tailwindcss";
 
 /*
-  FORGE AI — "cold iron, hot forge"
-  A disciplined graphite control room (cool iron) with one signature molten-ember
-  accent reserved for live energy and primary action. Indigo/iris stays as the
-  quiet structural accent for links and information.
+  FORGE AI: blue steel surfaces; accent colours are steel temper colours and carry state.
+  straw ("ember" tokens) = needs you / primary action, blue ("iris") = working / info,
+  green = done, red = failed. Text on a straw fill uses text-on-ember, never white.
 */
 @theme {
-  --color-background: #0a0a0f;
-  --color-foreground: #e9edf5;
+  --color-background: #141a22;
+  --color-foreground: #e8edf3;
 
-  --color-surface: #111119;
-  --color-surface-elevated: #16161f;
-  --color-border: #222236;
-  --color-border-strong: #2e2e46;
+  --color-surface: #1b222c;
+  --color-surface-elevated: #232c38;
+  --color-border: #2e3948;
+  --color-border-strong: #425066;
 
-  --color-muted: #6b7280;
-  --color-muted-foreground: #9aa3b4;
+  --color-muted: #8392a6;
+  --color-muted-foreground: #a7b4c5;
 
-  /* Signature forge ember (warm) — use sparingly */
-  --color-ember: #f97316;
-  --color-ember-hot: #fb923c;
-  --color-ember-deep: #ea580c;
+  --color-ember: #e3b04b;
+  --color-ember-hot: #efc673;
+  --color-ember-deep: #c28f2c;
+  --color-on-ember: #1d1503;
 
-  /* Structural accent (cool) */
-  --color-iris: #6366f1;
-  --color-iris-bright: #818cf8;
+  --color-iris: #4f8fcc;
+  --color-iris-bright: #86bbe9;
 
-  --color-success: #10b981;
-  --color-danger: #f43f5e;
-  --color-warning: #f59e0b;
+  --color-success: #4cb389;
+  --color-danger: #e66a62;
+  --color-warning: #e3b04b;
 
-  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-display: "Space Grotesk", "Inter", sans-serif;
-  --font-mono: "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  /* Older pages use Tailwind's orange/indigo ramps; point them at the temper colours. */
+  --color-orange-200: #f7dda6;
+  --color-orange-300: #f3d28b;
+  --color-orange-400: #efc673;
+  --color-orange-500: #e3b04b;
+  --color-orange-700: #8f6a1f;
+  --color-orange-950: #2a1f07;
+  --color-indigo-200: #c3ddf5;
+  --color-indigo-300: #a6ccef;
+  --color-indigo-400: #86bbe9;
+  --color-indigo-500: #4f8fcc;
+
+  --font-sans: var(--font-plex-sans), "Segoe UI", sans-serif;
+  --font-display: var(--font-archivo), var(--font-plex-sans), sans-serif;
+  --font-mono: var(--font-plex-mono), Consolas, monospace;
 
   --animate-ember-pulse: ember-pulse 2.4s ease-in-out infinite;
 }
 
 @layer base {
+  :where(a, button, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid var(--color-iris-bright);
+    outline-offset: 2px;
+  }
+
   body {
     background-color: var(--color-background);
     color: var(--color-foreground);
@@ -46,19 +61,16 @@
     overflow-x: hidden;
   }
 
-  /* Forge ambiance: a faint ember heat at the top-right, cool iris at the left. */
   .app-ambient {
     background-color: var(--color-background);
-    background-image:
-      radial-gradient(900px 540px at 82% -10%, rgba(249, 115, 22, 0.1), transparent 60%),
-      radial-gradient(720px 520px at 6% -4%, rgba(99, 102, 241, 0.09), transparent 55%);
   }
 
   /* Reserve the geometric display face for large headings only. Small UI titles
      (h3/h4, card headers) read more naturally in Inter, so they inherit the body font. */
   h1, h2 {
     font-family: var(--font-display);
-    letter-spacing: -0.014em;
+    letter-spacing: -0.02em;
+    font-stretch: 112%;
   }
   h3, h4 {
     font-family: var(--font-sans);
@@ -66,7 +78,7 @@
   }
 
   ::selection {
-    background: rgba(249, 115, 22, 0.28);
+    background: rgba(227, 176, 75, 0.3);
     color: #fff;
   }
 }
@@ -80,11 +92,11 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #262638;
+  background: #35445a;
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #3a3a54;
+  background: #4a5d79;
 }
 
 /* --- Motion --------------------------------------------------------------- */
@@ -102,11 +114,11 @@
 @keyframes ember-pulse {
   0%, 100% {
     opacity: 1;
-    box-shadow: 0 0 0 0 rgba(249, 115, 22, 0.55);
+    box-shadow: 0 0 0 0 rgba(227, 176, 75, 0.55);
   }
   50% {
     opacity: 0.85;
-    box-shadow: 0 0 0 5px rgba(249, 115, 22, 0);
+    box-shadow: 0 0 0 5px rgba(227, 176, 75, 0);
   }
 }
 
@@ -178,7 +190,6 @@
 
 /* --- Utility surfaces ----------------------------------------------------- */
 .glass-panel {
-  background: rgba(17, 17, 25, 0.72);
-  backdrop-filter: blur(12px);
+  background: var(--color-surface);
   border: 1px solid var(--color-border);
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
@@ -15,29 +15,38 @@ import {
   Cpu,
   Blocks,
   Settings,
-  Pin,
-  PinOff,
+  PanelLeftClose,
+  PanelLeftOpen,
   Laptop,
   RadioTower,
   Flame,
   X,
 } from "lucide-react";
 
-const NAV_ITEMS = [
-  { label: "Overview", href: "/", icon: LayoutDashboard, match: (p: string) => p === "/" || p === "/dashboard" },
-  { label: "Projects", href: "/projects", icon: FolderKanban, match: (p: string) => p === "/projects" || p.startsWith("/projects/") },
-  { label: "Agent Studio", href: "/agent-studio", icon: Bot, match: (p: string) => p === "/agent-studio" },
-  { label: "Transport", href: "/transport", icon: RadioTower, match: (p: string) => p === "/transport" },
-  { label: "Skills", href: "/skills", icon: Blocks, match: (p: string) => p === "/skills" || p.startsWith("/skills/") },
-  { label: "Models", href: "/models", icon: Cpu, match: (p: string) => p === "/models" },
-  { label: "Settings", href: "/settings", icon: Settings, match: (p: string) => p === "/settings" },
+const NAV_GROUPS = [
+  {
+    title: "Build",
+    items: [
+      { label: "Overview", href: "/", icon: LayoutDashboard, match: (p: string) => p === "/" || p === "/dashboard" },
+      { label: "Projects", href: "/projects", icon: FolderKanban, match: (p: string) => p === "/projects" || p.startsWith("/projects/") },
+      { label: "Agent Studio", href: "/agent-studio", icon: Bot, match: (p: string) => p === "/agent-studio" },
+    ],
+  },
+  {
+    title: "Configure",
+    items: [
+      { label: "Models", href: "/models", icon: Cpu, match: (p: string) => p === "/models" },
+      { label: "Skills", href: "/skills", icon: Blocks, match: (p: string) => p === "/skills" || p.startsWith("/skills/") },
+      { label: "Transport", href: "/transport", icon: RadioTower, match: (p: string) => p === "/transport" },
+      { label: "Settings", href: "/settings", icon: Settings, match: (p: string) => p === "/settings" },
+    ],
+  },
 ];
 
 export const Sidebar = ({ mobile = false }: { mobile?: boolean }) => {
   const pathname = usePathname();
   const { sidebarCollapsed, toggleSidebar, setIsPairingDialogOpen, setMobileNavOpen } =
     useUIStore();
-  const [hovered, setHovered] = useState(false);
   const {
     activeDevice,
     devices,
@@ -72,24 +81,15 @@ export const Sidebar = ({ mobile = false }: { mobile?: boolean }) => {
     hasLoadedWorkspaces,
   });
 
-  // Unpinned (sidebarCollapsed=true) opens on hover; pinned (sidebarCollapsed=false) stays open.
-  const pinned = !sidebarCollapsed;
-  const expanded = mobile || pinned || hovered;
-  const collapsed = !expanded;
+  const collapsed = !mobile && sidebarCollapsed;
   const isConnected = readiness.device.state === "connected";
   const isOffline = readiness.device.state === "paired_stopped";
 
   return (
     <aside
       aria-label="Primary navigation"
-      onMouseEnter={() => {
-        if (!mobile) setHovered(true);
-      }}
-      onMouseLeave={() => {
-        if (!mobile) setHovered(false);
-      }}
       className={cn(
-        "relative flex h-full flex-col border-r border-border bg-[#0c0c13]/95 backdrop-blur-md transition-all duration-200 z-30 select-none",
+        "relative flex h-full flex-col border-r border-border bg-surface transition-[width] duration-200 z-30 select-none",
         collapsed ? "w-16" : "w-60"
       )}
     >
@@ -99,7 +99,7 @@ export const Sidebar = ({ mobile = false }: { mobile?: boolean }) => {
           href="/"
           className="flex items-center gap-2.5 overflow-hidden rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60"
         >
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-b from-ember-hot to-ember-deep shadow-[0_2px_14px_-4px_rgba(249,115,22,0.65)]">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-ember">
             <Flame className="h-4 w-4 text-white" />
           </div>
           {!collapsed && (
@@ -121,49 +121,56 @@ export const Sidebar = ({ mobile = false }: { mobile?: boolean }) => {
           <button
             type="button"
             onClick={toggleSidebar}
-            aria-label={pinned ? "Unpin sidebar" : "Pin sidebar open"}
-            aria-pressed={pinned}
-            title={pinned ? "Unpin sidebar (auto-hide on mouse leave)" : "Pin sidebar open"}
-            className={cn(
-              "p-1.5 rounded-md transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60",
-              pinned
-                ? "text-ember-hot bg-ember/12 hover:bg-ember/20"
-                : "text-slate-400 hover:text-white hover:bg-surface-elevated"
-            )}
+            aria-label="Collapse sidebar"
+            className="p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-surface-elevated transition cursor-pointer"
           >
-            {pinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
+            <PanelLeftClose className="h-4 w-4" />
           </button>
         ) : null}
       </div>
 
       {/* Navigation */}
-      <nav className="flex-1 overflow-y-auto py-4 px-2.5 space-y-1">
-        {NAV_ITEMS.map((item) => {
-          const isActive = item.match(pathname);
-          const Icon = item.icon;
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              aria-current={isActive ? "page" : undefined}
-              className={cn(
-                "flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60",
-                collapsed && "justify-center px-2",
-                isActive
-                  ? "bg-ember/12 text-white border border-ember/25"
-                  : "text-slate-400 hover:text-slate-100 hover:bg-surface-elevated border border-transparent"
-              )}
-              title={collapsed ? item.label : undefined}
-            >
-              <Icon className={cn("h-4 w-4 shrink-0", isActive ? "text-ember-hot" : "text-slate-400")} />
-              {!collapsed && <span className="truncate">{item.label}</span>}
-            </Link>
-          );
-        })}
+      <nav className="flex-1 overflow-y-auto py-4 px-2.5 space-y-5">
+        {collapsed && (
+          <button
+            type="button"
+            onClick={toggleSidebar}
+            aria-label="Expand sidebar"
+            className="flex w-full justify-center py-2 rounded-md text-slate-400 hover:text-white hover:bg-surface-elevated cursor-pointer"
+          >
+            <PanelLeftOpen className="h-4 w-4" />
+          </button>
+        )}
+        {NAV_GROUPS.map((group) => (
+          <div key={group.title} className="space-y-0.5">
+            {!collapsed && <p className="px-2.5 pb-1 text-xs font-medium text-muted">{group.title}</p>}
+            {group.items.map((item) => {
+              const isActive = item.match(pathname);
+              const Icon = item.icon;
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  aria-current={isActive ? "page" : undefined}
+                  aria-label={collapsed ? item.label : undefined}
+                  title={collapsed ? item.label : undefined}
+                  className={cn(
+                    "flex items-center gap-3 px-2.5 py-2 rounded-md text-sm font-medium transition-colors",
+                    collapsed && "justify-center px-2",
+                    isActive ? "bg-surface-elevated text-white" : "text-slate-400 hover:text-slate-100 hover:bg-surface-elevated/60"
+                  )}
+                >
+                  <Icon className={cn("h-4 w-4 shrink-0", isActive && "text-ember")} />
+                  {!collapsed && <span className="truncate">{item.label}</span>}
+                </Link>
+              );
+            })}
+          </div>
+        ))}
       </nav>
 
       {/* Local Agent Status */}
-      <div className="p-2.5 border-t border-border/80 bg-[#0a0a11]">
+      <div className="p-2.5 border-t border-border/80 bg-[var(--color-background)]">
         <button
           type="button"
           onClick={() => {

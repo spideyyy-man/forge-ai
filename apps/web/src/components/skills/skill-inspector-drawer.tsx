@@ -203,7 +203,7 @@ export function SkillInspectorDrawer({
     >
       <div className="relative flex h-full w-full max-w-2xl flex-col border-l border-border-strong bg-surface shadow-2xl">
         {/* Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-border px-6 py-4 bg-[#0c0c13]">
+        <div className="flex items-start justify-between gap-4 border-b border-border px-6 py-4 bg-[var(--color-background)]">
           <div className="min-w-0">
             <div className="flex items-center gap-2.5 flex-wrap">
               <h2 className="text-lg font-semibold text-white truncate">
@@ -251,7 +251,7 @@ export function SkillInspectorDrawer({
               )}
 
               {/* Provenance Summary */}
-              <div className="rounded-xl border border-border bg-surface-elevated p-4 space-y-2">
+              <div className="rounded-lg border border-border bg-surface-elevated p-4 space-y-2">
                 <p className="text-sm text-slate-200">
                   {detail.skill.description || "No description declared in SKILL.md."}
                 </p>
@@ -265,7 +265,7 @@ export function SkillInspectorDrawer({
               </div>
 
               {/* Hash-bound Security & Trust Governance */}
-              <div className="rounded-xl border border-border bg-surface-elevated p-4 space-y-3">
+              <div className="rounded-lg border border-border bg-surface-elevated p-4 space-y-3">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <h3 className="text-sm font-semibold text-white flex items-center gap-2">
                     <ShieldCheck className="h-4 w-4 text-ember-hot" />
@@ -369,7 +369,7 @@ export function SkillInspectorDrawer({
               </div>
 
               {/* Multi-Agent Distribution Planner */}
-              <div className="rounded-xl border border-border bg-surface-elevated p-4 space-y-3">
+              <div className="rounded-lg border border-border bg-surface-elevated p-4 space-y-3">
                 <h3 className="text-sm font-semibold text-white flex items-center gap-2">
                   <Layers className="h-4 w-4 text-iris-bright" />
                   Distribute to Agent Environments (Dry-Run First)
@@ -431,7 +431,7 @@ export function SkillInspectorDrawer({
                       size="sm"
                       onClick={handleApply}
                       disabled={busy !== null}
-                      className="bg-ember hover:bg-ember-hot text-white"
+                      className="bg-ember hover:bg-ember-hot text-on-ember"
                     >
                       {busy === "apply" && <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />}
                       Confirm & Apply Plan
@@ -448,7 +448,7 @@ export function SkillInspectorDrawer({
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-semibold text-white">{p.agent_id}</span>
-                          <span className="font-mono uppercase text-[11px] text-ember-hot">
+                          <span className="font-mono text-[11px] text-slate-300">
                             action: {p.action}{p.conflict ? ` (${p.conflict})` : ""}
                           </span>
                         </div>
@@ -507,7 +507,7 @@ export function SkillInspectorDrawer({
                     <FileCode2 className="h-4 w-4 text-slate-400" />
                     SKILL.md Preview (Read-Only)
                   </h3>
-                  <pre className="max-h-72 overflow-auto rounded-xl border border-border bg-[#08080d] p-4 font-mono text-xs text-slate-300 whitespace-pre-wrap">
+                  <pre className="max-h-72 overflow-auto rounded-lg border border-border bg-[var(--color-background)] p-4 font-mono text-xs text-slate-300 whitespace-pre-wrap">
                     {detail.skill_md_preview}
                   </pre>
                 </div>

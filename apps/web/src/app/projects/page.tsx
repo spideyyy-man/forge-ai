@@ -11,16 +11,12 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Project } from "@/types";
 import {
-  FolderKanban,
   FolderOpen,
   Plus,
-  CheckCircle2,
   ArrowRight,
-  Clock,
-  Layers,
+  Loader2,
   AlertCircle,
   RotateCw,
-  Settings2,
 } from "lucide-react";
 
 function formatLastUsed(project: Project): string {
@@ -40,18 +36,23 @@ function formatLastUsed(project: Project): string {
 
 function indexingBadge(project: Project, agentConnected: boolean): {
   label: string;
-  variant: "success" | "ember" | "warning" | "error" | "outline";
+  variant: "success" | "info" | "warning" | "error" | "outline";
 } {
   if (!agentConnected) return { label: "Agent offline", variant: "warning" };
   const state = String(project.settings?.indexing_state || "").toLowerCase();
   if (state === "indexing" || state === "queued" || state === "retrying") {
-    return { label: state === "retrying" ? "Retrying map" : "Indexing", variant: "ember" };
+    return { label: state === "retrying" ? "Retrying map" : "Indexing", variant: "info" };
   }
   if (state === "ready" || project.last_indexed_at) return { label: "Map ready", variant: "success" };
   if (state === "partial") return { label: "Map partial", variant: "warning" };
   if (state === "failed") return { label: "Map failed", variant: "error" };
   return { label: "Not mapped yet", variant: "outline" };
 }
+
+const linkClass =
+  "inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border-strong px-2.5 text-xs font-medium text-slate-200 hover:bg-surface-elevated hover:text-white";
+const primaryLinkClass =
+  "inline-flex h-8 items-center justify-center gap-1.5 rounded-md bg-ember px-2.5 text-xs font-semibold text-on-ember hover:bg-ember-hot";
 
 export default function ProjectsPage() {
   const {
@@ -106,156 +107,110 @@ export default function ProjectsPage() {
     addToast("info", `Active project: "${project.name}".`);
   };
 
+  const loading = !hasLoadedWorkspaces && sortedProjects.length === 0;
+  const error = projectsError || workspacesError;
+
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-6 animate-in">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-border">
+    <div className="mx-auto w-full max-w-4xl space-y-6 animate-in">
+      <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="font-display text-2xl font-semibold text-white tracking-tight flex items-center gap-2.5">
-            <FolderKanban className="h-5 w-5 text-ember-hot" />
-            Projects
-          </h1>
-          <p className="text-sm text-slate-400 mt-1">
-            Select a project folder to work in, or open project details for repository maps, memory, and Full Stack settings.
+          <h1 className="text-2xl font-bold text-white">Projects</h1>
+          <p className="mt-1 max-w-xl text-sm leading-6 text-muted-foreground">
+            Pick the folder the agent works in. Open a project for its repository map, memory and Full Stack settings.
           </p>
         </div>
-
         <div className="flex items-center gap-2">
           {readiness.allReady && (
-            <Link href="/agent-studio">
-              <Button size="sm" variant="outline">
-                Start building
-                <ArrowRight className="h-3.5 w-3.5" />
-              </Button>
+            <Link href="/agent-studio" className={linkClass}>
+              Open Agent Studio
             </Link>
           )}
-          <Button type="button" size="sm" variant="primary" onClick={() => setAddOpen(true)}>
-            <Plus className="h-4 w-4" />
+          <Button type="button" size="sm" onClick={() => setAddOpen(true)}>
+            <Plus className="h-4 w-4" aria-hidden="true" />
             Add project
           </Button>
         </div>
-      </div>
+      </header>
 
-      {/* Error banner */}
-      {(projectsError || workspacesError) && (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-200"
-        >
+      {error && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-danger/40 bg-danger/10 px-4 py-3 text-sm text-rose-200">
           <div className="flex items-center gap-2">
-            <AlertCircle className="h-4 w-4 text-rose-400 shrink-0" />
-            <span>{projectsError || workspacesError}</span>
+            <AlertCircle className="h-4 w-4 shrink-0 text-danger" aria-hidden="true" />
+            <span>{error}</span>
           </div>
           <Button type="button" size="sm" variant="outline" onClick={() => void refreshAll()}>
-            <RotateCw className="h-3.5 w-3.5" /> Retry
+            <RotateCw className="h-3.5 w-3.5" aria-hidden="true" /> Retry
           </Button>
         </div>
       )}
 
-      {/* Project List or Plain Empty State */}
-      {sortedProjects.length === 0 ? (
-        <section className="rounded-2xl border border-border bg-surface/75 px-6 py-12 text-center space-y-4">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-border bg-surface-elevated text-ember-hot">
-            <FolderOpen className="h-6 w-6" />
-          </div>
-          <div className="space-y-1.5 max-w-md mx-auto">
-            <h2 className="text-base font-semibold text-white">No projects yet</h2>
-            <p className="text-sm text-slate-400 leading-6">
-              Add your first project by selecting an existing folder your local agent can access, or create a new project folder inside an approved parent directory.
+      {loading ? (
+        <p role="status" className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground">
+          <Loader2 className="h-4 w-4 animate-spin text-iris-bright" aria-hidden="true" /> Loading projects…
+        </p>
+      ) : sortedProjects.length === 0 ? (
+        // A failed load is not an empty account; the alert above covers it.
+        !error && (
+          <section className="rounded-lg border border-dashed border-border-strong px-6 py-14 text-center">
+            <FolderOpen className="mx-auto h-7 w-7 text-muted" aria-hidden="true" />
+            <h2 className="mt-4 text-lg font-semibold text-white">No projects yet</h2>
+            <p className="mx-auto mt-1.5 max-w-md text-sm leading-6 text-muted-foreground">
+              Choose a folder your local agent can access, or create one inside an approved parent folder.
             </p>
-          </div>
-          <div className="pt-1">
-            <Button type="button" variant="primary" onClick={() => setAddOpen(true)}>
-              <Plus className="h-4 w-4" />
-              Add project
+            <Button type="button" variant="secondary" className="mt-5" onClick={() => setAddOpen(true)}>
+              Add your first project
             </Button>
-          </div>
-        </section>
+          </section>
+        )
       ) : (
-        <div className="space-y-3">
+        <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface">
           {sortedProjects.map((project) => {
             const isActive = activeProject?.id === project.id;
             const isFullStack = Boolean(project.settings?.is_fullstack);
             const idx = indexingBadge(project, readiness.device.ready);
 
             return (
-              <div
-                key={project.id}
-                className={`rounded-2xl border p-4 sm:p-5 transition ${
-                  isActive
-                    ? "border-ember/45 bg-ember/[0.05]"
-                    : "border-border bg-surface/75 hover:border-border-strong"
-                }`}
-              >
-                <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="min-w-0 space-y-1.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Link
-                        href={`/projects/${project.id}`}
-                        className="text-base font-semibold text-white hover:text-ember-hot transition truncate"
-                      >
+              <li key={project.id} className={`flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5 ${isActive ? "bg-ember/[0.07]" : ""}`}>
+                <div className="min-w-0 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="min-w-0 text-base font-semibold" style={{ fontFamily: "var(--font-sans)" }}>
+                      <Link href={`/projects/${project.id}`} className="break-words text-white hover:text-ember-hot">
                         {project.name}
                       </Link>
-                      {isActive && (
-                        <Badge variant="ember" className="text-[11px] gap-1">
-                          <CheckCircle2 className="h-3 w-3" /> Active
-                        </Badge>
-                      )}
-                      {isFullStack && (
-                        <Badge variant="info" className="text-[11px] gap-1">
-                          <Layers className="h-3 w-3" /> Full Stack
-                        </Badge>
-                      )}
-                      <Badge variant={idx.variant} className="text-[11px]">
-                        {idx.label}
-                      </Badge>
-                    </div>
-
-                    <p className="text-xs font-mono text-slate-400 break-all">{project.root_path}</p>
-
-                    <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
-                      <span className="inline-flex items-center gap-1">
-                        <Clock className="h-3.5 w-3.5" />
-                        Last used {formatLastUsed(project)}
-                      </span>
-                      {project.detected_languages && project.detected_languages.length > 0 && (
-                        <span>{project.detected_languages.slice(0, 3).join(", ")}</span>
-                      )}
-                    </div>
+                    </h2>
+                    {isActive && <Badge variant="ember">Active</Badge>}
+                    {isFullStack && <Badge variant="outline">Full Stack</Badge>}
+                    <Badge variant={idx.variant}>{idx.label}</Badge>
                   </div>
-
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    {!isActive ? (
-                      <Button type="button" size="sm" variant="secondary" onClick={() => void handleSelect(project)}>
-                        Select
-                      </Button>
-                    ) : (
-                      <Link href="/agent-studio">
-                        <Button type="button" size="sm" variant="primary">
-                          Open Studio
-                          <ArrowRight className="h-3.5 w-3.5" />
-                        </Button>
-                      </Link>
-                    )}
-                    <Link href={`/projects/${project.id}`}>
-                      <Button type="button" size="sm" variant="outline">
-                        <Settings2 className="h-3.5 w-3.5" />
-                        Details
-                      </Button>
-                    </Link>
-                  </div>
+                  <p className="break-all font-mono text-xs text-muted-foreground">{project.root_path}</p>
+                  <p className="text-xs text-muted">
+                    Last used {formatLastUsed(project)}
+                    {project.detected_languages?.length ? `, ${project.detected_languages.slice(0, 3).join(", ")}` : ""}
+                  </p>
                 </div>
-              </div>
+
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  {isActive ? (
+                    <Link href="/agent-studio" className={primaryLinkClass}>
+                      Open Studio
+                      <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Link>
+                  ) : (
+                    <Button type="button" size="sm" variant="secondary" aria-label={`Select ${project.name}`} onClick={() => void handleSelect(project)}>
+                      Select
+                    </Button>
+                  )}
+                  <Link href={`/projects/${project.id}`} aria-label={`Details for ${project.name}`} className={linkClass}>
+                    Details
+                  </Link>
+                </div>
+              </li>
             );
           })}
-        </div>
+        </ul>
       )}
 
-      <AddProjectModal
-        open={addOpen}
-        onClose={() => setAddOpen(false)}
-        onCreated={() => {}}
-      />
+      <AddProjectModal open={addOpen} onClose={() => setAddOpen(false)} onCreated={() => {}} />
     </div>
   );
 }

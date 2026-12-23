@@ -33,6 +33,16 @@ interface AddProjectModalProps {
 
 type FlowMode = "choose" | "existing" | "new";
 
+const showAsModal = (dialog: HTMLDialogElement | null) => {
+  if (!dialog) return;
+  const opener = document.activeElement as HTMLElement | null;
+  dialog.showModal();
+  return () => {
+    dialog.close();
+    opener?.focus();
+  };
+};
+
 export function AddProjectModal({ open, onClose, onCreated }: AddProjectModalProps) {
   const { activeDevice, devices, workspaces, createWorkspace, fetchProjects, selectProject } =
     useDeviceStore();
@@ -260,18 +270,14 @@ export function AddProjectModal({ open, onClose, onCreated }: AddProjectModalPro
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
+    <dialog
+      ref={showAsModal}
       aria-labelledby="add-project-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      onCancel={(e) => e.preventDefault()}
+      onClick={(e) => e.target === e.currentTarget && handleClose()}
+      className="m-auto w-[calc(100%-2rem)] max-w-xl rounded-lg border border-border-strong bg-surface p-0 text-foreground shadow-2xl backdrop:bg-black/75"
     >
-      <div
-        aria-hidden="true"
-        className="fixed inset-0 bg-black/75 backdrop-blur-sm"
-        onClick={handleClose}
-      />
-      <div className="relative z-10 w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden rounded-2xl border border-border-strong bg-surface shadow-2xl">
+      <div className="flex max-h-[90vh] flex-col overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-4">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -341,15 +347,13 @@ export function AddProjectModal({ open, onClose, onCreated }: AddProjectModalPro
               </Button>
             </div>
           ) : mode === "choose" ? (
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-3">
               <button
                 type="button"
                 onClick={() => setMode("existing")}
-                className="text-left rounded-xl border border-border-strong bg-background/60 p-4 hover:border-ember/50 hover:bg-surface-elevated transition space-y-2.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60"
+                className="flex items-start gap-3.5 text-left rounded-lg border border-border-strong p-4 hover:bg-surface-elevated transition-colors cursor-pointer"
               >
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-ember/12 text-ember-hot">
-                  <FolderOpen className="h-5 w-5" />
-                </div>
+                <FolderOpen className="mt-0.5 h-5 w-5 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <div className="space-y-1">
                   <p className="text-sm font-semibold text-white">Use an existing folder</p>
                   <p className="text-xs text-slate-400 leading-5">
@@ -361,11 +365,9 @@ export function AddProjectModal({ open, onClose, onCreated }: AddProjectModalPro
               <button
                 type="button"
                 onClick={() => setMode("new")}
-                className="text-left rounded-xl border border-border-strong bg-background/60 p-4 hover:border-ember/50 hover:bg-surface-elevated transition space-y-2.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60"
+                className="flex items-start gap-3.5 text-left rounded-lg border border-border-strong p-4 hover:bg-surface-elevated transition-colors cursor-pointer"
               >
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-iris/15 text-iris-bright">
-                  <FolderPlus className="h-5 w-5" />
-                </div>
+                <FolderPlus className="mt-0.5 h-5 w-5 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <div className="space-y-1">
                   <p className="text-sm font-semibold text-white">Create a new project folder</p>
                   <p className="text-xs text-slate-400 leading-5">
@@ -379,9 +381,9 @@ export function AddProjectModal({ open, onClose, onCreated }: AddProjectModalPro
               {/* Step 1: Scoped Folder Browser */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  <h3 className="text-sm font-medium text-slate-200">
                     {mode === "existing" ? "1. Select a folder" : "1. Select an approved parent folder"}
-                  </label>
+                  </h3>
                   <button
                     type="button"
                     onClick={() => setShowApproveRoot((v) => !v)}
@@ -399,17 +401,18 @@ export function AddProjectModal({ open, onClose, onCreated }: AddProjectModalPro
                     </p>
                     <input
                       type="text"
+                      aria-label="Folder path to approve"
                       value={approvePathInput}
                       onChange={(e) => setApprovePathInput(e.target.value)}
                       placeholder="e.g. D:\projects\my-workspace"
-                      className="w-full rounded-lg border border-border bg-black/35 px-3 py-2 text-xs font-mono text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-ember/60"
+                      className="w-full rounded-lg border border-border bg-black/35 px-3 py-2 text-xs font-mono text-slate-100 placeholder:text-muted focus:border-iris"
                     />
                     <label className="flex items-start gap-2 text-xs text-slate-300 cursor-pointer">
                       <input
                         type="checkbox"
                         checked={approveConfirmed}
                         onChange={(e) => setApproveConfirmed(e.target.checked)}
-                        className="mt-0.5 accent-orange-500"
+                        className="mt-0.5 accent-ember"
                       />
                       <span>Allow the local agent to access this exact folder and its subfolders.</span>
                     </label>
@@ -451,8 +454,8 @@ export function AddProjectModal({ open, onClose, onCreated }: AddProjectModalPro
                   </div>
 
                   {loadingFolders ? (
-                    <div className="flex items-center justify-center gap-2 py-8 text-xs text-slate-400">
-                      <Loader2 className="h-4 w-4 animate-spin text-ember-hot" /> Loading allowed folders…
+                    <div className="flex items-center justify-center gap-2 py-8 text-xs text-slate-400" role="status">
+                      <Loader2 className="h-4 w-4 animate-spin text-iris-bright" /> Loading allowed folders…
                     </div>
                   ) : folders.length === 0 ? (
                     <div className="px-4 py-6 text-center space-y-2">
@@ -481,6 +484,7 @@ export function AddProjectModal({ open, onClose, onCreated }: AddProjectModalPro
                             <button
                               type="button"
                               onClick={() => setSelectedFolder(folder.path)}
+                              aria-pressed={isSelected}
                               className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
                             >
                               <FolderOpen
@@ -488,7 +492,7 @@ export function AddProjectModal({ open, onClose, onCreated }: AddProjectModalPro
                               />
                               <div className="min-w-0">
                                 <p className="text-xs font-medium text-slate-100 truncate">{folder.name}</p>
-                                <p className="text-[11px] font-mono text-slate-500 truncate">{folder.path}</p>
+                                <p className="text-[11px] font-mono text-muted truncate">{folder.path}</p>
                               </div>
                             </button>
                             <div className="flex items-center gap-1.5 shrink-0">
@@ -524,7 +528,7 @@ export function AddProjectModal({ open, onClose, onCreated }: AddProjectModalPro
               {mode === "new" && (
                 <div className="space-y-3">
                   <label className="block space-y-1.5">
-                    <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    <span className="text-sm font-medium text-slate-200">
                       2. New folder name
                     </span>
                     <input
@@ -535,7 +539,7 @@ export function AddProjectModal({ open, onClose, onCreated }: AddProjectModalPro
                         setConfirmCreate(false);
                       }}
                       placeholder="e.g. my-saas-app"
-                      className="w-full rounded-lg border border-border bg-background/70 px-3 py-2 text-sm font-mono text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-ember/60"
+                      className="w-full rounded-lg border border-border bg-background/70 px-3 py-2 text-sm font-mono text-slate-100 placeholder:text-muted focus:border-iris"
                     />
                   </label>
 
@@ -556,7 +560,7 @@ export function AddProjectModal({ open, onClose, onCreated }: AddProjectModalPro
                           type="checkbox"
                           checked={confirmCreate}
                           onChange={(e) => setConfirmCreate(e.target.checked)}
-                          className="mt-0.5 accent-orange-500"
+                          className="mt-0.5 accent-ember"
                         />
                         <span>Confirm creating this folder on {connectedDevice.name}.</span>
                       </label>
@@ -567,15 +571,15 @@ export function AddProjectModal({ open, onClose, onCreated }: AddProjectModalPro
 
               {/* Optional display name */}
               <label className="block space-y-1.5">
-                <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Display name <span className="font-normal normal-case text-slate-500">(optional)</span>
+                <span className="text-sm font-medium text-slate-200">
+                  Display name <span className="font-normal text-muted">(optional)</span>
                 </span>
                 <input
                   type="text"
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
                   placeholder="Defaults to the folder name"
-                  className="w-full rounded-lg border border-border bg-background/70 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-ember/60"
+                  className="w-full rounded-lg border border-border bg-background/70 px-3 py-2 text-sm text-slate-100 placeholder:text-muted focus:border-iris"
                 />
               </label>
 
@@ -586,7 +590,7 @@ export function AddProjectModal({ open, onClose, onCreated }: AddProjectModalPro
                     type="checkbox"
                     checked={isFullStack}
                     onChange={(e) => setIsFullStack(e.target.checked)}
-                    className="mt-0.5 accent-orange-500"
+                    className="mt-0.5 accent-ember"
                   />
                   <div>
                     <span className="text-sm font-medium text-white flex items-center gap-1.5">
@@ -607,7 +611,7 @@ export function AddProjectModal({ open, onClose, onCreated }: AddProjectModalPro
                         type="text"
                         value={frontendRel}
                         onChange={(e) => setFrontendRel(e.target.value)}
-                        className="w-full rounded-lg border border-border bg-black/35 px-2.5 py-1.5 text-xs font-mono text-slate-100 focus:outline-none focus:border-ember/60"
+                        className="w-full rounded-lg border border-border bg-black/35 px-2.5 py-1.5 text-xs font-mono text-slate-100 focus:border-iris"
                       />
                     </label>
                     <label className="block space-y-1">
@@ -616,7 +620,7 @@ export function AddProjectModal({ open, onClose, onCreated }: AddProjectModalPro
                         type="text"
                         value={backendRel}
                         onChange={(e) => setBackendRel(e.target.value)}
-                        className="w-full rounded-lg border border-border bg-black/35 px-2.5 py-1.5 text-xs font-mono text-slate-100 focus:outline-none focus:border-ember/60"
+                        className="w-full rounded-lg border border-border bg-black/35 px-2.5 py-1.5 text-xs font-mono text-slate-100 focus:border-iris"
                       />
                     </label>
                     {finalProjectPath && (
@@ -670,6 +674,6 @@ export function AddProjectModal({ open, onClose, onCreated }: AddProjectModalPro
           )}
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

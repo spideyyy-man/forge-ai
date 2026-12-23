@@ -46,6 +46,7 @@ import {
   Loader2,
   CornerDownLeft,
   Cpu,
+  Check,
   ChevronDown,
   ChevronRight,
   CheckCircle2,
@@ -213,15 +214,15 @@ function MarkdownLite({ text }: { text: string }) {
 function DiffView({ diff }: { diff: string }) {
   const lines = diff.split("\n");
   return (
-    <pre className="text-xs font-mono leading-5 max-h-72 overflow-auto rounded-lg bg-black/55 border border-border p-3">
+    <pre tabIndex={0} aria-label="Proposed diff" className="max-h-[50vh] overflow-auto rounded-md border border-border bg-background py-2 font-mono text-[13px] leading-6">
       {lines.map((ln, i) => {
-        let cls = "text-slate-400";
+        let cls = "text-slate-300";
         if (ln.startsWith("+") && !ln.startsWith("+++")) cls = "text-emerald-300 bg-emerald-500/10";
         else if (ln.startsWith("-") && !ln.startsWith("---")) cls = "text-rose-300 bg-rose-500/10";
         else if (ln.startsWith("@@")) cls = "text-cyan-300";
         else if (ln.startsWith("+++") || ln.startsWith("---")) cls = "text-slate-500";
         return (
-          <div key={i} className={`${cls} whitespace-pre-wrap break-all px-1`}>
+          <div key={i} className={`${cls} whitespace-pre-wrap break-all px-3`}>
             {ln || " "}
           </div>
         );
@@ -257,83 +258,80 @@ function ApprovalCard({
     <div
       role="region"
       aria-label={`Approval required: ${title}`}
-      className="animate-in rounded-xl border border-ember/40 bg-ember/[0.06] p-4 space-y-3"
+      className="animate-in overflow-hidden rounded-lg border-2 border-ember bg-surface-elevated"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <ShieldAlert className="h-4 w-4 text-ember-hot shrink-0" />
-          <span className="text-sm font-semibold text-white truncate" title={title}>
-            {title}
-          </span>
+      <div className="flex items-start gap-3 bg-ember px-4 py-3 text-on-ember">
+        <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0" />
+        <div className="min-w-0 flex-1">
+          <p className="text-xs font-medium">Needs your approval</p>
+          <p className="break-all text-base font-semibold leading-6">{title}</p>
         </div>
-        {p.kind === "edit" && (
-          <span className="text-xs font-mono shrink-0">
-            <span className="text-emerald-300">+{p.additions ?? 0}</span>{" "}
-            <span className="text-rose-300">−{p.deletions ?? 0}</span>
-          </span>
-        )}
-        {p.kind === "batch_edit" && (
-          <span className="text-xs font-mono shrink-0">
-            <span className="text-emerald-300">+{batchTotalAdd}</span>{" "}
-            <span className="text-rose-300">−{batchTotalDel}</span>
+        {(p.kind === "edit" || p.kind === "batch_edit") && (
+          <span className="shrink-0 rounded bg-background px-2 py-1 font-mono text-xs">
+            <span className="text-success">+{p.kind === "edit" ? (p.additions ?? 0) : batchTotalAdd}</span>{" "}
+            <span className="text-danger">−{p.kind === "edit" ? (p.deletions ?? 0) : batchTotalDel}</span>
           </span>
         )}
       </div>
 
-      <p className="text-xs text-slate-300">
-        {p.kind === "batch_edit"
-          ? "Review all proposed file diffs below before applying them together to your local workspace."
-          : p.kind === "edit"
-            ? "Review the proposed diff below before applying it to your local workspace."
-            : p.kind === "command"
-              ? "Review this command carefully before allowing the local agent to execute it."
-              : "Review the commit message before creating a local git commit."}
-      </p>
+      <div className="space-y-3 p-4">
+        <p className="text-sm leading-6 text-slate-200">
+          {p.kind === "batch_edit"
+            ? "Review all proposed file diffs below before applying them together to your local workspace."
+            : p.kind === "edit"
+              ? "Review the proposed diff below before applying it to your local workspace."
+              : p.kind === "command"
+                ? "Review this command carefully before allowing the local agent to execute it."
+                : "Review the commit message before creating a local git commit."}
+        </p>
 
-      {p.kind === "batch_edit" && batchEdits.length > 0 && (
-        <div className="space-y-2">
-          <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Proposed file diffs">
-            {batchEdits.map((ed, idx) => (
-              <button
-                key={`${ed.path || idx}-${idx}`}
-                type="button"
-                role="tab"
-                aria-selected={idx === selectedBatchIdx}
-                onClick={() => setSelectedBatchIdx(idx)}
-                className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-mono transition cursor-pointer ${
-                  idx === selectedBatchIdx
-                    ? "border-ember/50 bg-ember/15 text-white"
-                    : "border-border bg-black/40 text-slate-400 hover:text-slate-200"
-                }`}
-              >
-                <span className="truncate max-w-[180px]">{ed.path || `File ${idx + 1}`}</span>
-                <span className="text-[10px] text-emerald-300">+{ed.additions ?? 0}</span>
-                <span className="text-[10px] text-rose-300">−{ed.deletions ?? 0}</span>
-              </button>
-            ))}
+        {p.kind === "batch_edit" && batchEdits.length > 0 && (
+          <div className="space-y-2">
+            <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Proposed file diffs">
+              {batchEdits.map((ed, idx) => (
+                <button
+                  key={`${ed.path || idx}-${idx}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={idx === selectedBatchIdx}
+                  onClick={() => setSelectedBatchIdx(idx)}
+                  className={`inline-flex min-h-9 max-w-full cursor-pointer items-center gap-2 rounded-md border px-2.5 py-1.5 font-mono text-xs transition-colors ${
+                    idx === selectedBatchIdx
+                      ? "border-ember bg-background text-white"
+                      : "border-border-strong text-slate-300 hover:text-white"
+                  }`}
+                >
+                  <span className="max-w-[180px] truncate">{ed.path || `File ${idx + 1}`}</span>
+                  <span className="text-success">+{ed.additions ?? 0}</span>
+                  <span className="text-danger">−{ed.deletions ?? 0}</span>
+                </button>
+              ))}
+            </div>
+            {activeBatchEdit?.diff && <DiffView diff={activeBatchEdit.diff} />}
           </div>
-          {activeBatchEdit?.diff && <DiffView diff={activeBatchEdit.diff} />}
-        </div>
-      )}
+        )}
 
-      {p.kind === "edit" && p.diff && <DiffView diff={p.diff} />}
-      {p.kind === "command" && (
-        <pre className="text-xs font-mono rounded-lg bg-black/55 border border-border p-3 text-amber-200 whitespace-pre-wrap break-all">
-          $ {p.command}
-          {p.cwd ? `\n(in ${p.cwd})` : ""}
-        </pre>
-      )}
-      {p.kind === "commit" && (
-        <pre className="text-xs font-mono rounded-lg bg-black/55 border border-border p-3 text-slate-200 whitespace-pre-wrap break-all">
-          {p.message}
-        </pre>
-      )}
+        {p.kind === "edit" && p.diff && <DiffView diff={p.diff} />}
+        {p.kind === "command" && (
+          <pre className="whitespace-pre-wrap break-all rounded-md border border-border bg-background p-3 font-mono text-sm leading-6 text-white">
+            $ {p.command}
+            {p.cwd ? `\n(in ${p.cwd})` : ""}
+          </pre>
+        )}
+        {p.kind === "commit" && (
+          <pre className="whitespace-pre-wrap break-all rounded-md border border-border bg-background p-3 font-mono text-sm leading-6 text-white">
+            {p.message}
+          </pre>
+        )}
+      </div>
 
-      <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-        <Button type="button" variant="outline" size="sm" onClick={() => onDecide(false)}>
+      <div className="flex flex-col-reverse gap-2 border-t border-border-strong p-4 sm:flex-row sm:justify-end">
+        <Button type="button" variant="outline" size="lg" className="text-sm sm:min-w-32" onClick={() => onDecide(false)}>
+          <X className="h-4 w-4" aria-hidden="true" />
           {p.kind === "batch_edit" ? "Reject all" : "Reject"}
         </Button>
-        <Button type="button" variant="primary" size="sm" onClick={() => onDecide(true)}>
+        <Button type="button" variant="primary" size="lg" className="text-sm sm:min-w-48" onClick={() => onDecide(true)}>
+          <Check className="h-4 w-4" aria-hidden="true" />
           {p.kind === "batch_edit"
             ? `Approve & apply all (${batchEdits.length} files)`
             : p.kind === "edit"
@@ -1299,7 +1297,7 @@ export default function AgentStudioPage() {
                   {needsApproval ? (
                     <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-ember-hot" aria-label="Approval required" />
                   ) : isRunning ? (
-                    <Loader2 className="h-3.5 w-3.5 shrink-0 text-ember-hot animate-spin motion-reduce:animate-none" aria-label="Running" />
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 text-iris-bright animate-spin motion-reduce:animate-none" aria-label="Running" />
                   ) : (
                     <MessageSquare className={`h-3.5 w-3.5 shrink-0 ${isActiveConv ? "text-ember-hot" : "text-slate-500"}`} />
                   )}
@@ -1324,7 +1322,7 @@ export default function AgentStudioPage() {
       {/* Desktop Sessions Rail */}
       <aside
         aria-label="Task sessions"
-        className="hidden lg:flex w-60 shrink-0 flex-col border-r border-border bg-[#0b0b12]/75"
+        className="hidden lg:flex w-60 shrink-0 flex-col border-r border-border bg-[var(--color-background)]/75"
       >
         {renderSessionsList()}
       </aside>
@@ -1338,7 +1336,7 @@ export default function AgentStudioPage() {
             className="fixed inset-0 bg-black/70 backdrop-blur-xs"
             onClick={() => setMobileSessionsOpen(false)}
           />
-          <div className="relative z-10 h-full w-72 max-w-[85vw] border-r border-border bg-[#0c0c13]">
+          <div className="relative z-10 h-full w-72 max-w-[85vw] border-r border-border bg-[var(--color-background)]">
             {renderSessionsList()}
           </div>
         </div>
@@ -1405,7 +1403,7 @@ export default function AgentStudioPage() {
                       className="h-8 rounded-lg border border-border-strong bg-surface-elevated pl-8 pr-7 text-xs font-medium text-slate-100 hover:border-ember/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60 max-w-[220px] sm:max-w-[260px] truncate cursor-pointer"
                     >
                       {activeProjects.map((p) => (
-                        <option key={p.id} value={p.id} className="bg-[#0c0c13] text-slate-100">
+                        <option key={p.id} value={p.id} className="bg-[var(--color-background)] text-slate-100">
                           {p.name}
                         </option>
                       ))}
@@ -1461,8 +1459,8 @@ export default function AgentStudioPage() {
                     onClick={() => setTabsState((prev) =>
                       updateTab(prev, activeTab.tabId, (tab) => ({ ...tab, executionMode: mode }))
                     )}
-                    className={"px-3 py-1 rounded-md text-xs font-semibold transition cursor-pointer " +
-                      (activeTab.executionMode === mode ? "bg-ember/15 text-ember-hot" : "text-slate-400 hover:text-slate-200")}
+                    className={"min-h-8 px-3 py-1 rounded-md text-xs font-semibold transition cursor-pointer " +
+                      (activeTab.executionMode === mode ? "bg-surface-elevated text-white" : "text-slate-400 hover:text-slate-200")}
                     title={mode === "CHAT" ? "Normal assistant conversation; no repository tools or file changes" : "Engineering agent with planning, tools, approvals and verification"}
                   >
                     {mode === "CHAT" ? "Chat" : "Agent"}
@@ -1493,9 +1491,9 @@ export default function AgentStudioPage() {
                           updateTab(prev, activeTab.tabId, (tab) => ({ ...tab, workMode: id }))
                         )
                       }
-                      className={`px-2 py-1 rounded-md text-xs font-medium transition cursor-pointer ${
+                      className={`min-h-8 px-2 py-1 rounded-md text-xs font-medium transition cursor-pointer ${
                         activeTab.workMode === id
-                          ? "bg-ember/15 text-ember-hot"
+                          ? "bg-surface-elevated text-white"
                           : "text-slate-400 hover:text-slate-200"
                       }`}
                     >
@@ -1526,11 +1524,11 @@ export default function AgentStudioPage() {
                     className="h-8 rounded-lg border border-border bg-background/70 pl-8 pr-6 text-xs font-medium text-slate-200 hover:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60 max-w-[180px] sm:max-w-[210px] truncate cursor-pointer"
                     title="Select a preferred model for this tab (Auto uses the router default)"
                   >
-                    <option value="" className="bg-[#0c0c13] text-slate-100">
+                    <option value="" className="bg-[var(--color-background)] text-slate-100">
                       Auto model
                     </option>
                     {availableModels.map((m) => (
-                      <option key={m.litellm_id} value={m.litellm_id} className="bg-[#0c0c13] text-slate-100">
+                      <option key={m.litellm_id} value={m.litellm_id} className="bg-[var(--color-background)] text-slate-100">
                         {m.model_id} · {m.provider_label}
                       </option>
                     ))}
@@ -1557,7 +1555,7 @@ export default function AgentStudioPage() {
                         )
                       }
                       title={m.hint}
-                      className={`px-2.5 py-1 rounded-md text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60 ${
+                      className={`min-h-8 px-2.5 py-1 rounded-md text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60 ${
                         selected
                           ? "bg-surface-elevated text-white shadow-xs"
                           : "text-slate-400 hover:text-slate-200"
@@ -1635,7 +1633,7 @@ export default function AgentStudioPage() {
               {storesLoaded && !readiness.allReady && (
                 <section
                   aria-label="Workspace setup checklist"
-                  className="rounded-2xl border border-border-strong bg-surface/90 p-5 space-y-4"
+                  className="rounded-lg border border-border-strong bg-surface p-4 sm:p-5 space-y-4"
                 >
                   <div className="space-y-1">
                     <h2 className="text-base font-semibold text-white">Finish setup to run coding tasks</h2>
@@ -1735,7 +1733,7 @@ export default function AgentStudioPage() {
               {/* Hydrating state for a saved conversation tab */}
               {activeTab.hydrating && activeTab.messages.length === 0 && (
                 <div className="flex items-center justify-center gap-2 py-12 text-sm text-slate-400">
-                  <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none text-ember-hot" />
+                  <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none text-iris-bright" />
                   <span>Loading conversation…</span>
                 </div>
               )}
@@ -1743,9 +1741,6 @@ export default function AgentStudioPage() {
               {/* Empty State when ready and no messages yet */}
               {!activeTab.hydrating && activeTab.messages.length === 0 && storesLoaded && readiness.allReady && !tabProjectMissing && (
                 <div className="py-10 text-center space-y-6">
-                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-ember/12 border border-ember/25 text-ember-hot">
-                    <Sparkles className="h-6 w-6" />
-                  </div>
                   <div className="space-y-2">
                     <h1 className="font-display text-2xl font-semibold text-white">
                       What should we build in {tabProjectName}?
@@ -1766,7 +1761,7 @@ export default function AgentStudioPage() {
                           );
                           textareaRef.current?.focus();
                         }}
-                        className="rounded-xl border border-border bg-surface/70 hover:border-ember/40 hover:bg-surface-elevated p-3.5 text-xs leading-5 text-slate-300 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60"
+                        className="rounded-lg border border-border p-3.5 text-left text-sm leading-6 text-slate-300 transition-colors cursor-pointer hover:border-border-strong hover:bg-surface"
                       >
                         {ex}
                       </button>
@@ -1777,7 +1772,7 @@ export default function AgentStudioPage() {
 
               {/* Conversation Messages */}
               {activeTab.messages.length > 0 && (
-                <div className="space-y-4">
+                <div className="space-y-6">
                   {activeTab.messages.map((m) =>
                     m.role === "system" ? (
                       <div
@@ -1787,26 +1782,17 @@ export default function AgentStudioPage() {
                         {m.content}
                       </div>
                     ) : (
-                      <div key={m.id} className={`flex gap-3 ${m.role === "user" ? "flex-row-reverse" : ""}`}>
+                      <div key={m.id} className={`flex ${m.role === "user" ? "justify-end" : ""}`}>
                         <div
-                          className={`h-8 w-8 shrink-0 rounded-lg flex items-center justify-center ${
+                          className={
                             m.role === "user"
-                              ? "bg-iris/15 text-iris-bright border border-iris/25"
-                              : "bg-ember/15 text-ember-hot border border-ember/25"
-                          }`}
-                        >
-                          {m.role === "user" ? <User2 className="h-4 w-4" /> : <Bot className="h-4 w-4" />}
-                        </div>
-                        <div
-                          className={`rounded-2xl px-4 py-3 max-w-[85%] ${
-                            m.role === "user"
-                              ? "bg-iris/12 border border-iris/25 text-slate-100 text-sm leading-6"
-                              : "bg-surface border border-border text-slate-200"
-                          }`}
+                              ? "max-w-[85%] rounded-lg bg-surface-elevated px-4 py-2.5 text-sm leading-6 text-slate-100"
+                              : "w-full min-w-0 max-w-[70ch] text-slate-200"
+                          }
                         >
                           {m.pending ? (
                             <span className="flex items-center gap-2 text-sm text-slate-300">
-                              <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none text-ember-hot" />
+                              <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none text-iris-bright" />
                               <span>{activeTab.currentActivity || "Working on your request…"}</span>
                             </span>
                           ) : m.role === "assistant" ? (
@@ -1846,7 +1832,7 @@ export default function AgentStudioPage() {
                       <span>
                         Task activity ({activeTab.activityLog.length} step{activeTab.activityLog.length === 1 ? "" : "s"})
                       </span>
-                      {sending && <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none text-ember-hot" />}
+                      {sending && <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none text-iris-bright" />}
                     </span>
                     {activeTab.activityOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
                   </button>
@@ -1874,7 +1860,7 @@ export default function AgentStudioPage() {
                       )}
                       {activeTab.runRecord?.events?.some((event) => event.type === "skills_activated" && event.skill_ids?.length) && (
                         <div className="rounded-lg border border-iris/25 bg-iris/[0.05] p-3 space-y-2">
-                          <p className="text-[11px] font-semibold uppercase tracking-wider text-iris-bright">Skills used by Forge</p>
+                          <p className="text-xs font-semibold text-iris-bright">Skills used by Forge</p>
                           <div className="flex flex-wrap gap-1.5">
                             {activeTab.runRecord.events.filter((event) => event.type === "skills_activated").flatMap((event) => (event.skill_ids || []).map((skillId, index) => ({ skillId, source: event.sources?.[index] || "unknown" }))).map(({ skillId, source }) => (
                               <span key={`${skillId}-${source}`} className="rounded-md border border-iris/25 bg-background/60 px-2 py-1 text-[11px] font-mono text-slate-200">{skillId}<span className="ml-1.5 text-[10px] text-slate-500">{source}</span></span>
@@ -1888,7 +1874,7 @@ export default function AgentStudioPage() {
                           {activeTab.activityLog.map((item) => (
                             <li key={item.id} className="flex items-center gap-2 text-xs text-slate-300">
                               {item.status === "running" ? (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none text-ember-hot shrink-0" />
+                                <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none text-iris-bright shrink-0" />
                               ) : item.status === "error" ? (
                                 <AlertCircle className="h-3.5 w-3.5 text-rose-400 shrink-0" />
                               ) : (
@@ -1903,7 +1889,7 @@ export default function AgentStudioPage() {
                       {activeTab.runRecord?.modified_files && activeTab.runRecord.modified_files.length > 0 && (
                         <div className="pt-2 border-t border-border/60 space-y-2">
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <p className="text-[11px] font-medium uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                            <p className="text-xs font-medium text-slate-400 flex items-center gap-1.5">
                               <FileCode2 className="h-3.5 w-3.5 text-emerald-400" /> Modified files
                             </p>
                             {activeTab.runRecord.checkpoint_id && tabWorkspaceId && !sending && (
@@ -1996,7 +1982,7 @@ export default function AgentStudioPage() {
 
                       {activeTab.runRecord?.executed_commands && activeTab.runRecord.executed_commands.length > 0 && (
                         <div className="pt-2 border-t border-border/60 space-y-1">
-                          <p className="text-[11px] font-medium uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                          <p className="text-xs font-medium text-slate-400 flex items-center gap-1.5">
                             <Terminal className="h-3.5 w-3.5 text-iris-bright" /> Commands run (
                             {activeTab.runRecord.executed_commands.length})
                           </p>
@@ -2025,7 +2011,7 @@ export default function AgentStudioPage() {
           </div>
 
           {/* Sticky Task Composer (bound to active tab's draftText and run status) */}
-          <div className="shrink-0 border-t border-border bg-surface/85 backdrop-blur-md px-4 py-3 sm:px-6">
+          <div className="shrink-0 border-t border-border bg-surface px-3 py-3 sm:px-6">
             <div className="mx-auto w-full max-w-3xl space-y-2">
               {activeTab.error && (
                 <div
@@ -2109,7 +2095,7 @@ export default function AgentStudioPage() {
                         : "Complete the missing prerequisites above to send a task…"
                   }
                   rows={2}
-                  className="flex-1 bg-transparent text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none resize-none px-2 py-1.5 max-h-40 disabled:cursor-not-allowed"
+                  className="flex-1 bg-transparent text-base sm:text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none resize-none px-2 py-1.5 max-h-40 disabled:cursor-not-allowed"
                 />
                 {sending ? (
                   <Button
@@ -2144,12 +2130,12 @@ export default function AgentStudioPage() {
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 px-1">
-                <span className="inline-flex items-center gap-1.5">
+                <span className="hidden sm:inline-flex items-center gap-1.5">
                   <CornerDownLeft className="h-3 w-3" />
                   <span>Enter to send · Shift+Enter for a new line</span>
                 </span>
                 {tabWorkstreamPath && (
-                  <span className="font-mono truncate max-w-[300px]" title={tabWorkstreamPath}>
+                  <span className="font-mono truncate max-w-full sm:max-w-[300px]" title={tabWorkstreamPath}>
                     {isFullStackProject && activeTab.workMode !== "fullstack" ? `${activeTab.workMode}: ` : ""}
                     {tabWorkstreamPath}
                   </span>

@@ -19,7 +19,7 @@ export const Badge = ({ className, variant = "default", children, ...props }: Ba
   return (
     <div
       className={cn(
-        "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium transition-colors",
+        "inline-flex items-center rounded px-2 py-0.5 text-xs font-medium transition-colors",
         variants[variant],
         className
       )}

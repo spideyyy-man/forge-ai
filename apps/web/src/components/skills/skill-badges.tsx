@@ -18,9 +18,9 @@ const TRUST_STYLES: Record<SkillTrustStatus, string> = {
 };
 
 const OWNERSHIP_STYLES: Record<SkillOwnership, string> = {
-  managed: "bg-ember/15 text-ember-hot border-ember/30",
-  adopted: "bg-iris/15 text-iris-bright border-iris/30",
-  unmanaged: "bg-slate-700/35 text-slate-300 border-slate-600/40",
+  managed: "text-slate-200 border-border-strong",
+  adopted: "text-slate-200 border-border-strong",
+  unmanaged: "text-slate-400 border-border",
 };
 
 const SEVERITY_STYLES: Record<SkillSeverity, string> = {
@@ -46,7 +46,7 @@ export function TrustBadge({ status, className }: { status: SkillTrustStatus; cl
   return (
     <span
       className={cn(
-        "inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium capitalize",
+        "inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-medium capitalize",
         TRUST_STYLES[status] || TRUST_STYLES.unreviewed,
         className
       )}
@@ -60,7 +60,7 @@ export function OwnershipBadge({ ownership, className }: { ownership: SkillOwner
   return (
     <span
       className={cn(
-        "inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium capitalize",
+        "inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-medium capitalize",
         OWNERSHIP_STYLES[ownership] || OWNERSHIP_STYLES.unmanaged,
         className
       )}
@@ -74,7 +74,7 @@ export function SeverityBadge({ severity, className }: { severity: SkillSeverity
   return (
     <span
       className={cn(
-        "inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium uppercase tracking-wide",
+        "inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-medium capitalize",
         SEVERITY_STYLES[severity] || SEVERITY_STYLES.info,
         className
       )}
@@ -88,7 +88,7 @@ export function OutcomeBadge({ outcome, className }: { outcome: SkillRecommendat
   return (
     <span
       className={cn(
-        "inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium capitalize",
+        "inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-medium capitalize",
         OUTCOME_STYLES[outcome] || OUTCOME_STYLES.not_relevant,
         className
       )}

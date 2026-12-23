@@ -76,7 +76,7 @@ export function StudioTabStrip({
   const inactiveClosableTab = tabs.find((t) => t.tabId !== activeTabId && t.runStatus !== "running");
 
   return (
-    <div className="shrink-0 border-b border-border bg-[#0b0b12]/90">
+    <div className="shrink-0 border-b border-border bg-[var(--color-background)]/90">
       <div className="flex items-center gap-1.5 px-3 py-1.5 sm:px-5 min-w-0">
         {/* Horizontally scrollable tab list — prevents mobile viewport overflow */}
         <div
@@ -99,8 +99,8 @@ export function StudioTabStrip({
                 key={tab.tabId}
                 className={`group relative flex items-center shrink-0 max-w-[230px] sm:max-w-[260px] rounded-lg border transition ${
                   selected
-                    ? "border-ember/45 bg-surface-elevated text-white shadow-xs"
-                    : "border-transparent bg-surface/40 text-slate-400 hover:bg-surface/80 hover:text-slate-200 hover:border-border"
+                    ? "border-border-strong bg-surface-elevated text-white"
+                    : "border-transparent text-slate-400 hover:bg-surface/80 hover:text-slate-200 hover:border-border"
                 }`}
               >
                 <button
@@ -115,7 +115,7 @@ export function StudioTabStrip({
                   tabIndex={selected ? 0 : -1}
                   onClick={() => onSelectTab(tab.tabId)}
                   onKeyDown={(e) => handleTabKeyDown(e, index, tab.tabId)}
-                  className="flex items-center gap-1.5 min-w-0 pl-2.5 pr-1.5 py-1.5 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60 rounded-l-lg"
+                  className="flex items-center gap-1.5 min-w-0 min-h-9 pl-2.5 pr-1.5 py-1.5 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60 rounded-l-lg"
                   title={`${displayTitle}${projName ? ` · ${projName}` : ""}${isFullStack ? ` · ${badge.label}` : ""}`}
                 >
                   {/* Status indicators with screen-reader text (never color-only) */}
@@ -125,7 +125,7 @@ export function StudioTabStrip({
                       <span className="sr-only">Approval required</span>
                     </span>
                   ) : isRunning ? (
-                    <span className="inline-flex items-center shrink-0 text-ember-hot" title="Task running">
+                    <span className="inline-flex items-center shrink-0 text-iris-bright" title="Task running">
                       <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
                       <span className="sr-only">Running</span>
                     </span>
@@ -151,7 +151,7 @@ export function StudioTabStrip({
                     <span
                       className={`shrink-0 rounded px-1 py-0.5 text-[10px] font-semibold tracking-wide ${
                         selected
-                          ? "bg-ember/20 text-ember-hot"
+                          ? "bg-background text-slate-200"
                           : "bg-white/5 text-slate-400"
                       }`}
                       aria-label={badge.label}
@@ -169,13 +169,13 @@ export function StudioTabStrip({
                   }}
                   aria-label={`Close ${displayTitle} tab`}
                   title={`Close ${displayTitle} tab (keeps saved conversation)`}
-                  className={`mr-1 p-1 rounded-md transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60 ${
+                  className={`mr-1 p-2 rounded-md transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60 ${
                     selected
                       ? "text-slate-400 hover:text-white hover:bg-white/10"
                       : "text-slate-500 hover:text-slate-200 hover:bg-white/10"
                   }`}
                 >
-                  <X className="h-3 w-3" aria-hidden="true" />
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
               </div>
             );
@@ -188,13 +188,13 @@ export function StudioTabStrip({
           onClick={onNewTab}
           aria-label="New tab"
           title={`New tab (Alt+T) · ${tabs.length}/${MAX_STUDIO_TABS}`}
-          className={`inline-flex items-center gap-1 shrink-0 h-8 rounded-lg border px-2.5 text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60 ${
+          className={`inline-flex items-center gap-1 shrink-0 h-9 rounded-lg border px-2.5 text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60 ${
             atLimit
               ? "border-amber-500/35 bg-amber-500/10 text-amber-200 hover:bg-amber-500/15"
-              : "border-border bg-surface-elevated text-slate-200 hover:border-ember/45 hover:text-white"
+              : "border-border bg-surface-elevated text-slate-200 hover:border-border-strong hover:text-white"
           }`}
         >
-          <Plus className="h-3.5 w-3.5 text-ember-hot" aria-hidden="true" />
+          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
           <span className="hidden sm:inline">New tab</span>
         </button>
       </div>

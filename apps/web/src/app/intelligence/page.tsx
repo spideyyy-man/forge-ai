@@ -5,7 +5,8 @@ import Link from "next/link";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { FolderTree, Layers, Loader2, RefreshCw, Search, Boxes, FileCode } from "lucide-react";
+import { Layers, Loader2, RefreshCw, Search, Boxes, FileCode } from "lucide-react";
+import { PageHeader } from "@/components/layout/page-header";
 import { api } from "@/lib/api";
 import { useUIStore } from "@/stores/ui-store";
 import { IndexStatus, SymbolHit } from "@/types";
@@ -71,34 +72,33 @@ export default function IntelligencePage() {
   const hasIndex = !!stats && stats.files > 0;
 
   return (
-    <div className="max-w-6xl mx-auto space-y-6">
+    <div className="mx-auto w-full max-w-6xl space-y-6 pb-8">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-ember/25 bg-ember/5 px-4 py-3 text-xs text-slate-200">
         <span>Repository maps and indexing now live inside each project&apos;s details page.</span>
         <Link href="/projects" className="font-semibold text-ember-hot hover:underline">
           Go to Projects →
         </Link>
       </div>
-      <div className="flex items-center justify-between gap-3 pb-2 border-b border-[#202035]">
-        <div>
-          <h1 className="text-xl font-bold text-white tracking-tight flex items-center gap-2">
-            <FolderTree className="h-5 w-5 text-indigo-400" />
-            Code Intelligence
-          </h1>
-          <p className="text-xs text-slate-400">
+      <PageHeader
+        title="Code intelligence"
+        description={
+          <>
             Symbol index of your active workspace, built by the local agent.
-            {status?.workspace_path ? <span className="font-mono text-slate-500"> · {status.workspace_path}</span> : null}
-          </p>
-        </div>
-        {connected && (
-          <Button size="sm" variant="outline" onClick={reindex} disabled={indexing} className="shrink-0">
-            {indexing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-            <span className="hidden sm:inline">{indexing ? "Indexing…" : hasIndex ? "Reindex" : "Index now"}</span>
-          </Button>
-        )}
-      </div>
+            {status?.workspace_path ? <span className="break-all font-mono"> · {status.workspace_path}</span> : null}
+          </>
+        }
+        actions={
+          connected && (
+            <Button size="sm" variant="outline" onClick={reindex} disabled={indexing}>
+              {indexing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+              {indexing ? "Indexing…" : hasIndex ? "Reindex" : "Index now"}
+            </Button>
+          )
+        }
+      />
 
       {error && (
-        <div className="text-[11px] text-rose-300 bg-rose-500/10 border border-rose-500/25 rounded-lg px-3 py-2">
+        <div role="alert" className="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/25 rounded-lg px-3 py-2">
           {error}
         </div>
       )}
@@ -107,26 +107,30 @@ export default function IntelligencePage() {
         <div className="flex items-center gap-2 text-slate-400 py-10 justify-center">
           <Loader2 className="h-4 w-4 animate-spin" /> Loading index…
         </div>
+      ) : !status ? (
+        <Button size="sm" variant="outline" onClick={() => { setLoading(true); void load(); }}>
+          Try again
+        </Button>
       ) : !connected ? (
         <Card>
-          <CardContent className="h-56 flex flex-col items-center justify-center text-center text-slate-500">
+          <CardContent className="min-h-56 flex flex-col items-center justify-center text-center">
             <Layers className="h-8 w-8 text-indigo-400/50 mb-2" />
             <p className="text-xs font-semibold text-slate-300">No local agent connected</p>
-            <p className="text-[11px] text-slate-500 max-w-sm mt-1">
+            <p className="text-xs text-muted-foreground max-w-sm mt-1">
               Connect a paired agent and select a workspace to index your codebase. Indexing runs entirely on your
               machine.
             </p>
             <Button size="sm" className="mt-3 text-xs" onClick={() => setIsPairingDialogOpen(true)}>
-              Connect Agent
+              Connect agent
             </Button>
           </CardContent>
         </Card>
       ) : !hasIndex ? (
         <Card>
-          <CardContent className="h-56 flex flex-col items-center justify-center text-center text-slate-500">
+          <CardContent className="min-h-56 flex flex-col items-center justify-center text-center">
             <Boxes className="h-8 w-8 text-indigo-400/50 mb-2" />
             <p className="text-xs font-semibold text-slate-300">Workspace not indexed yet</p>
-            <p className="text-[11px] text-slate-500 max-w-sm mt-1">
+            <p className="text-xs text-muted-foreground max-w-sm mt-1">
               Click <span className="text-slate-300 font-medium">Index now</span> to scan the active workspace and build
               the symbol index (Python &amp; TypeScript/JavaScript).
             </p>
@@ -146,36 +150,36 @@ export default function IntelligencePage() {
             {/* Symbol search */}
             <Card className="md:col-span-2">
               <CardHeader className="pb-3">
-                <CardTitle className="text-sm">Symbol Search</CardTitle>
+                <CardTitle className="text-sm">Symbol search</CardTitle>
                 <CardDescription>Find functions, classes, and components across the codebase.</CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
                 <form onSubmit={runSearch} className="flex items-center gap-2">
-                  <div className="flex items-center gap-2 flex-1 bg-[#151522] border border-[#26263d] rounded-lg px-2.5">
-                    <Search className="h-3.5 w-3.5 text-slate-500" />
+                  <div className="flex min-w-0 items-center gap-2 flex-1 focus-within:border-iris-bright bg-[var(--color-surface-elevated)] border border-[var(--color-border)] rounded-lg px-2.5">
+                    <Search className="h-3.5 w-3.5 text-muted-foreground" />
                     <input
                       aria-label="Search symbols"
                       value={query}
                       onChange={(e) => setQuery(e.target.value)}
                       placeholder="e.g. handleSave, ConnectionManager…"
-                      className="flex-1 bg-transparent text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none py-2"
+                      className="min-w-0 flex-1 bg-transparent text-sm text-slate-100 placeholder:text-muted-foreground focus:outline-none py-2"
                     />
                   </div>
-                  <Button size="sm" type="submit" disabled={searching || !query.trim()}>
+                  <Button size="sm" type="submit" disabled={searching || !query.trim()} aria-label="Search">
                     {searching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Search"}
                   </Button>
                 </form>
                 {results !== null && (
                   <div className="space-y-1 max-h-80 overflow-y-auto">
                     {results.length === 0 ? (
-                      <p className="text-[11px] text-slate-500 py-2">No symbols matched “{query}”.</p>
+                      <p className="text-xs text-muted-foreground py-2">No symbols matched “{query}”.</p>
                     ) : (
                       results.map((r, i) => (
-                        <div key={i} className="flex items-center gap-2 text-xs rounded-lg bg-[#151522] px-2.5 py-1.5">
+                        <div key={i} className="flex flex-wrap items-center gap-2 text-xs rounded-lg bg-[var(--color-surface-elevated)] px-2.5 py-1.5">
                           <FileCode className="h-3.5 w-3.5 text-indigo-400 shrink-0" />
                           <span className="font-mono text-slate-200">{r.name}</span>
-                          <Badge variant="outline" className="text-[9px] py-0 px-1.5">{r.kind}</Badge>
-                          <span className="text-[10px] text-slate-500 truncate ml-auto font-mono">
+                          <Badge variant="outline" className="text-xs py-0 px-1.5">{r.kind}</Badge>
+                          <span className="text-xs text-muted-foreground break-all ml-auto font-mono">
                             {r.file_path}:{r.line}
                           </span>
                         </div>
@@ -194,10 +198,10 @@ export default function IntelligencePage() {
               </CardHeader>
               <CardContent className="space-y-3 text-xs">
                 <div>
-                  <p className="text-[11px] font-medium text-slate-400 mb-1.5">Languages</p>
+                  <p className="text-xs font-medium text-slate-400 mb-1.5">Languages</p>
                   <div className="flex flex-wrap gap-1.5">
                     {stats!.languages.map((l) => (
-                      <Badge key={l.language} variant="outline" className="text-[10px] bg-[#141420]">
+                      <Badge key={l.language} variant="outline" className="text-xs bg-[var(--color-surface)]">
                         {l.language} · {l.files}
                       </Badge>
                     ))}
@@ -205,10 +209,10 @@ export default function IntelligencePage() {
                 </div>
                 {stats!.symbol_kinds.length > 0 && (
                   <div>
-                    <p className="text-[11px] font-medium text-slate-400 mb-1.5">Symbol kinds</p>
+                    <p className="text-xs font-medium text-slate-400 mb-1.5">Symbol kinds</p>
                     <div className="flex flex-wrap gap-1.5">
                       {stats!.symbol_kinds.map((k) => (
-                        <Badge key={k.kind} variant="outline" className="text-[10px] bg-[#141420]">
+                        <Badge key={k.kind} variant="outline" className="text-xs bg-[var(--color-surface)]">
                           {k.kind} · {k.count}
                         </Badge>
                       ))}
@@ -226,8 +230,8 @@ export default function IntelligencePage() {
 
 function StatTile({ label, value }: { label: string; value: number }) {
   return (
-    <div className="rounded-xl border border-border bg-surface/70 p-3">
-      <p className="text-[11px] text-slate-400">{label}</p>
+    <div className="rounded-lg border border-border bg-surface p-4">
+      <p className="text-xs text-slate-400">{label}</p>
       <p className="text-xl font-bold text-white tabular-nums">{value.toLocaleString()}</p>
     </div>
   );

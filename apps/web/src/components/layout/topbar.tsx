@@ -19,6 +19,9 @@ function getPageTitle(pathname: string): string {
   if (pathname === "/settings") return "Settings";
   if (pathname === "/workspace") return "Workspace";
   if (pathname === "/intelligence") return "Code Index";
+  if (pathname === "/transport") return "Transport";
+  if (pathname === "/skills") return "Skills";
+  if (pathname === "/full-stack") return "Full Stack";
   return "FORGE AI";
 }
 
@@ -81,7 +84,7 @@ export const Topbar = () => {
         : "Configure models";
 
   return (
-    <header className="h-14 shrink-0 border-b border-border bg-surface/80 backdrop-blur-md px-3 sm:px-5 flex items-center justify-between gap-3 z-20">
+    <header className="h-14 shrink-0 border-b border-border bg-surface px-3 sm:px-5 flex items-center justify-between gap-3 z-20">
       {/* Left: Mobile menu + route context */}
       <div className="flex items-center gap-2.5 min-w-0">
         <button
@@ -158,7 +161,7 @@ export const Topbar = () => {
         {isAuthenticated && user ? (
           <div className="flex items-center gap-1.5 pl-2 ml-0.5 border-l border-border">
             <div
-              className="h-7 w-7 rounded-full bg-gradient-to-b from-ember-hot to-ember-deep flex items-center justify-center text-white font-semibold text-xs shrink-0"
+              className="h-7 w-7 rounded-full bg-ember flex items-center justify-center text-on-ember font-semibold text-xs shrink-0"
               title={`${user.username} (${user.email})`}
             >
               {user.username.charAt(0).toUpperCase()}

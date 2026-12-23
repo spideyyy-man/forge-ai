@@ -329,7 +329,7 @@ export function StudioToolsDrawer({
   return (
     <aside
       aria-label="Project tools"
-      className="flex h-full w-full xl:w-[420px] shrink-0 flex-col border-l border-border bg-[#0c0c14]"
+      className="flex h-full w-full xl:w-[420px] shrink-0 flex-col border-l border-border bg-[var(--color-background)]"
     >
       {/* Drawer Header */}
       <div className="flex items-center justify-between gap-2 border-b border-border px-3.5 py-2.5">
@@ -349,7 +349,7 @@ export function StudioToolsDrawer({
               onClick={() => setTab(id)}
               className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition cursor-pointer ${
                 tab === id
-                  ? "bg-ember/15 text-ember-hot border border-ember/30"
+                  ? "bg-surface-elevated text-white border border-border-strong"
                   : "text-slate-400 hover:text-slate-200 border border-transparent"
               }`}
             >
@@ -371,7 +371,7 @@ export function StudioToolsDrawer({
       {/* Body */}
       <div className="min-h-0 flex-1 overflow-y-auto p-3.5 space-y-3">
         {!agentConnected || !workspaceId ? (
-          <div className="rounded-xl border border-border bg-surface/60 p-4 text-xs text-slate-400">
+          <div className="rounded-lg border border-border bg-surface/60 p-4 text-xs text-slate-400">
             Connect your local device and select a project to browse files, inspect Git checkpoints, or run commands.
           </div>
         ) : tab === "files" ? (
@@ -468,7 +468,7 @@ export function StudioToolsDrawer({
                   </p>
                 )}
                 {diffPreview && (
-                  <div className="rounded-lg border border-ember/40 bg-ember/5 p-3 space-y-2">
+                  <div className="rounded-lg border-2 border-ember bg-surface-elevated p-3 space-y-2">
                     <p className="text-xs font-semibold text-white">Review diff before saving</p>
                     <pre className="max-h-40 overflow-auto rounded bg-black/60 p-2 text-[11px] font-mono text-slate-200 whitespace-pre-wrap">
                       {diffPreview.diff || "No changes."}
@@ -532,7 +532,7 @@ export function StudioToolsDrawer({
 
                 {checkpoints.length > 0 && (
                   <div className="space-y-1.5">
-                    <p className="text-[11px] uppercase tracking-wider text-slate-500">Session Forge checkpoints</p>
+                    <p className="text-xs font-medium text-slate-400">Session Forge checkpoints</p>
                     {checkpoints.map((cp) => (
                       <div key={cp.id} className="flex items-center justify-between gap-2 rounded-lg border border-ember/25 bg-ember/5 px-2.5 py-2 text-xs">
                         <div className="min-w-0">
@@ -549,7 +549,7 @@ export function StudioToolsDrawer({
 
                 {gitDiff && (
                   <div className="space-y-1">
-                    <p className="text-[11px] uppercase tracking-wider text-slate-500">Current Git diff</p>
+                    <p className="text-xs font-medium text-slate-400">Current Git diff</p>
                     <pre className="max-h-56 overflow-auto rounded-lg border border-border bg-black/50 p-2.5 text-[11px] font-mono text-slate-200 whitespace-pre-wrap">
                       {gitDiff}
                     </pre>
@@ -591,17 +591,17 @@ export function StudioToolsDrawer({
             </form>
 
             {pendingCmdApproval && (
-              <div className="rounded-xl border border-ember/40 bg-ember/10 p-3 space-y-2">
+              <div className="rounded-lg border-2 border-ember bg-surface-elevated p-3 space-y-2">
                 <div className="flex items-center gap-2 text-xs font-semibold text-white">
                   <ShieldAlert className="h-4 w-4 text-ember-hot shrink-0" />
                   <span>Command approval required</span>
                 </div>
                 <p className="text-xs text-slate-300">{pendingCmdApproval.message}</p>
-                <pre className="rounded bg-black/60 p-2 text-xs font-mono text-amber-200 whitespace-pre-wrap break-all">
+                <pre className="rounded bg-background p-2 text-sm font-mono text-white whitespace-pre-wrap break-all">
                   $ {pendingCmdApproval.command}
                 </pre>
                 <div className="flex justify-end gap-2">
-                  <Button type="button" size="sm" variant="ghost" onClick={() => setPendingCmdApproval(null)}>
+                  <Button type="button" size="sm" variant="outline" onClick={() => setPendingCmdApproval(null)}>
                     Reject
                   </Button>
                   <Button

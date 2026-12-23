@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useDeviceStore } from "@/stores/device-store";
 import { useUIStore } from "@/stores/ui-store";
+import { PageHeader } from "@/components/layout/page-header";
 import { api } from "@/lib/api";
 import {
   WorkspaceEditResponse,
@@ -21,7 +22,6 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Code2,
   Diff,
   FileCode,
   Folder,
@@ -666,7 +666,7 @@ export default function WorkspacePage() {
       setApprovedRoots(inspection.approved_workspaces || []);
       if (inspection.already_approved) return;
       const confirmed = window.confirm(
-        `Approve local-agent access to this exact folder and everything inside it?\\n\\n${inspection.path}\\n\\nThe paired agent will store this approval on this device. You can revoke it here later.`
+        `Approve local-agent access to this exact folder and everything inside it?\n\n${inspection.path}\n\nThe paired agent will store this approval on this device. You can revoke it here later.`
       );
       if (!confirmed) return;
       const result = await api.updateWorkspaceApproval(linkedDevice.id, {
@@ -722,13 +722,13 @@ export default function WorkspacePage() {
     const entries = treeByDir[dirPath] || [];
     if (loadingDirs[dirPath] && entries.length === 0) {
       return (
-        <div className="flex items-center gap-2 text-[11px] text-muted-foreground py-2 pl-3">
+        <div className="flex items-center gap-2 text-xs text-muted-foreground py-2 pl-3">
           <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading…
         </div>
       );
     }
     if (entries.length === 0) {
-      return <p className="text-[11px] text-muted-foreground py-2 pl-3">Empty directory.</p>;
+      return <p className="text-xs text-muted-foreground py-2 pl-3">Empty directory.</p>;
     }
 
     const sorted = [...entries].sort((a, b) => {
@@ -753,7 +753,7 @@ export default function WorkspacePage() {
             style={{ paddingLeft: `${depth * 14 + 8}px` }}
             className={`w-full flex items-center gap-1.5 py-1 pr-2 text-left text-xs rounded-md transition focus:outline-none focus:ring-1 focus:ring-ember/60 ${
               entry.skipped
-                ? "text-slate-600 cursor-not-allowed"
+                ? "text-muted-foreground cursor-not-allowed"
                 : isSelected
                   ? "bg-ember/15 text-ember font-medium"
                   : "text-slate-300 hover:bg-surface-elevated"
@@ -762,9 +762,9 @@ export default function WorkspacePage() {
           >
             {isDir ? (
               isExpanded ? (
-                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
               ) : (
-                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
               )
             ) : (
               <span className="w-3.5 shrink-0" />
@@ -779,7 +779,7 @@ export default function WorkspacePage() {
               <FileCode className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
             )}
             <span className="truncate">{entry.name}</span>
-            {entry.skipped && <span className="text-[10px] text-slate-600 ml-auto">ignored</span>}
+            {entry.skipped && <span className="text-xs text-muted-foreground ml-auto">ignored</span>}
           </button>
           {isDir && isExpanded && <div>{renderTreeNodes(fullPath, depth + 1)}</div>}
         </div>
@@ -788,7 +788,7 @@ export default function WorkspacePage() {
   };
 
   return (
-    <div className="max-w-7xl mx-auto space-y-4">
+    <div className="mx-auto w-full max-w-7xl space-y-6 pb-8">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-ember/25 bg-ember/5 px-4 py-3 text-xs text-slate-200">
         <span>File browsing, diffs, Git checkpoints, and terminal tools are now integrated inside Agent Studio, and project folders are managed in Projects.</span>
         <div className="flex items-center gap-3 shrink-0">
@@ -800,23 +800,14 @@ export default function WorkspacePage() {
           </Link>
         </div>
       </div>
-      {/* Header bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-border">
-        <div>
-          <h1 className="text-xl font-bold text-white tracking-tight flex items-center gap-2">
-            <Code2 className="h-5 w-5 text-ember" />
-            Code Workspace
-          </h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Browse real files, preview diffs before writing, run approval-gated commands, and create Git checkpoints.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
+      <PageHeader
+        title="Code workspace"
+        description="Browse real files, review diffs before writing, run approved commands and create Git checkpoints."
+        actions={
+          <>
           {workspaces.length > 0 && (
             <div className="flex min-w-56 max-w-md flex-col gap-1">
-              <label className="flex items-center gap-1.5 text-xs">
-                <span className="sr-only">Select active workspace</span>
+              <div>
                 <select
                   aria-label="Active project"
                   value={activeWorkspace?.id || ""}
@@ -832,11 +823,11 @@ export default function WorkspacePage() {
                     </option>
                   ))}
                 </select>
-              </label>
+              </div>
               {activeWorkspace && (
-                <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                   <span className="truncate" title={activeWorkspace.root_path}>{activeWorkspace.root_path}</span>
-                  <Badge variant={currentWorkspaceApproved ? "success" : "outline"} className="shrink-0 text-[9px]">
+                  <Badge variant={currentWorkspaceApproved ? "success" : "outline"} className="shrink-0 text-xs">
                     {currentWorkspaceApproved ? "Access approved" : isAgentLive ? "Approval needed" : "Agent offline"}
                   </Badge>
                 </div>
@@ -858,22 +849,23 @@ export default function WorkspacePage() {
 
           <Badge
             variant={isAgentLive ? "success" : "outline"}
-            className="text-[11px] gap-1.5"
+            className="text-xs gap-1.5"
           >
             <span className={`h-1.5 w-1.5 rounded-full ${isAgentLive ? "bg-emerald-400" : "bg-amber-400"}`} />
             {isAgentLive ? `${linkedDevice?.name} · Live` : linkedDevice ? `${linkedDevice.name} · Offline` : "No agent paired"}
           </Badge>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       {activeWorkspace && isAgentLive && !currentWorkspaceApproved && (
         <Card className="border-amber-500/30 bg-amber-500/5">
           <CardContent className="py-4 flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
               <h2 className="text-sm font-semibold text-amber-200">This project needs local folder approval</h2>
-              <p className="mt-1 break-all font-mono text-[11px] text-slate-300">{activeWorkspace.root_path}</p>
-              <p className="mt-1 text-[11px] text-muted-foreground">Forge has a project record, but this device has not granted the agent access to this folder.</p>
-              {approvalError && <p role="alert" className="mt-2 text-[11px] text-rose-300">{approvalError}</p>}
+              <p className="mt-1 break-all font-mono text-xs text-slate-300">{activeWorkspace.root_path}</p>
+              <p className="mt-1 text-xs text-muted-foreground">Forge has a project record, but this device has not granted the agent access to this folder.</p>
+              {approvalError && <p role="alert" className="mt-2 text-xs text-rose-300">{approvalError}</p>}
             </div>
             <Button size="sm" onClick={handleApproveActiveWorkspace} disabled={approvalBusy}>
               {approvalBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldAlert className="h-3.5 w-3.5" />}
@@ -898,7 +890,7 @@ export default function WorkspacePage() {
           <CardContent className="space-y-3">
             <div className="grid gap-3 sm:grid-cols-3">
               <div className="sm:col-span-2">
-                <label htmlFor="ws-root-path" className="text-[11px] text-muted-foreground font-medium block mb-1">
+                <label htmlFor="ws-root-path" className="text-xs text-muted-foreground font-medium block mb-1">
                   Folder path
                 </label>
                 <div className="flex gap-2">
@@ -909,7 +901,7 @@ export default function WorkspacePage() {
                     onChange={(e) => setRootPath(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && handleOpenFolder()}
                     placeholder="D:\code\my-project"
-                    className="flex-1 text-xs font-mono bg-surface border border-border rounded-lg px-3 py-2 text-slate-200 placeholder:text-muted-foreground focus:outline-none focus:border-ember/60"
+                    className="min-w-0 flex-1 text-xs font-mono bg-surface border border-border rounded-lg px-3 py-2 text-slate-200 placeholder:text-muted-foreground focus:outline-none focus:border-ember/60"
                   />
                   <Button variant="outline" size="sm" className="text-xs shrink-0" onClick={handleBrowse}>
                     <FolderOpen className="h-3.5 w-3.5" />
@@ -918,7 +910,7 @@ export default function WorkspacePage() {
                 </div>
               </div>
               <div>
-                <label htmlFor="ws-label" className="text-[11px] text-muted-foreground font-medium block mb-1">
+                <label htmlFor="ws-label" className="text-xs text-muted-foreground font-medium block mb-1">
                   Label (optional)
                 </label>
                 <input
@@ -937,20 +929,20 @@ export default function WorkspacePage() {
               <div className="rounded-lg border border-border bg-surface/70 p-3 space-y-2">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="text-[11px] font-semibold text-slate-200">Verified folder on {linkedDevice.name}</p>
-                    <p className="mt-1 break-all font-mono text-[11px] text-slate-300">{folderInspection.path}</p>
-                    <p className="mt-1 text-[10px] text-muted-foreground">
+                    <p className="text-xs font-semibold text-slate-200">Verified folder on {linkedDevice.name}</p>
+                    <p className="mt-1 break-all font-mono text-xs text-slate-300">{folderInspection.path}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">
                       {folderInspection.already_approved
                         ? "This exact folder is already covered by an approval on this device."
                         : "The local agent will be able to read and change files and run commands inside this folder. Its approval is stored on this device."}
                     </p>
                   </div>
-                  <Badge variant={folderInspection.already_approved ? "success" : "outline"} className="shrink-0 text-[10px]">
+                  <Badge variant={folderInspection.already_approved ? "success" : "outline"} className="shrink-0 text-xs">
                     {folderInspection.already_approved ? "Already approved" : "Not approved"}
                   </Badge>
                 </div>
                 {!folderInspection.already_approved && (
-                  <label className="flex items-start gap-2 text-[11px] text-slate-200">
+                  <label className="flex items-start gap-2 text-xs text-slate-200">
                     <input
                       type="checkbox"
                       checked={folderApprovalConfirmed}
@@ -965,23 +957,23 @@ export default function WorkspacePage() {
 
             {approvedRoots.length > 0 && (
               <div className="rounded-lg border border-border p-3">
-                <p className="mb-2 text-[11px] font-semibold text-slate-200">Approved folders on {linkedDevice.name}</p>
+                <p className="mb-2 text-xs font-semibold text-slate-200">Approved folders on {linkedDevice.name}</p>
                 <ul className="space-y-2">
                   {approvedRoots.map((path) => (
-                    <li key={path} className="flex items-center justify-between gap-3 text-[10px]">
+                    <li key={path} className="flex items-center justify-between gap-3 text-xs">
                       <span className="min-w-0 break-all font-mono text-slate-300">{path}</span>
-                      <Button type="button" variant="ghost" size="sm" className="shrink-0 text-[10px] text-rose-300" onClick={() => handleRevokeApprovedRoot(path)} disabled={approvalBusy}>
+                      <Button type="button" variant="ghost" size="sm" className="shrink-0 text-xs text-rose-300" onClick={() => handleRevokeApprovedRoot(path)} disabled={approvalBusy}>
                         Revoke
                       </Button>
                     </li>
                   ))}
                 </ul>
-                {approvalError && <p role="alert" className="mt-2 text-[11px] text-rose-300">{approvalError}</p>}
+                {approvalError && <p role="alert" className="mt-2 text-xs text-rose-300">{approvalError}</p>}
               </div>
             )}
 
             {folderError && (
-              <div className="flex items-start gap-2 text-[11px] rounded-lg p-2.5 bg-amber-500/10 border border-amber-500/25 text-amber-300">
+              <div role="alert" className="flex items-start gap-2 text-xs rounded-lg p-2.5 bg-amber-500/10 border border-amber-500/25 text-amber-300">
                 <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
                 <span>{folderError}</span>
               </div>
@@ -1027,7 +1019,7 @@ export default function WorkspacePage() {
             </div>
             <Button size="sm" onClick={() => setIsPairingDialogOpen(true)}>
               <Laptop className="h-4 w-4" />
-              Connect Agent
+              Connect agent
             </Button>
           </CardContent>
         </Card>
@@ -1050,7 +1042,7 @@ export default function WorkspacePage() {
                 Workspace <span className="font-mono text-amber-200">{activeWorkspace.root_path}</span> is bound to{" "}
                 <span className="font-medium">{linkedDevice.name}</span>, which is currently disconnected.
               </p>
-              <p className="text-[11px] text-muted-foreground pt-1">
+              <p className="text-xs text-muted-foreground pt-1">
                 Troubleshooting: run <span className="font-mono text-slate-300">python run.py</span> inside{" "}
                 <span className="font-mono text-slate-300">services/local-agent</span> on that machine, confirm{" "}
                 <span className="font-mono text-slate-300">approved_workspaces</span> includes this path, then refresh.
@@ -1072,7 +1064,7 @@ export default function WorkspacePage() {
         /* State 3: Live Workspace — File Tree + Editor + Approved Terminal & Git */
         <>
           {/* Mobile panel switcher (hidden on lg+) */}
-          <div className="flex lg:hidden gap-1 rounded-lg border border-border bg-surface p-1" role="tablist" aria-label="Workspace panels">
+          <div className="flex lg:hidden gap-1 rounded-lg border border-border bg-surface p-1" role="group" aria-label="Workspace panels">
             {(
               [
                 { id: "files", label: "Files" },
@@ -1082,8 +1074,8 @@ export default function WorkspacePage() {
             ).map((tab) => (
               <button
                 key={tab.id}
-                role="tab"
-                aria-selected={mobilePanel === tab.id}
+                type="button"
+                aria-pressed={mobilePanel === tab.id}
                 onClick={() => setMobilePanel(tab.id)}
                 className={`flex-1 rounded-md py-1.5 text-xs font-medium transition ${
                   mobilePanel === tab.id
@@ -1106,7 +1098,7 @@ export default function WorkspacePage() {
               <CardHeader className="pb-2 flex flex-row items-center justify-between gap-2">
                 <div className="min-w-0">
                   <CardTitle className="text-xs font-semibold truncate">{activeWorkspace.name}</CardTitle>
-                  <CardDescription className="text-[10px] font-mono truncate" title={activeWorkspace.root_path}>
+                  <CardDescription className="text-xs font-mono truncate" title={activeWorkspace.root_path}>
                     {activeWorkspace.root_path}
                   </CardDescription>
                 </div>
@@ -1123,12 +1115,12 @@ export default function WorkspacePage() {
               </CardHeader>
               <CardContent className="flex-1 overflow-y-auto pt-1 px-2">
                 {treeError ? (
-                  <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-2.5 text-[11px] text-rose-300 space-y-2">
+                  <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-2.5 text-xs text-rose-300 space-y-2">
                     <div className="flex items-start gap-1.5">
                       <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
                       <span>{treeError}</span>
                     </div>
-                    <Button size="sm" variant="outline" className="w-full h-7 text-[11px]" onClick={() => loadDirectory(activeWorkspace.root_path)}>
+                    <Button size="sm" variant="outline" className="w-full h-7 text-xs" onClick={() => loadDirectory(activeWorkspace.root_path)}>
                       Retry
                     </Button>
                   </div>
@@ -1147,7 +1139,7 @@ export default function WorkspacePage() {
                     <CardTitle className="text-xs font-mono text-slate-200 truncate">
                       {openFilePath || "No file selected"}
                     </CardTitle>
-                    <CardDescription className="text-[10px]">
+                    <CardDescription className="text-xs">
                       {openFilePath
                         ? `${fileMeta?.totalLines ?? 0} lines · ${fileMeta?.size ?? 0} bytes${hasDirtyChanges ? " · Unsaved changes (Ctrl+S to review diff)" : " · Saved"}`
                         : "Select a file from the explorer to inspect or edit it."}
@@ -1193,6 +1185,7 @@ export default function WorkspacePage() {
 
                   {fileStatus && (
                     <div
+                      role="status"
                       className={`flex items-center gap-2 rounded-lg border p-2 text-xs ${
                         fileStatus.type === "ok"
                           ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
@@ -1206,15 +1199,15 @@ export default function WorkspacePage() {
 
                   {/* Diff review approval box */}
                   {diffPreview && (
-                    <div className="rounded-xl border border-ember/40 bg-[#11111c] p-3 space-y-2.5">
+                    <div className="rounded-xl border border-ember/40 bg-[var(--color-surface)] p-3 space-y-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2 text-xs font-semibold text-slate-100">
                           <Diff className="h-4 w-4 text-ember" />
                           Review diff before writing
-                          <Badge variant="outline" className="text-[10px] text-emerald-400">
+                          <Badge variant="outline" className="text-xs text-emerald-400">
                             +{diffPreview.additions ?? 0}
                           </Badge>
-                          <Badge variant="outline" className="text-[10px] text-rose-400">
+                          <Badge variant="outline" className="text-xs text-rose-400">
                             -{diffPreview.deletions ?? 0}
                           </Badge>
                         </div>
@@ -1228,7 +1221,7 @@ export default function WorkspacePage() {
                           </Button>
                         </div>
                       </div>
-                      <pre className="max-h-56 overflow-auto rounded-lg bg-[#0b0b12] border border-border p-2.5 text-[11px] font-mono leading-relaxed">
+                      <pre className="max-h-56 overflow-auto rounded-lg bg-[var(--color-background)] border border-border p-2.5 text-xs font-mono leading-relaxed">
                         {(diffPreview.diff || "(No line diff)").split("\n").map((line, i) => (
                           <div
                             key={i}
@@ -1255,9 +1248,9 @@ export default function WorkspacePage() {
                     </div>
                   ) : !openFilePath ? (
                     <div className="h-64 flex flex-col items-center justify-center text-center gap-2 text-muted-foreground">
-                      <FileCode className="h-8 w-8 text-slate-600" />
+                      <FileCode className="h-8 w-8 text-muted-foreground" />
                       <p className="text-xs text-slate-300 font-medium">Pick any file from the workspace tree</p>
-                      <p className="text-[11px] max-w-sm">
+                      <p className="text-xs max-w-sm">
                         Protected files (such as <span className="font-mono">.env</span> or private keys) are blocked by
                         the local agent. Edits always show a diff before saving.
                       </p>
@@ -1284,7 +1277,7 @@ export default function WorkspacePage() {
                         }
                       }}
                       spellCheck={false}
-                      className="w-full h-72 resize-y rounded-lg bg-[#0c0c14] border border-border p-3 font-mono text-xs leading-relaxed text-slate-200 focus:outline-none focus:border-ember/60"
+                      className="w-full h-72 resize-y rounded-lg bg-[var(--color-background)] border border-border p-3 font-mono text-xs leading-relaxed text-slate-200 focus:outline-none focus:border-ember/60"
                     />
                   )}
                 </CardContent>
@@ -1293,10 +1286,10 @@ export default function WorkspacePage() {
               {/* Terminal & Git Safety Panel */}
               <Card className={mobilePanel !== "tools" ? "hidden lg:block" : "block"}>
                 <CardHeader className="pb-2 flex flex-wrap flex-row items-center justify-between gap-2 border-b border-border/60">
-                  <div className="flex items-center gap-1" role="tablist" aria-label="Workspace tools">
+                  <div className="flex items-center gap-1" role="group" aria-label="Workspace tools">
                     <button
-                      role="tab"
-                      aria-selected={toolTab === "terminal"}
+                      type="button"
+                      aria-pressed={toolTab === "terminal"}
                       onClick={() => setToolTab("terminal")}
                       className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
                         toolTab === "terminal"
@@ -1305,11 +1298,11 @@ export default function WorkspacePage() {
                       }`}
                     >
                       <Terminal className="h-3.5 w-3.5" />
-                      Approved Terminal
+                      Terminal
                     </button>
                     <button
-                      role="tab"
-                      aria-selected={toolTab === "git"}
+                      type="button"
+                      aria-pressed={toolTab === "git"}
                       onClick={() => setToolTab("git")}
                       className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
                         toolTab === "git"
@@ -1318,10 +1311,10 @@ export default function WorkspacePage() {
                       }`}
                     >
                       <GitBranch className="h-3.5 w-3.5" />
-                      Git &amp; Checkpoints
+                      Git and checkpoints
                     </button>
                   </div>
-                  <Link href="/agent-studio" className="text-[11px] text-indigo-400 hover:text-indigo-300 flex items-center gap-1">
+                  <Link href="/agent-studio" className="text-xs text-iris-bright hover:underline flex items-center gap-1">
                     Agent Studio <ArrowRight className="h-3 w-3" />
                   </Link>
                 </CardHeader>
@@ -1343,7 +1336,7 @@ export default function WorkspacePage() {
                           onChange={(e) => setCommandInput(e.target.value)}
                           placeholder="Enter a command (e.g. git status, pytest -q)…"
                           disabled={runningCommand}
-                          className="flex-1 min-w-[200px] text-xs font-mono bg-[#0c0c14] border border-border rounded-lg px-3 py-2 text-slate-200 placeholder:text-muted-foreground focus:outline-none focus:border-ember/60"
+                          className="flex-1 min-w-[200px] text-xs font-mono bg-[var(--color-background)] border border-border rounded-lg px-3 py-2 text-slate-200 placeholder:text-muted-foreground focus:outline-none focus:border-ember/60"
                         />
                         <select
                           aria-label="Command timeout"
@@ -1378,7 +1371,7 @@ export default function WorkspacePage() {
                         )}
                       </form>
 
-                      <p className="text-[10px] text-muted-foreground font-mono">
+                      <p className="text-xs text-muted-foreground font-mono">
                         cwd locked to: {activeWorkspace.root_path} · Output bounded by local agent · Approval policy enforced
                       </p>
 
@@ -1402,8 +1395,8 @@ export default function WorkspacePage() {
                               <div className="font-semibold text-slate-100">
                                 {pendingApproval.highRisk ? "High-risk command approval required" : "Approve command execution"}
                               </div>
-                              <p className="text-[11px] text-slate-300">{pendingApproval.message}</p>
-                              <div className="font-mono text-[11px] bg-[#0c0c14] rounded px-2 py-1 text-slate-100">
+                              <p className="text-xs text-slate-300">{pendingApproval.message}</p>
+                              <div className="font-mono text-xs bg-[var(--color-background)] rounded px-2 py-1 text-slate-100 break-all">
                                 $ {pendingApproval.command}
                               </div>
                             </div>
@@ -1450,21 +1443,21 @@ export default function WorkspacePage() {
                       ) : (
                         <div className="space-y-2 max-h-64 overflow-y-auto">
                           {terminalHistory.map((item) => (
-                            <div key={item.id} className="rounded-lg border border-border bg-[#0c0c14] p-2.5 space-y-1.5">
-                              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                                <span className="font-mono text-slate-200">$ {item.command}</span>
+                            <div key={item.id} className="rounded-lg border border-border bg-[var(--color-background)] p-2.5 space-y-1.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                <span className="min-w-0 break-all font-mono text-slate-200">$ {item.command}</span>
                                 <div className="flex items-center gap-1.5">
                                   {item.truncated && (
-                                    <Badge variant="outline" className="text-[10px] text-amber-300">
+                                    <Badge variant="outline" className="text-xs text-amber-300">
                                       Truncated
                                     </Badge>
                                   )}
                                   {item.durationMs !== undefined && (
-                                    <span className="text-[10px] text-slate-500">{Math.round(item.durationMs)}ms</span>
+                                    <span className="text-xs text-muted-foreground">{Math.round(item.durationMs)}ms</span>
                                   )}
                                   <Badge
                                     variant={item.status === "ok" ? "success" : "outline"}
-                                    className={`text-[10px] ${
+                                    className={`text-xs ${
                                       item.status === "denied" || item.status === "timeout" || item.status === "error"
                                         ? "text-rose-300 border-rose-500/30"
                                         : item.status === "interrupted"
@@ -1484,14 +1477,14 @@ export default function WorkspacePage() {
                                   </Badge>
                                 </div>
                               </div>
-                              {item.error && <p className="text-[11px] text-rose-300">{item.error}</p>}
+                              {item.error && <p className="text-xs text-rose-300">{item.error}</p>}
                               {item.stdout && (
-                                <pre className="text-[11px] font-mono text-slate-300 whitespace-pre-wrap break-words max-h-36 overflow-auto">
+                                <pre className="text-xs font-mono text-slate-300 whitespace-pre-wrap break-words max-h-36 overflow-auto">
                                   {item.stdout}
                                 </pre>
                               )}
                               {item.stderr && (
-                                <pre className="text-[11px] font-mono text-rose-300/90 whitespace-pre-wrap break-words max-h-28 overflow-auto">
+                                <pre className="text-xs font-mono text-rose-300/90 whitespace-pre-wrap break-words max-h-28 overflow-auto">
                                   {item.stderr}
                                 </pre>
                               )}
@@ -1505,12 +1498,12 @@ export default function WorkspacePage() {
                     <div className="space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2 text-xs">
-                          <Badge variant="outline" className="font-mono text-[11px]">
+                          <Badge variant="outline" className="font-mono text-xs">
                             <GitBranch className="h-3 w-3 mr-1" />
                             {gitStatus?.branch || "—"}
                           </Badge>
                           {gitStatus && (
-                            <span className="text-[11px] text-muted-foreground">
+                            <span className="text-xs text-muted-foreground">
                               {gitStatus.staged_files?.length ?? 0} staged · {gitStatus.changed_files?.length ?? 0} modified ·{" "}
                               {gitStatus.untracked_files?.length ?? 0} untracked
                             </span>
@@ -1522,13 +1515,14 @@ export default function WorkspacePage() {
                       </div>
 
                       {gitError && (
-                        <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-300">
+                        <div role="alert" className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-300">
                           {gitError}
                         </div>
                       )}
 
                       {gitFeedback && (
                         <div
+                          role={gitFeedback.type === "err" ? "alert" : "status"}
                           className={`rounded-lg border p-2 text-xs ${
                             gitFeedback.type === "ok"
                               ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
@@ -1547,7 +1541,7 @@ export default function WorkspacePage() {
                           value={checkpointMsg}
                           onChange={(e) => setCheckpointMsg(e.target.value)}
                           placeholder="Checkpoint note (preserves staged, unstaged & untracked work)"
-                          className="flex-1 min-w-[200px] text-xs bg-[#0c0c14] border border-border rounded-lg px-3 py-1.5 text-slate-200 placeholder:text-muted-foreground focus:outline-none focus:border-ember/60"
+                          className="flex-1 min-w-[200px] text-xs bg-[var(--color-background)] border border-border rounded-lg px-3 py-1.5 text-slate-200 placeholder:text-muted-foreground focus:outline-none focus:border-ember/60"
                         />
                         <Button size="sm" onClick={handleCreateCheckpoint} disabled={busyGitOp || !!gitError} className="text-xs">
                           {busyGitOp ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <History className="h-3.5 w-3.5" />}
@@ -1557,21 +1551,21 @@ export default function WorkspacePage() {
 
                       {checkpoints.length > 0 && (
                         <div className="space-y-1.5">
-                          <p className="text-[11px] font-medium text-slate-300">Session checkpoints</p>
+                          <p className="text-xs font-medium text-slate-300">Session checkpoints</p>
                           {checkpoints.map((cp) => (
                             <div
                               key={cp.id}
-                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-[#0c0c14] px-2.5 py-1.5 text-xs"
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-[var(--color-background)] px-2.5 py-1.5 text-xs"
                             >
                               <div className="min-w-0">
                                 <span className="font-mono text-ember">{cp.id}</span>{" "}
                                 <span className="text-slate-300">{cp.message}</span>
-                                <span className="text-[10px] text-slate-500 ml-2">{cp.createdAt}</span>
+                                <span className="text-xs text-muted-foreground ml-2">{cp.createdAt}</span>
                               </div>
                               <Button
                                 size="sm"
                                 variant="outline"
-                                className="h-7 text-[11px]"
+                                className="h-7 text-xs"
                                 disabled={busyGitOp}
                                 onClick={() => handleRollbackCheckpoint(cp.id)}
                               >
@@ -1589,7 +1583,8 @@ export default function WorkspacePage() {
                             <button
                               type="button"
                               onClick={() => setGitDiffStaged(false)}
-                              className={`text-[11px] px-2 py-0.5 rounded ${
+                              aria-pressed={!gitDiffStaged}
+                              className={`text-xs px-2 py-0.5 rounded ${
                                 !gitDiffStaged ? "bg-ember/20 text-ember" : "text-slate-400 hover:text-slate-200"
                               }`}
                             >
@@ -1598,7 +1593,8 @@ export default function WorkspacePage() {
                             <button
                               type="button"
                               onClick={() => setGitDiffStaged(true)}
-                              className={`text-[11px] px-2 py-0.5 rounded ${
+                              aria-pressed={gitDiffStaged}
+                              className={`text-xs px-2 py-0.5 rounded ${
                                 gitDiffStaged ? "bg-ember/20 text-ember" : "text-slate-400 hover:text-slate-200"
                               }`}
                             >
@@ -1606,11 +1602,11 @@ export default function WorkspacePage() {
                             </button>
                           </div>
                           {gitDiffText ? (
-                            <pre className="max-h-48 overflow-auto rounded-lg bg-[#0c0c14] border border-border p-2.5 text-[11px] font-mono text-slate-300">
+                            <pre className="max-h-48 overflow-auto rounded-lg bg-[var(--color-background)] border border-border p-2.5 text-xs font-mono text-slate-300">
                               {gitDiffText}
                             </pre>
                           ) : (
-                            <p className="text-[11px] text-muted-foreground py-2">
+                            <p className="text-xs text-muted-foreground py-2">
                               No {gitDiffStaged ? "staged" : "unstaged"} diff in this repository.
                             </p>
                           )}

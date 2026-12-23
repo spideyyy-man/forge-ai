@@ -5,11 +5,11 @@ import Link from "next/link";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { PageHeader, primaryLink, secondaryLink } from "@/components/layout/page-header";
 import { api } from "@/lib/api";
 import { useDeviceStore } from "@/stores/device-store";
 import { ProviderAccount } from "@/types";
 import {
-  Cpu,
   Search,
   CheckCircle2,
   AlertCircle,
@@ -203,30 +203,25 @@ export default function ModelsPage() {
   const hasProjectSelected = !!(activeProject || activeWorkspace);
 
   return (
-    <div className="max-w-6xl mx-auto space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-border">
-        <div>
-          <h1 className="text-xl font-bold text-white tracking-tight flex items-center gap-2">
-            <Cpu className="h-5 w-5 text-ember" />
-            Models
-          </h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Configured once for your account and shared across all projects. Keys stay encrypted server-side.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Badge variant={enabledCount > 0 ? "success" : "outline"} className="text-[11px]">
-            {enabledCount > 0 ? `${enabledCount} enabled` : `${configuredCount} configured`}
-          </Badge>
-          {enabledCount > 0 && (
-            <Link href={hasProjectSelected ? "/agent-studio" : "/projects"}>
-              <Button size="sm" variant="primary">
-                {hasProjectSelected ? "Start building →" : "Next: Choose a project →"}
-              </Button>
-            </Link>
-          )}
-        </div>
-      </div>
+    <div className="mx-auto w-full max-w-6xl space-y-6 pb-8">
+      <PageHeader
+        title="Models"
+        description="Add a provider once and every project can use it. Keys stay encrypted on the server."
+        actions={
+          !loading && !loadError && (
+            <>
+              <Badge variant={enabledCount > 0 ? "success" : "outline"}>
+                {enabledCount > 0 ? `${enabledCount} enabled` : `${configuredCount} configured`}
+              </Badge>
+              {enabledCount > 0 && (
+                <Link href={hasProjectSelected ? "/agent-studio" : "/projects"} className={primaryLink}>
+                  {hasProjectSelected ? "Start building →" : "Next: choose a project →"}
+                </Link>
+              )}
+            </>
+          )
+        }
+      />
 
       {/* Search + top-level status feedback */}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -252,7 +247,7 @@ export default function ModelsPage() {
         <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
           <div className="flex items-center gap-2">
             <AlertCircle className="h-4 w-4 shrink-0" />
-            <span>{loadError}</span>
+            <span>{loadError} Saved keys are not shown below until this loads.</span>
           </div>
           <Button size="sm" variant="outline" className="h-7 text-xs" onClick={refresh}>
             Retry
@@ -277,9 +272,9 @@ export default function ModelsPage() {
             )}
             <span>{feedback.msg}</span>
           </div>
-          <button onClick={() => setFeedback(null)} className="text-[11px] opacity-75 hover:opacity-100">
+          <Button size="sm" variant="ghost" onClick={() => setFeedback(null)}>
             Dismiss
-          </button>
+          </Button>
         </div>
       )}
 
@@ -301,22 +296,22 @@ export default function ModelsPage() {
                   <CardTitle className="text-sm font-semibold">{prov.name}</CardTitle>
                   <div className="flex items-center gap-1.5">
                     {accts.length > 1 && (
-                      <Badge variant="outline" className="text-[10px]">{accts.length} keys</Badge>
+                      <Badge variant="outline" className="text-xs">{accts.length} keys</Badge>
                     )}
                     {validated ? (
-                      <Badge variant="success" className="text-[10px] gap-1">
+                      <Badge variant="success" className="text-xs gap-1">
                         <ShieldCheck className="h-3 w-3" /> Validated
                       </Badge>
                     ) : connected ? (
-                      <Badge variant="ember" className="text-[10px]">Key saved</Badge>
+                      <Badge variant="ember" className="text-xs">Key saved</Badge>
                     ) : prov.local ? (
-                      <Badge variant="info" className="text-[10px]">Local</Badge>
+                      <Badge variant="info" className="text-xs">Local</Badge>
                     ) : null}
                   </div>
                 </div>
                 <CardDescription className="text-xs line-clamp-2">{prov.desc}</CardDescription>
                 {prov.free && (
-                  <div className="mt-1.5 inline-flex items-center gap-1 text-[10px] text-emerald-300 bg-emerald-500/10 border border-emerald-500/20 rounded-full px-2 py-0.5 w-fit">
+                  <div className="mt-1.5 inline-flex items-center gap-1 text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/20 rounded-full px-2 py-0.5 w-fit">
                     <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
                     {prov.free}
                   </div>
@@ -340,6 +335,7 @@ export default function ModelsPage() {
                     onClick={() => handleTest(account)}
                     disabled={testing === account.id}
                     title="Validate the saved key against the provider"
+                    aria-label={`Test ${prov.name} key`}
                   >
                     {testing === account.id ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -365,17 +361,14 @@ export default function ModelsPage() {
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
           onClick={() => setConfiguring(null)}
         >
-          <div className="w-full max-w-lg" onClick={(e) => e.stopPropagation()}>
+          <div className="max-h-full w-full max-w-lg overflow-y-auto" role="dialog" aria-modal="true" aria-label={`Configure ${configuring.name}`} onClick={(e) => e.stopPropagation()}>
             <Card className="border-ember/30 bg-surface-elevated shadow-2xl animate-in">
           <CardHeader className="pb-3">
             <div className="flex items-center justify-between">
               <CardTitle className="text-sm">Configure {configuring.name}</CardTitle>
-              <button
-                onClick={() => setConfiguring(null)}
-                className="text-xs text-muted-foreground hover:text-slate-200 transition"
-              >
+              <Button autoFocus size="sm" variant="ghost" onClick={() => setConfiguring(null)}>
                 Close
-              </button>
+              </Button>
             </div>
             <CardDescription>
               {configuring.local
@@ -385,7 +378,7 @@ export default function ModelsPage() {
                 : "Two steps: get a key from the provider, then paste it here. Keys are encrypted at rest."}
             </CardDescription>
             {configuring.free ? (
-              <div className="mt-2 flex items-start gap-2 text-[11px] text-emerald-300 bg-emerald-500/10 border border-emerald-500/20 rounded-lg px-2.5 py-1.5">
+              <div className="mt-2 flex items-start gap-2 text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/20 rounded-lg px-2.5 py-1.5">
                 <span className="mt-1 h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" />
                 <span>
                   <span className="font-medium">{configuring.free}.</span> Free tiers and credits change —
@@ -394,7 +387,7 @@ export default function ModelsPage() {
               </div>
             ) : (
               !configuring.local && (
-                <div className="mt-2 text-[11px] text-muted-foreground">
+                <div className="mt-2 text-xs text-muted-foreground">
                   No free tier — this provider is paid (usage billed to your account).
                 </div>
               )
@@ -404,22 +397,24 @@ export default function ModelsPage() {
             {configuring.custom && (
               <div className="space-y-3">
                 <div>
-                  <label className="text-[11px] text-muted-foreground font-medium block mb-1">Endpoint base URL</label>
+                  <label htmlFor="custom-base-url" className="text-xs text-muted-foreground font-medium block mb-1">Endpoint base URL</label>
                   <input
+                    id="custom-base-url"
                     type="text"
                     value={baseUrl}
                     onChange={(e) => setBaseUrl(e.target.value)}
                     placeholder="http://localhost:8080/v1  or  https://your-freellmapi/v1"
                     className="w-full text-xs font-mono bg-surface border border-border rounded-lg px-3 py-2 text-slate-200 placeholder:text-muted-foreground focus:outline-none focus:border-ember/60"
                   />
-                  <p className="text-[11px] text-muted-foreground mt-1">
+                  <p className="text-xs text-muted-foreground mt-1">
                     Point this at your freellmapi router, LM Studio, vLLM, or any OpenAI-compatible server. Include the
                     <span className="font-mono"> /v1</span> path. FORGE auto-discovers the models it serves.
                   </p>
                 </div>
                 <div>
-                  <label className="text-[11px] text-muted-foreground font-medium block mb-1">API key</label>
+                  <label htmlFor="custom-api-key" className="text-xs text-muted-foreground font-medium block mb-1">API key</label>
                   <input
+                    id="custom-api-key"
                     type="password"
                     value={apiKey}
                     onChange={(e) => setApiKey(e.target.value)}
@@ -440,24 +435,22 @@ export default function ModelsPage() {
                 {/* Option 1: where to get a key */}
                 <div className="rounded-lg border border-border p-3 space-y-2">
                   <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
-                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-iris/15 text-iris text-[11px]">1</span>
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-iris/15 text-iris text-xs">1</span>
                     Get an API key
                   </div>
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-xs text-muted-foreground">
                     Opens {configuring.name}&apos;s key console in a new tab. Create a key, then copy it.
                   </p>
-                  <a href={configuring.keyUrl ?? "#"} target="_blank" rel="noopener noreferrer">
-                    <Button variant="secondary" size="sm" className="w-full text-xs">
-                      Open {configuring.name} console
-                      <ExternalLink className="h-3.5 w-3.5" />
-                    </Button>
+                  <a href={configuring.keyUrl ?? "#"} target="_blank" rel="noopener noreferrer" className={`${secondaryLink} w-full`}>
+                    Open {configuring.name} console
+                    <ExternalLink className="h-3.5 w-3.5" />
                   </a>
                 </div>
 
                 {/* Option 2: enter the key */}
                 <div className="rounded-lg border border-border p-3 space-y-2">
                   <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
-                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-ember/15 text-ember text-[11px]">2</span>
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-ember/15 text-ember text-xs">2</span>
                     Enter your key
                   </div>
                   <input
@@ -465,6 +458,7 @@ export default function ModelsPage() {
                     value={apiKey}
                     onChange={(e) => setApiKey(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && handleSave()}
+                    aria-label={`${configuring.name} API key`}
                     placeholder={`${configuring.name} API key…`}
                     className="w-full text-xs bg-surface border border-border rounded-lg px-3 py-2 text-slate-200 placeholder:text-muted-foreground focus:outline-none focus:border-ember/60 font-mono"
                   />
@@ -479,7 +473,7 @@ export default function ModelsPage() {
             {configuring.local && (
               <div className="space-y-3">
                 <div>
-                  <label htmlFor="ollama-base-url" className="text-[11px] text-muted-foreground font-medium block mb-1">
+                  <label htmlFor="ollama-base-url" className="text-xs text-muted-foreground font-medium block mb-1">
                     Ollama server URL
                   </label>
                   <input
@@ -491,7 +485,7 @@ export default function ModelsPage() {
                     placeholder="http://localhost:11434"
                     className="w-full text-xs font-mono bg-surface border border-border rounded-lg px-3 py-2 text-slate-200 placeholder:text-muted-foreground focus:outline-none focus:border-ember/60"
                   />
-                  <p className="text-[11px] text-muted-foreground mt-1">
+                  <p className="text-xs text-muted-foreground mt-1">
                     No API key required. Requests stay on your machine when Local-Only mode is enabled.
                   </p>
                 </div>
@@ -500,10 +494,8 @@ export default function ModelsPage() {
                     {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
                     Save Ollama endpoint
                   </Button>
-                  <a href="https://ollama.com/download" target="_blank" rel="noopener noreferrer">
-                    <Button variant="secondary" size="sm" className="text-xs">
-                      Get Ollama <ExternalLink className="h-3.5 w-3.5" />
-                    </Button>
+                  <a href="https://ollama.com/download" target="_blank" rel="noopener noreferrer" className={secondaryLink}>
+                    Get Ollama <ExternalLink className="h-3.5 w-3.5" />
                   </a>
                 </div>
               </div>
@@ -511,6 +503,7 @@ export default function ModelsPage() {
 
             {feedback && (
               <div
+                role={feedback.type === "err" ? "alert" : "status"}
                 className={`flex items-center gap-2 text-xs rounded-lg p-2.5 border ${
                   feedback.type === "ok"
                     ? "bg-success/10 border-success/25 text-emerald-300"
@@ -530,42 +523,34 @@ export default function ModelsPage() {
             {acctsFor(configuring.type).length > 0 && (
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <p className="text-[11px] font-medium text-slate-300">
+                  <p className="text-xs font-medium text-slate-300">
                     Saved key{acctsFor(configuring.type).length > 1 ? "s" : ""} ({acctsFor(configuring.type).length})
                   </p>
                   {acctsFor(configuring.type).length > 1 && (
-                    <span className="text-[10px] text-emerald-300">rotation active — spreads load & dodges rate limits</span>
+                    <span className="text-xs text-emerald-300">rotation active — spreads load & dodges rate limits</span>
                   )}
                 </div>
                 {acctsFor(configuring.type).map((a, i) => (
-                  <div key={a.id} className="flex items-center gap-2 rounded-lg border border-border px-2.5 py-1.5">
+                  <div key={a.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-border px-2.5 py-1.5">
                     <KeyRound className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                    <span className="text-[11px] text-slate-300 flex-1">
+                    <span className="min-w-0 flex-1 break-all text-xs text-slate-300">
                       {configuring.local ? "Local Ollama" : `Key ${i + 1}`}
                       {a.is_validated && <span className="text-emerald-400"> · validated</span>}
                       {!a.is_enabled && <span className="text-amber-400"> · disabled</span>}
                       {a.base_url && <span className="text-muted-foreground font-mono"> · {a.base_url}</span>}
                     </span>
-                    <button
-                      onClick={() => handleToggleEnabled(a)}
-                      disabled={toggling === a.id}
-                      className="text-[11px] text-slate-400 hover:text-slate-200 transition"
-                    >
-                      {a.is_enabled ? "disable" : "enable"}
-                    </button>
-                    <button
-                      onClick={() => handleTest(a)}
-                      disabled={testing === a.id}
-                      className="text-[11px] text-slate-400 hover:text-slate-200 transition"
-                    >
-                      {testing === a.id ? "testing…" : "test"}
-                    </button>
-                    <button onClick={() => handleDelete(a.id)} className="text-[11px] text-rose-400 hover:text-rose-300 transition">
-                      remove
-                    </button>
+                    <Button size="sm" variant="ghost" onClick={() => handleToggleEnabled(a)} disabled={toggling === a.id}>
+                      {a.is_enabled ? "Disable" : "Enable"}
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => handleTest(a)} disabled={testing === a.id}>
+                      {testing === a.id ? "Testing…" : "Test"}
+                    </Button>
+                    <Button size="sm" variant="danger" onClick={() => handleDelete(a.id)}>
+                      Remove
+                    </Button>
                   </div>
                 ))}
-                <p className="text-[10px] text-muted-foreground">Add another key above to enable automatic rotation.</p>
+                <p className="text-xs text-muted-foreground">Add another key above to enable automatic rotation.</p>
               </div>
             )}
           </CardContent>

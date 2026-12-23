@@ -518,18 +518,14 @@ export function SkillIntelligenceCenter() {
   }
 
   return (
-    <div className="mx-auto max-w-7xl px-4 sm:px-6 py-6 space-y-6">
+    <div className="mx-auto max-w-6xl space-y-8">
       {/* Header */}
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div>
-          <div className="inline-flex items-center gap-2 rounded-full border border-ember/30 bg-ember/10 px-3 py-1 text-xs font-medium text-ember-hot mb-2">
-            <Blocks className="h-3.5 w-3.5" />
-            Global Skill Intelligence Ecosystem
-          </div>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
             Skill Intelligence Control Center
           </h1>
-          <p className="mt-1 text-sm text-slate-400">
+          <p className="mt-2 max-w-[65ch] text-sm leading-6 text-slate-400">
             Discover, inspect, version, verify, evaluate, and distribute AI-agent skills across Claude Code, Antigravity, Gemini CLI, Codex, and Forge AI.
           </p>
         </div>
@@ -581,7 +577,7 @@ export function SkillIntelligenceCenter() {
         <div
           role="status"
           className={cn(
-            "rounded-xl border px-4 py-3 text-sm flex items-center justify-between gap-3",
+            "rounded-lg border px-4 py-3 text-sm flex items-center justify-between gap-3",
             banner.tone === "ok"
               ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
               : "border-rose-500/35 bg-rose-500/10 text-rose-200"
@@ -602,7 +598,7 @@ export function SkillIntelligenceCenter() {
       <div
         role="tablist"
         aria-label="Skill Intelligence sections"
-        className="flex flex-wrap gap-1.5 border-b border-border pb-3"
+        className="flex gap-1 overflow-x-auto border-b border-border"
       >
         {TABS.map((t) => {
           const Icon = t.icon;
@@ -615,13 +611,13 @@ export function SkillIntelligenceCenter() {
               aria-selected={active}
               onClick={() => setTab(t.id)}
               className={cn(
-                "inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs sm:text-sm font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60",
+                "-mb-px inline-flex shrink-0 items-center gap-2 whitespace-nowrap border-b-2 px-3 py-2.5 text-sm font-medium transition-colors cursor-pointer",
                 active
-                  ? "bg-ember/15 text-white border border-ember/35"
-                  : "text-slate-400 hover:text-slate-100 hover:bg-surface-elevated border border-transparent"
+                  ? "border-ember text-white"
+                  : "border-transparent text-slate-400 hover:text-slate-100"
               )}
             >
-              <Icon className={cn("h-4 w-4", active ? "text-ember-hot" : "text-slate-400")} />
+              <Icon className={cn("h-4 w-4", active ? "text-white" : "text-slate-400")} />
               {t.label}
             </button>
           );
@@ -632,7 +628,7 @@ export function SkillIntelligenceCenter() {
       {loading ? (
         <Card className="border-border bg-surface">
           <CardContent className="py-16 flex items-center justify-center gap-2.5 text-sm text-slate-400">
-            <Loader2 className="h-5 w-5 animate-spin text-ember-hot" />
+            <Loader2 className="h-5 w-5 animate-spin text-iris-bright" />
             Loading Global Skill Intelligence registry…
           </CardContent>
         </Card>
@@ -656,18 +652,15 @@ export function SkillIntelligenceCenter() {
           {/* ── 1. OVERVIEW ─────────────────────────────────────────────── */}
           {tab === "overview" && overview && (
             <div className="space-y-6">
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                <Card className="border-border bg-surface">
-                  <CardContent className="pt-5">
+              <div className="grid grid-cols-2 gap-x-6 rounded-lg border border-border bg-surface lg:grid-cols-4">
+                <div className="p-4">
                     <div className="text-xs text-slate-400">Canonical Skills</div>
                     <div className="mt-1 text-2xl font-bold text-white">{overview.total_skills}</div>
                     <div className="mt-1 text-xs text-slate-400 font-mono">
                       {overview.total_versions} immutable version(s)
                     </div>
-                  </CardContent>
-                </Card>
-                <Card className="border-border bg-surface">
-                  <CardContent className="pt-5">
+                  </div>
+                <div className="p-4">
                     <div className="text-xs text-slate-400">Agents Detected</div>
                     <div className="mt-1 text-2xl font-bold text-white">
                       {overview.agents_detected} / {overview.agents_total}
@@ -675,12 +668,10 @@ export function SkillIntelligenceCenter() {
                     <div className="mt-1 text-xs text-slate-400">
                       {overview.total_installations} active installation(s)
                     </div>
-                  </CardContent>
-                </Card>
-                <Card className="border-border bg-surface">
-                  <CardContent className="pt-5">
+                  </div>
+                <div className="p-4">
                     <div className="text-xs text-slate-400">Reviewed / Stale / Blocked</div>
-                    <div className="mt-1 text-2xl font-bold text-emerald-400">
+                    <div className="mt-1 text-2xl font-bold text-white">
                       {overview.trust_breakdown.reviewed}
                       <span className="text-slate-500 text-base font-normal mx-1">/</span>
                       <span className="text-amber-300">{overview.trust_breakdown.stale_review}</span>
@@ -690,10 +681,8 @@ export function SkillIntelligenceCenter() {
                     <div className="mt-1 text-xs text-slate-400">
                       {overview.trust_breakdown.unreviewed} unreviewed
                     </div>
-                  </CardContent>
-                </Card>
-                <Card className="border-border bg-surface">
-                  <CardContent className="pt-5">
+                  </div>
+                <div className="p-4">
                     <div className="text-xs text-slate-400">Ecosystem Signals</div>
                     <div className="mt-1 text-2xl font-bold text-white">
                       {overview.updates_available} updates
@@ -703,8 +692,7 @@ export function SkillIntelligenceCenter() {
                       {overview.cross_root_divergent_skills ?? overview.multi_version_skills ?? 0} cross-root divergent ·{" "}
                       {overview.evaluations_count} eval(s)
                     </div>
-                  </CardContent>
-                </Card>
+                  </div>
               </div>
 
               {/* Ownership & Curated Collections */}
@@ -778,7 +766,7 @@ export function SkillIntelligenceCenter() {
                       {overview.recent_operations.map((op) => (
                         <div key={op.log_id} className="py-2.5 flex items-center justify-between gap-4 text-xs">
                           <div className="min-w-0">
-                            <span className="font-mono text-ember-hot mr-2">{op.operation}</span>
+                            <span className="font-mono text-slate-400 mr-2">{op.operation}</span>
                             <span className="text-slate-200">{op.summary}</span>
                           </div>
                           <span className="font-mono text-[11px] text-slate-500 shrink-0">
@@ -800,7 +788,7 @@ export function SkillIntelligenceCenter() {
               <Card className="border-border bg-surface">
                 <CardHeader>
                   <CardTitle className="text-base text-white flex items-center gap-2">
-                    <Search className="h-4 w-4 text-ember-hot" />
+                    <Search className="h-4 w-4 text-slate-400" />
                     Multi-Source Skill Discovery
                   </CardTitle>
                   <CardDescription className="text-xs">
@@ -814,7 +802,7 @@ export function SkillIntelligenceCenter() {
                       value={discQuery}
                       onChange={(e) => setDiscQuery(e.target.value)}
                       placeholder="Search skills (e.g. react, fastapi, playwright, security)…"
-                      className="flex-1 rounded-lg border border-border bg-background px-3.5 py-2 text-sm text-white placeholder:text-slate-500 focus:border-ember/60 focus:outline-none"
+                      className="min-w-0 flex-1 rounded-lg border border-border bg-background px-3.5 py-2 text-sm text-white placeholder:text-slate-500 focus:border-ember/60 focus:outline-none"
                     />
                     <label className="inline-flex items-center gap-2 text-xs text-slate-300 px-2">
                       <input
@@ -825,7 +813,7 @@ export function SkillIntelligenceCenter() {
                       />
                       Include skills.sh
                     </label>
-                    <Button type="submit" disabled={busyAction !== null} className="bg-ember hover:bg-ember-hot text-white">
+                    <Button type="submit" disabled={busyAction !== null} className="bg-ember hover:bg-ember-hot text-on-ember">
                       {busyAction === "search-disc" && <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />}
                       Search
                     </Button>
@@ -855,7 +843,7 @@ export function SkillIntelligenceCenter() {
                       {discResults.map((item, idx) => (
                         <div
                           key={`${item.source_type}-${item.skill_id}-${idx}`}
-                          className="rounded-xl border border-border bg-surface-elevated p-4 flex flex-col justify-between gap-2"
+                          className="rounded-lg border border-border bg-surface-elevated p-4 flex flex-col justify-between gap-2"
                         >
                           <div className="space-y-1">
                             <div className="flex items-center justify-between gap-2">
@@ -901,7 +889,7 @@ export function SkillIntelligenceCenter() {
                 <Card className="border-border bg-surface">
                   <CardHeader>
                     <CardTitle className="text-sm text-white flex items-center gap-2">
-                      <Upload className="h-4 w-4 text-ember-hot" />
+                      <Upload className="h-4 w-4 text-slate-400" />
                       Import into Immutable Canonical Vault
                     </CardTitle>
                     <CardDescription className="text-xs">
@@ -924,7 +912,7 @@ export function SkillIntelligenceCenter() {
                           value={importLocation}
                           onChange={(e) => setImportLocation(e.target.value)}
                           placeholder={importType === "local" ? "D:\\path\\to\\skill-folder" : "https://github.com/owner/skills-repo"}
-                          className="flex-1 rounded-lg border border-border bg-background px-3 py-2 text-xs font-mono text-white placeholder:text-slate-500"
+                          className="min-w-0 flex-1 rounded-lg border border-border bg-background px-3 py-2 text-xs font-mono text-white placeholder:text-slate-500"
                         />
                       </div>
                       <div className="flex gap-2">
@@ -933,7 +921,7 @@ export function SkillIntelligenceCenter() {
                           value={importSkillId}
                           onChange={(e) => setImportSkillId(e.target.value)}
                           placeholder="Optional skill_id override"
-                          className="flex-1 rounded-lg border border-border bg-background px-3 py-2 text-xs font-mono text-slate-200 placeholder:text-slate-500"
+                          className="min-w-0 flex-1 rounded-lg border border-border bg-background px-3 py-2 text-xs font-mono text-slate-200 placeholder:text-slate-500"
                         />
                         <Button type="submit" size="sm" disabled={busyAction !== null || !importLocation.trim()}>
                           {busyAction === "import-source" ? (
@@ -1025,7 +1013,7 @@ export function SkillIntelligenceCenter() {
                           value={recTask}
                           onChange={(e) => setRecTask(e.target.value)}
                           placeholder="Describe current engineering task…"
-                          className="flex-1 rounded-lg border border-border bg-background px-3 py-2 text-xs text-white placeholder:text-slate-500"
+                          className="min-w-0 flex-1 rounded-lg border border-border bg-background px-3 py-2 text-xs text-white placeholder:text-slate-500"
                         />
                         <Button type="submit" size="sm" disabled={busyAction !== null}>
                           {busyAction === "recommend" && <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />}
@@ -1137,7 +1125,7 @@ export function SkillIntelligenceCenter() {
                   {filteredSkills.map((s) => (
                     <div
                       key={s.skill_id}
-                      className="rounded-xl border border-border bg-surface hover:border-border-strong transition p-4 flex flex-col justify-between gap-3"
+                      className="rounded-lg border border-border bg-surface hover:border-border-strong transition p-4 flex flex-col justify-between gap-3"
                     >
                       <div className="space-y-1.5">
                         <div className="flex items-start justify-between gap-2">
@@ -1262,7 +1250,7 @@ export function SkillIntelligenceCenter() {
                       size="sm"
                       onClick={() => handleSync(false)}
                       disabled={busyAction !== null}
-                      className="bg-ember hover:bg-ember-hot text-white"
+                      className="bg-ember hover:bg-ember-hot text-on-ember"
                     >
                       Apply Sync ({syncDryPlans.length})
                     </Button>
@@ -1559,7 +1547,7 @@ export function SkillIntelligenceCenter() {
                 <p className="text-xs text-slate-400">
                   Update checks compare installed SHA-256 digests against latest canonical/source packages. Updates are never applied silently.
                 </p>
-                <Button size="sm" onClick={handleCheckUpdates} disabled={busyAction !== null} className="bg-ember hover:bg-ember-hot text-white">
+                <Button size="sm" onClick={handleCheckUpdates} disabled={busyAction !== null} className="bg-ember hover:bg-ember-hot text-on-ember">
                   {busyAction === "check-updates" && <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />}
                   Check Updates Now
                 </Button>
@@ -1653,7 +1641,7 @@ export function SkillIntelligenceCenter() {
               <Card className="border-border bg-surface">
                 <CardHeader>
                   <CardTitle className="text-sm text-white flex items-center gap-2">
-                    <FlaskConical className="h-4 w-4 text-ember-hot" />
+                    <FlaskConical className="h-4 w-4 text-slate-400" />
                     Run Repeatable Isolated A/B Benchmark
                   </CardTitle>
                   <CardDescription className="text-xs">
@@ -1746,7 +1734,7 @@ export function SkillIntelligenceCenter() {
                     <Button
                       type="submit"
                       disabled={busyAction !== null || !evalSkillId}
-                      className="bg-ember hover:bg-ember-hot text-white"
+                      className="bg-ember hover:bg-ember-hot text-on-ember"
                     >
                       {busyAction === "run-eval" && <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />}
                       Run Benchmark
@@ -1783,7 +1771,7 @@ export function SkillIntelligenceCenter() {
                           type="button"
                           onClick={() => setSelectedEvalId(ev.evaluation_id)}
                           className={cn(
-                            "w-full text-left rounded-xl border p-3.5 transition cursor-pointer",
+                            "w-full text-left rounded-lg border p-3.5 transition cursor-pointer",
                             active
                               ? "border-ember/45 bg-ember/10"
                               : "border-border bg-surface hover:border-border-strong"
@@ -1918,7 +1906,7 @@ export function SkillIntelligenceCenter() {
                                 className="rounded-lg border border-border/70 bg-surface-elevated px-3 py-2 text-xs flex items-center justify-between gap-3"
                               >
                                 <div className="min-w-0">
-                                  <span className="font-mono text-ember-hot mr-2">[{c.variant}]</span>
+                                  <span className="font-mono text-slate-400 mr-2">[{c.variant}]</span>
                                   <span className="text-slate-200">{c.task_prompt}</span>
                                 </div>
                                 <span

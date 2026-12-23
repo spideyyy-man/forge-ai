@@ -24,6 +24,7 @@ import {
 } from "@/lib/project-defaults";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { primaryLink } from "@/components/layout/page-header";
 import {
   ArrowLeft,
   ArrowRight,
@@ -76,6 +77,7 @@ export default function ProjectDetailsClient() {
 
   const [history, setHistory] = useState<ProjectHistoryResponse | null>(null);
   const [loadingHistory, setLoadingHistory] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
 
   const [isFullStack, setIsFullStack] = useState(false);
   const [fullstack, setFullstack] = useState<FullStackConfig>(createDefaultFullStackConfig());
@@ -96,6 +98,7 @@ export default function ProjectDetailsClient() {
   const [skillImporting, setSkillImporting] = useState(false);
   const [replaceImportedSkill, setReplaceImportedSkill] = useState(false);
   const [loadingSkills, setLoadingSkills] = useState(false);
+  const [skillsLoadFailed, setSkillsLoadFailed] = useState(false);
   const [savingSkills, setSavingSkills] = useState(false);
   const [skillsSaved, setSkillsSaved] = useState(false);
   const [skillsError, setSkillsError] = useState<string | null>(null);
@@ -132,7 +135,9 @@ export default function ProjectDetailsClient() {
       setSkills(catalog.skills || []);
       setEnabledSkillIds(catalog.enabled_skill_ids || []);
       setGlobalSkillIds(catalog.global_enabled_skill_ids || []);
+      setSkillsLoadFailed(false);
     } catch (err: unknown) {
+      setSkillsLoadFailed(true);
       setSkillsError(err instanceof Error ? err.message : "Could not load the skill catalogue.");
     } finally {
       setLoadingSkills(false);
@@ -145,8 +150,10 @@ export default function ProjectDetailsClient() {
     try {
       const h = await api.getProjectHistory(projectId);
       setHistory(h);
-    } catch {
+      setHistoryError(null);
+    } catch (err: unknown) {
       setHistory(null);
+      setHistoryError(err instanceof Error ? err.message : "Could not load version history.");
     } finally {
       setLoadingHistory(false);
     }
@@ -342,7 +349,7 @@ export default function ProjectDetailsClient() {
       || a.name.localeCompare(b.name));
 
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-6 animate-in pb-8">
+    <div className="mx-auto w-full max-w-5xl space-y-6 pb-8">
       <div className="space-y-3 border-b border-border pb-4">
         <Link href="/projects" className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-white">
           <ArrowLeft className="h-3.5 w-3.5" /> Back to Projects
@@ -351,7 +358,7 @@ export default function ProjectDetailsClient() {
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="font-display text-2xl font-semibold text-white tracking-tight">{project.name}</h1>
+              <h1 className="break-words text-2xl font-semibold text-white">{project.name}</h1>
               <Badge variant={mapBadgeVariant(indexingState)} className="text-xs capitalize">
                 {indexingState}
               </Badge>
@@ -370,11 +377,9 @@ export default function ProjectDetailsClient() {
                 Set as active project
               </Button>
             )}
-            <Link href="/agent-studio">
-              <Button type="button" size="sm" variant="primary" onClick={() => void selectProject(project)}>
-                Open in Agent Studio
-                <ArrowRight className="h-3.5 w-3.5" />
-              </Button>
+            <Link href="/agent-studio" className={primaryLink} onClick={() => void selectProject(project)}>
+              Open in Agent Studio
+              <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </div>
         </div>
@@ -388,7 +393,7 @@ export default function ProjectDetailsClient() {
       )}
 
       {/* Repository map */}
-      <section className="rounded-2xl border border-border bg-surface/80 p-5 space-y-4">
+      <section className="rounded-lg border border-border bg-surface/80 p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-white">Repository map</h2>
@@ -411,18 +416,18 @@ export default function ProjectDetailsClient() {
         {!repoMap ? (
           <div className="rounded-xl border border-border bg-background/50 p-5 text-center space-y-2">
             <p className="text-sm text-slate-300">No repository map scanned yet.</p>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-muted-foreground">
               Run a scan with your connected local agent to discover folders, entry points, and tests.
             </p>
           </div>
         ) : (
           <div className="grid gap-4 md:grid-cols-2">
             <div className="rounded-xl border border-border bg-background/50 p-4 space-y-2">
-              <p className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+              <p className="text-xs font-semibold text-slate-400 flex items-center gap-1.5">
                 <FolderOpen className="h-3.5 w-3.5 text-ember-hot" /> Top-level folders ({repoMap.folders.length})
               </p>
               {repoMap.folders.length === 0 ? (
-                <p className="text-xs text-slate-500">No subfolders found at project root.</p>
+                <p className="text-xs text-muted-foreground">No subfolders found at project root.</p>
               ) : (
                 <div className="flex flex-wrap gap-1.5">
                   {repoMap.folders.map((f) => (
@@ -435,21 +440,21 @@ export default function ProjectDetailsClient() {
             </div>
 
             <div className="rounded-xl border border-border bg-background/50 p-4 space-y-2">
-              <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+              <p className="text-xs font-semibold text-slate-400">
                 Languages &amp; frameworks ({repoMap.total_source_files} source files)
               </p>
               <div className="flex flex-wrap gap-1.5">
                 {repoMap.languages.length === 0 && repoMap.frameworks.length === 0 ? (
-                  <p className="text-xs text-slate-500">No source files or framework manifests detected yet.</p>
+                  <p className="text-xs text-muted-foreground">No source files or framework manifests detected yet.</p>
                 ) : (
                   <>
                     {repoMap.languages.map((l) => (
-                      <Badge key={l.language} variant="default" className="text-[11px]">
+                      <Badge key={l.language} variant="default" className="text-xs">
                         {l.language} · {l.file_count}
                       </Badge>
                     ))}
                     {repoMap.frameworks.map((fw) => (
-                      <Badge key={fw} variant="ember" className="text-[11px]">
+                      <Badge key={fw} variant="ember" className="text-xs">
                         {fw}
                       </Badge>
                     ))}
@@ -459,11 +464,11 @@ export default function ProjectDetailsClient() {
             </div>
 
             <div className="rounded-xl border border-border bg-background/50 p-4 space-y-2">
-              <p className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+              <p className="text-xs font-semibold text-slate-400 flex items-center gap-1.5">
                 <FileCode2 className="h-3.5 w-3.5 text-iris-bright" /> Entry points
               </p>
               {repoMap.entry_points.length === 0 ? (
-                <p className="text-xs text-slate-500">No standard entry files detected.</p>
+                <p className="text-xs text-muted-foreground">No standard entry files detected.</p>
               ) : (
                 <ul className="space-y-1 text-xs font-mono text-slate-300">
                   {repoMap.entry_points.map((ep) => (
@@ -474,11 +479,11 @@ export default function ProjectDetailsClient() {
             </div>
 
             <div className="rounded-xl border border-border bg-background/50 p-4 space-y-2">
-              <p className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+              <p className="text-xs font-semibold text-slate-400 flex items-center gap-1.5">
                 <FlaskConical className="h-3.5 w-3.5 text-emerald-400" /> Test locations
               </p>
               {repoMap.test_locations.length === 0 ? (
-                <p className="text-xs text-slate-500">No test directories or test files detected yet.</p>
+                <p className="text-xs text-muted-foreground">No test directories or test files detected yet.</p>
               ) : (
                 <ul className="space-y-1 text-xs font-mono text-slate-300 max-h-36 overflow-y-auto">
                   {repoMap.test_locations.map((t) => (
@@ -492,7 +497,7 @@ export default function ProjectDetailsClient() {
       </section>
 
       {/* Version history */}
-      <section className="rounded-2xl border border-border bg-surface/80 p-5 space-y-4">
+      <section className="rounded-lg border border-border bg-surface/80 p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-semibold text-white">Version history</h2>
@@ -510,6 +515,8 @@ export default function ProjectDetailsClient() {
           <div className="py-6 flex items-center gap-2 text-xs text-slate-400">
             <Loader2 className="h-4 w-4 animate-spin" /> Reading Git history and Forge checkpoints…
           </div>
+        ) : historyError ? (
+          <p role="alert" className="text-xs text-rose-300">{historyError} Use Refresh to try again.</p>
         ) : !history || !history.connected ? (
           <p className="text-xs text-slate-400">
             {history?.error || "Connect your local device to view Git commits and Forge checkpoints."}
@@ -521,18 +528,18 @@ export default function ProjectDetailsClient() {
         ) : (
           <div className="grid gap-4 md:grid-cols-2">
             <div className="rounded-xl border border-border bg-background/50 p-4 space-y-2.5">
-              <p className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+              <p className="text-xs font-semibold text-slate-400 flex items-center gap-1.5">
                 <GitCommitHorizontal className="h-4 w-4 text-iris-bright" /> Git commits ({history.git_commits.length})
               </p>
               {history.git_commits.length === 0 ? (
-                <p className="text-xs text-slate-500">No Git commits yet.</p>
+                <p className="text-xs text-muted-foreground">No Git commits yet.</p>
               ) : (
                 <ul className="space-y-2 max-h-56 overflow-y-auto">
                   {history.git_commits.map((c) => (
                     <li key={c.hash} className="rounded-lg border border-border/60 bg-surface/60 px-3 py-2 text-xs">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-mono text-iris-bright">{c.hash}</span>
-                        <Badge variant="outline" className="text-[10px]">Git commit</Badge>
+                        <Badge variant="outline" className="text-xs">Git commit</Badge>
                       </div>
                       <p className="text-slate-200 mt-1 break-words">{c.message}</p>
                     </li>
@@ -542,11 +549,11 @@ export default function ProjectDetailsClient() {
             </div>
 
             <div className="rounded-xl border border-border bg-background/50 p-4 space-y-2.5">
-              <p className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+              <p className="text-xs font-semibold text-slate-400 flex items-center gap-1.5">
                 <ShieldCheck className="h-4 w-4 text-ember-hot" /> Forge checkpoints ({history.forge_checkpoints.length})
               </p>
               {history.forge_checkpoints.length === 0 ? (
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-muted-foreground">
                   No Forge checkpoints created yet. Create checkpoints from the Git panel inside Agent Studio.
                 </p>
               ) : (
@@ -555,7 +562,7 @@ export default function ProjectDetailsClient() {
                     <li key={cp.checkpoint_id} className="rounded-lg border border-ember/25 bg-ember/[0.04] px-3 py-2 text-xs">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-mono text-ember-hot">{cp.hash || cp.checkpoint_id}</span>
-                        <Badge variant="ember" className="text-[10px]">Forge checkpoint</Badge>
+                        <Badge variant="ember" className="text-xs">Forge checkpoint</Badge>
                       </div>
                       <p className="text-slate-200 mt-1 break-words">{cp.message}</p>
                     </li>
@@ -568,7 +575,7 @@ export default function ProjectDetailsClient() {
       </section>
 
       {/* Full Stack Workstreams */}
-      <section className="rounded-2xl border border-border bg-surface/80 p-5 space-y-4">
+      <section className="rounded-lg border border-border bg-surface/80 p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-white flex items-center gap-2">
@@ -601,7 +608,7 @@ export default function ProjectDetailsClient() {
                 <div key={role} className="rounded-xl border border-border bg-background/50 p-4 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-sm font-semibold text-white capitalize">{role} workstream</h3>
-                    <Badge variant="outline" className="text-[10px] capitalize">
+                    <Badge variant="outline" className="text-xs capitalize">
                       {ws.status || "configured"}
                     </Badge>
                   </div>
@@ -613,9 +620,9 @@ export default function ProjectDetailsClient() {
                         type="text"
                         value={ws.relative_path}
                         onChange={(e) => updateWorkstream(role, "relative_path", e.target.value)}
-                        className="w-full rounded-lg border border-border bg-black/35 px-2.5 py-1.5 text-xs font-mono text-slate-100 focus:outline-none focus:border-ember/60"
+                        className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-mono text-slate-100 focus:outline-none focus:border-ember/60"
                       />
-                      <span className="block text-[11px] font-mono text-slate-500 break-all">
+                      <span className="block text-xs font-mono text-muted-foreground break-all">
                         Resolved: {resolved}
                       </span>
                     </label>
@@ -628,7 +635,7 @@ export default function ProjectDetailsClient() {
                           value={ws.install_command}
                           onChange={(e) => updateWorkstream(role, "install_command", e.target.value)}
                           placeholder="e.g. npm install"
-                          className="w-full rounded-lg border border-border bg-black/35 px-2.5 py-1.5 text-xs font-mono text-slate-100 focus:outline-none focus:border-ember/60"
+                          className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-mono text-slate-100 focus:outline-none focus:border-ember/60"
                         />
                       </label>
                       <label className="block space-y-1">
@@ -638,7 +645,7 @@ export default function ProjectDetailsClient() {
                           value={ws.dev_command}
                           onChange={(e) => updateWorkstream(role, "dev_command", e.target.value)}
                           placeholder="e.g. npm run dev"
-                          className="w-full rounded-lg border border-border bg-black/35 px-2.5 py-1.5 text-xs font-mono text-slate-100 focus:outline-none focus:border-ember/60"
+                          className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-mono text-slate-100 focus:outline-none focus:border-ember/60"
                         />
                       </label>
                       <label className="block space-y-1">
@@ -648,7 +655,7 @@ export default function ProjectDetailsClient() {
                           value={ws.build_command}
                           onChange={(e) => updateWorkstream(role, "build_command", e.target.value)}
                           placeholder="e.g. npm run build"
-                          className="w-full rounded-lg border border-border bg-black/35 px-2.5 py-1.5 text-xs font-mono text-slate-100 focus:outline-none focus:border-ember/60"
+                          className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-mono text-slate-100 focus:outline-none focus:border-ember/60"
                         />
                       </label>
                       <label className="block space-y-1">
@@ -658,7 +665,7 @@ export default function ProjectDetailsClient() {
                           value={ws.test_command}
                           onChange={(e) => updateWorkstream(role, "test_command", e.target.value)}
                           placeholder="e.g. pytest"
-                          className="w-full rounded-lg border border-border bg-black/35 px-2.5 py-1.5 text-xs font-mono text-slate-100 focus:outline-none focus:border-ember/60"
+                          className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-mono text-slate-100 focus:outline-none focus:border-ember/60"
                         />
                       </label>
                     </div>
@@ -669,7 +676,7 @@ export default function ProjectDetailsClient() {
                         rows={3}
                         value={ws.role_instructions}
                         onChange={(e) => updateWorkstream(role, "role_instructions", e.target.value)}
-                        className="w-full rounded-lg border border-border bg-black/35 px-2.5 py-2 text-xs text-slate-100 focus:outline-none focus:border-ember/60"
+                        className="w-full rounded-lg border border-border bg-background px-2.5 py-2 text-xs text-slate-100 focus:outline-none focus:border-ember/60"
                       />
                     </label>
                   </div>
@@ -679,8 +686,8 @@ export default function ProjectDetailsClient() {
           </div>
         )}
 
-        <div className="flex items-center justify-between gap-3 pt-1">
-          <span className="text-xs text-slate-500">
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <span className="text-xs text-muted-foreground">
             Role instructions are project data and never override Forge&apos;s security, filesystem-scope, or approval safeguards.
           </span>
           <div className="flex items-center gap-2 shrink-0">
@@ -698,7 +705,7 @@ export default function ProjectDetailsClient() {
       </section>
 
       {/* Project skill runtime */}
-      <section className="rounded-2xl border border-border bg-surface/80 p-5 space-y-4">
+      <section className="rounded-lg border border-border bg-surface/80 p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-2.5">
             <Sparkles className="h-4 w-4 text-ember-hot mt-0.5" />
@@ -714,8 +721,8 @@ export default function ProjectDetailsClient() {
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-1">
-            <p className="text-[11px] text-slate-500">Import a reviewed ZIP containing SKILL.md and optional references/*.md. Executable files are rejected.</p>
-            <label className="inline-flex items-center gap-1.5 text-[10px] text-slate-400">
+            <p className="text-xs text-muted-foreground">Import a reviewed ZIP containing SKILL.md and optional references/*.md. Executable files are rejected.</p>
+            <label className="inline-flex items-center gap-1.5 text-xs text-slate-400">
               <input type="checkbox" checked={replaceImportedSkill} onChange={(e) => setReplaceImportedSkill(e.target.checked)} className="accent-orange-500" /> Replace existing package with same skill ID
             </label>
           </div>
@@ -731,27 +738,29 @@ export default function ProjectDetailsClient() {
           onChange={(e) => setSkillSearch(e.target.value)}
           placeholder="Search the installed skill library…"
           aria-label="Search installed skills"
-          className="w-full rounded-lg border border-border bg-background/70 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-ember/60"
+          className="w-full rounded-lg border border-border bg-background/70 px-3 py-2 text-xs text-slate-100 placeholder:text-muted-foreground focus:outline-none focus:border-ember/60"
         />
 
+        {skillsError && !loadingSkills && (
+          <div role="alert" className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
+            {skillsError}
+            <button type="button" onClick={() => void loadSkills()} className="ml-2 underline">Reload skills</button>
+          </div>
+        )}
         {loadingSkills ? (
           <div className="flex items-center gap-2 py-4 text-xs text-slate-400">
             <Loader2 className="h-3.5 w-3.5 animate-spin" /> Discovering installed skills…
           </div>
-        ) : skillsError ? (
-          <div role="alert" className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
-            {skillsError}
-            <button type="button" onClick={() => void loadSkills()} className="ml-2 underline">Retry</button>
-          </div>
-        ) : visibleSkills.length === 0 ? (
-          <p className="py-4 text-xs text-slate-500">
+        ) : skillsLoadFailed ? null : visibleSkills.length === 0 ? (
+          <p className="py-4 text-xs text-muted-foreground">
             {skills.length === 0 ? "No valid SKILL.md packages were discovered in the configured skill roots." : "No skills match this search."}
           </p>
         ) : (
           <div className="max-h-[420px] space-y-2 overflow-y-auto pr-1">
             {visibleSkills.map((skill) => (
-              <label key={skill.skill_id} className="flex items-start gap-3 rounded-xl border border-border bg-background/40 p-3 cursor-pointer hover:bg-background/70">
+              <div key={skill.skill_id} className="flex items-start gap-3 rounded-xl border border-border bg-background/40 p-3 hover:bg-background/70">
                 <input
+                  aria-label={`Enable ${skill.name} for this project`}
                   type="checkbox"
                   checked={enabledSkillIds.includes(skill.skill_id)}
                   onChange={(e) => toggleSkill(skill.skill_id, e.target.checked)}
@@ -760,41 +769,41 @@ export default function ProjectDetailsClient() {
                 <span className="min-w-0 flex-1 space-y-1">
                   <span className="flex flex-wrap items-center gap-2">
                     <span className="text-xs font-semibold text-slate-100">{skill.name}</span>
-                    <span className="text-[10px] text-slate-500 font-mono">{skill.skill_id}</span>
-                    {skill.version && <Badge variant="outline" className="text-[9px]">v{skill.version}</Badge>}
+                    <span className="text-xs text-muted-foreground font-mono">{skill.skill_id}</span>
+                    {skill.version && <Badge variant="outline" className="text-xs">v{skill.version}</Badge>}
                   </span>
-                  <span className="block text-[11px] leading-relaxed text-slate-400">{skill.description}</span>
-                  <span className="block text-[10px] text-slate-500">
+                  <span className="block text-xs leading-relaxed text-slate-400">{skill.description}</span>
+                  <span className="block text-xs text-muted-foreground">
                     Source: {skill.source} · {skill.license || "License unspecified"} · {skill.trust_status}
                   </span>
                   <span className="flex flex-wrap items-center gap-3 pt-1">
-                    <label className="inline-flex items-center gap-1.5 text-[10px] text-slate-400">
+                    <label className="inline-flex items-center gap-1.5 text-xs text-slate-400">
                       <input type="checkbox" checked={globalSkillIds.includes(skill.skill_id)} onChange={(e) => void toggleGlobalSkill(skill.skill_id, e.target.checked)} className="accent-orange-500" /> Enable globally
                     </label>
                     {skill.trust_status === "reviewed" ? (
-                      <button type="button" onClick={() => void handleReviewSkill(skill.skill_id, "unreviewed")} className="text-[10px] text-amber-300 hover:underline">Revoke review</button>
+                      <button type="button" onClick={() => void handleReviewSkill(skill.skill_id, "unreviewed")} className="text-xs text-amber-300 hover:underline">Revoke review</button>
                     ) : skill.trust_status === "rejected" ? (
-                      <button type="button" onClick={() => void handleReviewSkill(skill.skill_id, "unreviewed")} className="text-[10px] text-amber-300 hover:underline">Clear rejection</button>
+                      <button type="button" onClick={() => void handleReviewSkill(skill.skill_id, "unreviewed")} className="text-xs text-amber-300 hover:underline">Clear rejection</button>
                     ) : (
                       <>
-                        <button type="button" onClick={() => void handleReviewSkill(skill.skill_id, "reviewed")} className="text-[10px] text-emerald-300 hover:underline">Mark reviewed</button>
-                        <button type="button" onClick={() => void handleReviewSkill(skill.skill_id, "rejected")} className="text-[10px] text-rose-300 hover:underline">Reject skill</button>
+                        <button type="button" onClick={() => void handleReviewSkill(skill.skill_id, "reviewed")} className="text-xs text-emerald-300 hover:underline">Mark reviewed</button>
+                        <button type="button" onClick={() => void handleReviewSkill(skill.skill_id, "rejected")} className="text-xs text-rose-300 hover:underline">Reject skill</button>
                       </>
                     )}
                   </span>
                 </span>
-              </label>
+              </div>
             ))}
           </div>
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
-          <p className="max-w-2xl text-[11px] text-slate-500">
+          <p className="max-w-2xl text-xs text-muted-foreground">
             Skills are untrusted reference guidance. They cannot bypass Forge approvals or security rules; skill scripts are never auto-executed.
           </p>
           <div className="flex items-center gap-2 shrink-0">
             {skillsSaved && <span className="inline-flex items-center gap-1 text-xs text-emerald-400"><CheckCircle2 className="h-3.5 w-3.5" /> Saved</span>}
-            <Button type="button" size="sm" variant="primary" disabled={savingSkills || loadingSkills} onClick={() => void handleSaveSkills()}>
+            <Button type="button" size="sm" variant="primary" disabled={savingSkills || loadingSkills || skillsLoadFailed} onClick={() => void handleSaveSkills()}>
               {savingSkills ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
               Save skills
             </Button>
@@ -803,10 +812,11 @@ export default function ProjectDetailsClient() {
       </section>
 
       {/* Expandable Project Instructions & Shared Memory */}
-      <section className="rounded-2xl border border-border bg-surface/80 overflow-hidden">
+      <section className="rounded-lg border border-border bg-surface/80 overflow-hidden">
         <button
           type="button"
           onClick={() => setMemoryOpen((v) => !v)}
+          aria-controls="project-memory"
           aria-expanded={memoryOpen}
           className="w-full flex items-center justify-between gap-3 px-5 py-4 text-left hover:bg-surface-elevated/50 transition cursor-pointer"
         >
@@ -823,7 +833,7 @@ export default function ProjectDetailsClient() {
         </button>
 
         {memoryOpen && (
-          <div className="border-t border-border px-5 py-5 space-y-4">
+          <div id="project-memory" className="border-t border-border px-5 py-5 space-y-4">
             <label className="block space-y-1.5">
               <span className="text-xs font-medium text-slate-300">Project instructions (optional)</span>
               <textarea
@@ -834,7 +844,7 @@ export default function ProjectDetailsClient() {
                   setMemorySaved(false);
                 }}
                 placeholder="Notes or coding guidance for Forge when working in this project…"
-                className="w-full rounded-lg border border-border bg-background/70 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-ember/60"
+                className="w-full rounded-lg border border-border bg-background/70 px-3 py-2 text-sm text-slate-100 placeholder:text-muted-foreground focus:outline-none focus:border-ember/60"
               />
             </label>
 
@@ -858,7 +868,7 @@ export default function ProjectDetailsClient() {
                       setMemorySaved(false);
                     }}
                     placeholder={placeholder}
-                    className="w-full rounded-lg border border-border bg-background/70 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-ember/60"
+                    className="w-full rounded-lg border border-border bg-background/70 px-3 py-2 text-xs text-slate-100 placeholder:text-muted-foreground focus:outline-none focus:border-ember/60"
                   />
                 </label>
               ))}
