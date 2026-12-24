@@ -346,8 +346,9 @@ async def coding_node(state: AgentExecutionState) -> Dict[str, Any]:
 
     async def request_approval(proposal):
         if proposal.get("kind") == "command":  # show where it will actually run
-            proposal = {**proposal, "cwd": resolve_workspace_tool_arguments(
-                "execute_command", {"cwd": proposal.get("cwd")}, workspace_path)["cwd"]}
+            # Update in place: the loop reads the user's note back from this same dict.
+            proposal["cwd"] = resolve_workspace_tool_arguments(
+                "execute_command", {"cwd": proposal.get("cwd")}, workspace_path)["cwd"]
         return await connection_manager.request_user_approval(user_id, conv_id, proposal)
 
     async def emit(event):

@@ -60,9 +60,10 @@ async def drive(client, token, user_id, conversation_id, content, approve=lambda
                 if decision is None:  # press Stop instead of answering
                     await socket.send(json.dumps({"type": "cancel", "conversation_id": conversation_id}))
                 else:
+                    note = decision if isinstance(decision, str) else None
                     await socket.send(json.dumps({
                         "type": "approval_decision", "approval_id": event["approval_id"],
-                        "conversation_id": conversation_id, "approved": decision}))
+                        "conversation_id": conversation_id, "approved": decision is True, "note": note}))
             if event.get("event_type") in ("completion", "error"):
                 return events
 
@@ -197,6 +198,14 @@ def main() -> int:
                                    "Create hello.py that prints 1 to 10.",
                                    approve=lambda p: False, agent_mode="review"))
         checks["a rejected change is never written"] = not hello.exists() and events[-1]["event_type"] == "completion"
+
+        answers = iter(["call it greet.py"])
+        asyncio.run(drive(client, token, user_id, git_conversation("redirect"),
+                          "Create hello.py that prints 1 to 10.",
+                          approve=lambda p: next(answers, True), agent_mode="autonomous"))
+        checks["a rejection note changes what the agent does"] = (
+            (workspace / "greet.py").exists() and not hello.exists())
+        (workspace / "greet.py").unlink(missing_ok=True)
 
         stopped = git_conversation("stop")
         events = asyncio.run(drive(client, token, user_id, stopped, "Create hello.py that prints 1 to 10.",

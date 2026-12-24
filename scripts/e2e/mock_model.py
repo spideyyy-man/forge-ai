@@ -41,6 +41,10 @@ def reply(body):
         ("apply_edit", {"path": "hello.py", "content": HELLO}),
         ("execute_command", {"command": "python hello.py"}),
     ]
+    if done == 2 and "call it greet.py" in str(messages[-1].get("content", "")):
+        return call("apply_edit", {"path": "greet.py", "content": HELLO}, "renamed")
+    if any("call it greet.py" in str(m.get("content", "")) for m in messages):
+        return text("Used the name you asked for.")
     if done < len(steps):
         return call(*steps[done], done)
     return text("Created hello.py and ran it; it printed 1 to 10.")

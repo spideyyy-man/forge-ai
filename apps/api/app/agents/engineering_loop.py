@@ -549,6 +549,7 @@ async def run_engineering_loop(
                     for tc_id, _, tc_args, prev in previews:
                         batch_edit_decisions[tc_id] = {
                             "approved": approved_all,
+                            "note": batch_proposal.get("user_note"),
                             "preview_meta": {
                                 "expected_sha256": prev.get("original_sha256"),
                                 "expected_exists": prev.get("expected_exists"),
@@ -595,9 +596,9 @@ async def run_engineering_loop(
                 if mode == "auto":
                     result = await exec_tool(name, args)
                 else:
-                    approved = await request_approval({"kind": "read", "tool": name, "args": args})
-                    result = (await exec_tool(name, args) if approved
-                              else {"success": False, "rejected": True, "error": "User declined the read."})
+                    proposal = {"kind": "read", "tool": name, "args": args}
+                    result = (await exec_tool(name, args) if await request_approval(proposal)
+                              else _rejected("User declined the read.", proposal.get("user_note")))
             elif name in WRITE_TOOLS:
                 if read_only_mode:
                     result = {
@@ -718,7 +719,7 @@ async def _handle_write_tool(
                 if prev.get("unchanged"):
                     return {"success": True, "skipped": True, "reason": "No change (new content identical)."}
             elif not batch_decision.get("approved"):
-                return {"success": False, "rejected": True, "error": "User rejected the batch edit."}
+                return _rejected("User rejected the batch edit.", batch_decision.get("note"))
         else:
             # Dry-run first (no write) to compute the diff — shown for approval, or emitted
             # for visibility when auto-applied.
@@ -740,7 +741,7 @@ async def _handle_write_tool(
             if auto:
                 await emit({"type": "agent_event", "event_type": "auto_applied", **proposal})
             elif not await request_approval(proposal):
-                return {"success": False, "rejected": True, "error": "User rejected the edit."}
+                return _rejected("User rejected the edit.", proposal.get("user_note"))
 
         if before_write is not None:
             checkpoint_id = await before_write()
@@ -784,7 +785,7 @@ async def _handle_write_tool(
         if auto:
             await emit({"type": "agent_event", "event_type": "auto_applied", **proposal})
         elif not await request_approval(proposal):
-            return {"success": False, "rejected": True, "error": "User rejected the command."}
+            return _rejected("User rejected the command.", proposal.get("user_note"))
         result = await exec_tool("execute_command", args)
         executed_commands.append({
             "command": args.get("command"),
@@ -798,10 +799,17 @@ async def _handle_write_tool(
         if auto:
             await emit({"type": "agent_event", "event_type": "auto_applied", **proposal})
         elif not await request_approval(proposal):
-            return {"success": False, "rejected": True, "error": "User rejected the commit."}
+            return _rejected("User rejected the commit.", proposal.get("user_note"))
         return await exec_tool("git_commit", args)
 
     return {"success": False, "error": f"Unhandled write tool: {name}"}
+
+
+def _rejected(error: str, note: Optional[str] = None) -> Dict[str, Any]:
+    """A declined action, with the user's reason when they gave one."""
+    if note:
+        error += f" The user says: {note} Follow that instead of repeating the same action."
+    return {"success": False, "rejected": True, "error": error}
 
 
 def _summarize_for_model(name: str, result: Dict[str, Any]) -> Dict[str, Any]:

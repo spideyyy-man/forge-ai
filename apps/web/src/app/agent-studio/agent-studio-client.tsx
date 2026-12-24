@@ -241,8 +241,9 @@ function ApprovalCard({
   onDecide,
 }: {
   approval: StudioApproval;
-  onDecide: (approved: boolean) => void;
+  onDecide: (approved: boolean, note?: string) => void;
 }) {
+  const [note, setNote] = useState("");
   const [selectedBatchIdx, setSelectedBatchIdx] = useState(0);
   const p = approval.proposal;
   const batchEdits = p.kind === "batch_edit" && Array.isArray(p.edits) ? p.edits : [];
@@ -339,8 +340,21 @@ function ApprovalCard({
         )}
       </div>
 
+      <label className="block px-4 pb-3 text-xs text-slate-400">
+        If you reject, say what to do instead (optional)
+        <input
+          value={note}
+          onChange={(event) => setNote(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && note.trim()) onDecide(false, note.trim());
+          }}
+          maxLength={1000}
+          className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60"
+        />
+      </label>
+
       <div className="flex flex-col-reverse gap-2 border-t border-border-strong p-4 sm:flex-row sm:justify-end">
-        <Button type="button" variant="outline" size="lg" className="text-sm sm:min-w-32" onClick={() => onDecide(false)}>
+        <Button type="button" variant="outline" size="lg" className="text-sm sm:min-w-32" onClick={() => onDecide(false, note.trim() || undefined)}>
           <X className="h-4 w-4" aria-hidden="true" />
           {p.kind === "batch_edit" ? "Reject all" : "Reject"}
         </Button>
@@ -935,12 +949,13 @@ export default function AgentStudioPage() {
     }
   };
 
-  const decideApproval = (tabId: string, conversationId: string | null, approvalId: string, approved: boolean) => {
+  const decideApproval = (tabId: string, conversationId: string | null, approvalId: string, approved: boolean, note?: string) => {
     wsClient.send({
       type: "approval_decision",
       approval_id: approvalId,
       conversation_id: conversationId || undefined,
       approved,
+      note,
     });
     setTabsState((prev) =>
       updateTab(prev, tabId, (tab) => ({
@@ -2073,12 +2088,14 @@ export default function AgentStudioPage() {
               {activeTab.approval && (
                 <ApprovalCard
                   approval={activeTab.approval}
-                  onDecide={(ok) =>
+                  key={activeTab.approval.approval_id}
+                  onDecide={(ok, note) =>
                     decideApproval(
                       activeTab.tabId,
                       activeTab.conversationId,
                       activeTab.approval!.approval_id,
-                      ok
+                      ok,
+                      note
                     )
                   }
                 />

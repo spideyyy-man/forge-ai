@@ -287,6 +287,7 @@ async def handle_user_message(data: dict, user_id: str):
         matched = connection_manager.resolve_approval(
             approval_id,
             approved,
+            note=data.get("note"),
             user_id=user_id,
             conversation_id=str(conversation_id) if conversation_id else None,
         )

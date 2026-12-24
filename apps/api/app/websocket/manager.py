@@ -389,6 +389,7 @@ class ConnectionManager:
         approval_id: str,
         approved: bool,
         *,
+        note: Optional[str] = None,
         user_id: Optional[str] = None,
         conversation_id: Optional[str] = None,
     ) -> bool:
@@ -416,6 +417,9 @@ class ConnectionManager:
         # decisions one-shot: replayed frames (including concurrent duplicates) fail.
         if future is None or future.done():
             return False
+        # The loop holds the same proposal dict, so a reason for "no" travels with it.
+        if not approved and isinstance(note, str) and note.strip():
+            info["proposal"]["user_note"] = note.strip()[:1000]
         future.set_result(bool(approved))
         self.pending_approvals.pop(approval_id, None)
         return True
