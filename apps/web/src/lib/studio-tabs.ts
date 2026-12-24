@@ -297,7 +297,7 @@ export function createConversationTab(
 /** Open what another page asked for. A draft is only filled in; the user still sends it. */
 export function applyStudioIntent(
   state: StudioTabsState,
-  intent: { conversationId?: string; draft?: string },
+  intent: { conversationId?: string; draft?: string; agentMode?: StudioAgentMode },
   conversations: Conversation[],
   projects: Project[] = [],
   defaults: DraftTabDefaults = {}
@@ -312,7 +312,12 @@ export function applyStudioIntent(
     ? { state, tab: active }
     : openNewDraftTab(state, defaults);
   if (!opened.tab) return opened.state;
-  return updateTab(opened.state, opened.tab.tabId, (tab) => ({ ...tab, draftText: intent.draft ?? "" }));
+  return updateTab(opened.state, opened.tab.tabId, (tab) => ({
+    ...tab,
+    draftText: intent.draft ?? "",
+    agentMode: intent.agentMode ?? tab.agentMode,
+    executionMode: "AGENT",
+  }));
 }
 
 export function createInitialStudioTabsState(defaults: DraftTabDefaults = {}): StudioTabsState {

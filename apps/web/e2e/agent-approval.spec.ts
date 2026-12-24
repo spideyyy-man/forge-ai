@@ -271,6 +271,12 @@ test("starts a task from home without sending it, and finds tasks with Ctrl+K", 
   await expect(page).toHaveURL(/agent-studio/);
   await expect(page.getByRole("tab", { name: conversation.title })).toHaveAttribute("aria-selected", "true");
   expect(sent).toBe(0);
+
+  await page.getByRole("link", { name: "Overview" }).first().click();
+  await page.getByRole("button", { name: "Audit my uncommitted changes" }).click();
+  await expect(page.getByLabel("Describe a coding task")).toHaveValue(/^Audit my uncommitted changes/);
+  await expect(page.getByRole("button", { name: "Plan only" })).toHaveAttribute("aria-pressed", "true");
+  expect(sent).toBe(0);
 });
 
 test("offers to build a finished plan, in review mode", async ({ page }) => {

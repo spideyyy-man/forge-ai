@@ -2,9 +2,9 @@
 
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, History } from "lucide-react";
+import { ArrowRight, History, ShieldCheck } from "lucide-react";
 import { api } from "@/lib/api";
-import { useUIStore, type StudioIntent } from "@/stores/ui-store";
+import { AUDIT_INTENT, useUIStore, type StudioIntent } from "@/stores/ui-store";
 import { Button } from "@/components/ui/button";
 import type { Conversation } from "@/types";
 
@@ -61,6 +61,15 @@ export function HomeStart({ projectName }: { projectName: string }) {
                 </button>
               </li>
             ))}
+            <li>
+              <button
+                type="button"
+                onClick={() => open(AUDIT_INTENT)}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-iris/40 bg-iris/10 px-3 py-1 text-xs text-iris-bright hover:border-iris focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60"
+              >
+                <ShieldCheck aria-hidden className="h-3 w-3" /> Audit my uncommitted changes
+              </button>
+            </li>
           </ul>
           <Button type="submit" size="sm" disabled={!text.trim()}>
             Continue in Studio <ArrowRight aria-hidden className="h-3.5 w-3.5" />

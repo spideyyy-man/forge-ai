@@ -9,6 +9,11 @@ test("a draft intent opens a filled, unsent task", () => {
   assert.equal(next.tabs.length, 1, "an untouched draft is reused");
 });
 
+test("an audit intent arrives in plan-only mode", () => {
+  const next = applyStudioIntent(createInitialStudioTabsState(), { draft: "audit", agentMode: "plan_only" }, []);
+  assert.equal(getActiveTab(next).agentMode, "plan_only");
+});
+
 test("an unknown conversation changes nothing", () => {
   const state = createInitialStudioTabsState();
   assert.equal(applyStudioIntent(state, { conversationId: "gone" }, []), state);

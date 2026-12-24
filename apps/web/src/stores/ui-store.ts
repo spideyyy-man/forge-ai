@@ -4,7 +4,15 @@ export type ToastKind = "success" | "error" | "info";
 export interface StudioIntent {
   conversationId?: string;
   draft?: string;
+  agentMode?: "autonomous" | "review" | "plan_only";
 }
+
+/** Reviews what is already changed. Plan-only, so trusted code blocks every write. */
+export const AUDIT_INTENT: StudioIntent = {
+  draft:
+    "Audit my uncommitted changes. Read the git diff and the files around it, then list real bugs, security holes and missing tests, with a short plan to fix each. Change nothing.",
+  agentMode: "plan_only",
+};
 
 export interface Toast {
   id: string;

@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Search } from "lucide-react";
-import { useUIStore, type StudioIntent } from "@/stores/ui-store";
+import { AUDIT_INTENT, useUIStore, type StudioIntent } from "@/stores/ui-store";
 import { useDeviceStore } from "@/stores/device-store";
 import { api } from "@/lib/api";
 import type { Conversation } from "@/types";
@@ -55,6 +55,7 @@ export function CommandMenu() {
     ...PAGES.map(([label, href]) => ({ label, run: () => router.push(href) })),
     { label: "Connect a device", run: () => setPairing(true) },
     { label: "New task", run: () => openStudio({ draft: "" }) },
+    { label: "Audit my uncommitted changes", run: () => openStudio(AUDIT_INTENT) },
     ...projects.map((p) => ({ label: `Project: ${p.name}`, run: () => router.push(`/projects/${p.id}`) })),
     ...tasks.map((t) => ({ label: `Task: ${t.title || "Untitled task"}`, run: () => openStudio({ conversationId: t.id }) })),
   ]
