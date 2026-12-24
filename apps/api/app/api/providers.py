@@ -1,4 +1,5 @@
 """Provider management routes."""
+import asyncio
 from datetime import datetime, timezone
 import re
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -35,8 +36,8 @@ def _sanitize_provider_error(exc: Exception, secret: str = "") -> str:
             msg = f"Provider returned HTTP {code}."
     elif isinstance(exc, httpx.ConnectError):
         msg = "Could not connect to provider endpoint. Check network connectivity or base URL."
-    elif isinstance(exc, httpx.TimeoutException):
-        msg = "Provider validation timed out after 10s."
+    elif isinstance(exc, (httpx.TimeoutException, TimeoutError)):
+        msg = "Provider validation timed out. Check the server's network and try again."
     else:
         msg = str(exc) or "Provider validation failed."
 
@@ -270,7 +271,8 @@ async def test_provider(
             from app.providers.url_security import validate_provider_url
             base_url = await validate_provider_url(base_url, ptype.upper())
 
-        async with httpx.AsyncClient(timeout=10.0, follow_redirects=False, trust_env=False) as client:
+        # httpx's timeout is per read, so a trickling response needs an overall deadline too.
+        async with asyncio.timeout(30), httpx.AsyncClient(timeout=10.0, follow_redirects=False, trust_env=False) as client:
             if "ollama" in ptype:
                 url = base_url or "http://localhost:11434"
                 resp = await client.get(f"{url}/api/tags")
@@ -303,10 +305,10 @@ async def test_provider(
                 models = data.get("data", [])
             elif "openrouter" in ptype:
                 headers = {"Authorization": f"Bearer {api_key}"}
-                resp = await client.get("https://openrouter.ai/api/v1/models", headers=headers)
+                # /models is public (a bad key passes it) and large; /key checks the key itself.
+                resp = await client.get("https://openrouter.ai/api/v1/key", headers=headers)
                 resp.raise_for_status()
-                data = resp.json()
-                models = data.get("data", [])
+                models = None
             elif "nvidia" in ptype or "nim" in ptype:
                 url = base_url or "https://integrate.api.nvidia.com/v1"
                 headers = {"Authorization": f"Bearer {api_key}"}
@@ -344,7 +346,7 @@ async def test_provider(
             provider.is_validated = True
             provider.last_validated_at = datetime.now(timezone.utc)
             await db.commit()
-            return ProviderTestResult(success=True, latency_ms=latency, models_found=len(models))
+            return ProviderTestResult(success=True, latency_ms=latency, models_found=None if models is None else len(models))
 
     except Exception as e:
         provider.is_validated = False

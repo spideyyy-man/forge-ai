@@ -209,7 +209,7 @@ export default function ModelsPage() {
     try {
       const res = await api.testProvider(account.id);
       if (res.success) {
-        setFeedback({ type: "ok", msg: `Connected — ${res.models_found ?? 0} models, ${res.latency_ms ?? "?"}ms.` });
+        setFeedback({ type: "ok", msg: `${res.models_found == null ? "Key accepted" : `Connected — ${res.models_found} models`}, ${Math.round(res.latency_ms ?? 0)}ms.` });
       } else {
         setFeedback({ type: "err", msg: res.error || "Validation failed." });
       }
