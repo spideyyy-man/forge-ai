@@ -209,6 +209,7 @@ export interface ProviderAccount {
   provider_type: string;
   display_name: string;
   has_api_key: boolean;
+  key_hint?: string | null;
   base_url?: string | null;
   is_enabled: boolean;
   is_validated: boolean;

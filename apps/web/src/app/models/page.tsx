@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { PageHeader, primaryLink, secondaryLink } from "@/components/layout/page-header";
 import { api } from "@/lib/api";
+import { detectProvider } from "@/lib/detect-provider";
 import { useDeviceStore } from "@/stores/device-store";
 import { ProviderAccount } from "@/types";
 import {
@@ -60,6 +61,8 @@ export default function ModelsPage() {
   const [configuring, setConfiguring] = useState<Catalog | null>(null);
   const [apiKey, setApiKey] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
+  const [quickKey, setQuickKey] = useState("");
+  const [replacing, setReplacing] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState<string | null>(null);
   const [toggling, setToggling] = useState<string | null>(null);
@@ -120,6 +123,7 @@ export default function ModelsPage() {
   const openConfigure = (p: Catalog) => {
     setConfiguring(p);
     setApiKey("");
+    setReplacing(null);
     if (p.local) {
       setBaseUrl(acctsFor(p.type)[0]?.base_url || "http://localhost:11434");
     } else if (p.custom) {
@@ -156,24 +160,44 @@ export default function ModelsPage() {
     setSaving(true);
     setFeedback(null);
     try {
-      await api.createProvider({
+      if (replacing) {
+        const updated = await api.updateProvider(replacing, { api_key: apiKey.trim() });
+        setApiKey("");
+        setReplacing(null);
+        await handleTest(updated);
+        return;
+      }
+      const created = await api.createProvider({
         provider_type: configuring.type,
         display_name: configuring.name,
         ...(configuring.local ? {} : { api_key: apiKey.trim() }),
         ...(configuring.custom || configuring.local ? { base_url: baseUrl.trim() || "http://localhost:11434" } : {}),
       });
       setApiKey("");
-      setFeedback({
-        type: "ok",
-        msg: configuring.local
-          ? "Ollama endpoint saved. Hit Test below to verify local models are reachable."
-          : configuring.custom
-            ? "Endpoint saved (encrypted). Hit Test below to confirm it reaches your models."
-            : `${configuring.name} key saved (encrypted). Hit Test below to validate it.`,
-      });
-      await refresh();
+      await handleTest(created);
     } catch (err: any) {
       setFeedback({ type: "err", msg: err.message || "Could not save provider." });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const quickMatch = PROVIDERS.find((p) => p.type === detectProvider(quickKey));
+
+  const handleQuickAdd = async () => {
+    if (!quickMatch) return;
+    setSaving(true);
+    setFeedback(null);
+    try {
+      const created = await api.createProvider({
+        provider_type: quickMatch.type,
+        display_name: quickMatch.name,
+        api_key: quickKey.trim(),
+      });
+      setQuickKey("");
+      await handleTest(created);
+    } catch (err: any) {
+      setFeedback({ type: "err", msg: err.message || "Could not save the key." });
     } finally {
       setSaving(false);
     }
@@ -222,6 +246,39 @@ export default function ModelsPage() {
           )
         }
       />
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          handleQuickAdd();
+        }}
+        className="rounded-xl border border-ember/30 bg-surface p-4 sm:p-6"
+      >
+        <label htmlFor="quick-key" className="block text-sm font-semibold text-white">Paste any API key</label>
+        <p className="mt-1 max-w-prose text-xs text-muted-foreground">
+          FORGE recognises the provider, encrypts the key on your server and checks it works. The browser never gets it back.
+        </p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <input
+            id="quick-key"
+            type="password"
+            autoComplete="off"
+            value={quickKey}
+            onChange={(e) => setQuickKey(e.target.value)}
+            placeholder="gsk_…, sk-ant-…, AIza…"
+            className="min-w-0 flex-1 basis-64 rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm text-slate-200 focus:border-ember/60 focus:outline-none"
+          />
+          <Button type="submit" disabled={!quickMatch || saving}>
+            {saving && <Loader2 className="h-4 w-4 animate-spin" />}
+            {quickMatch ? `Add ${quickMatch.name} key` : "Add key"}
+          </Button>
+        </div>
+        {quickKey.trim() && !quickMatch && (
+          <p role="status" className="mt-2 text-xs text-muted-foreground">
+            This key doesn&apos;t say which provider it belongs to. Pick the provider below.
+          </p>
+        )}
+      </form>
 
       {/* Search + top-level status feedback */}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -533,9 +590,13 @@ export default function ModelsPage() {
                 {acctsFor(configuring.type).map((a, i) => (
                   <div key={a.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-border px-2.5 py-1.5">
                     <KeyRound className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                    <span className="min-w-0 flex-1 break-all text-xs text-slate-300">
-                      {configuring.local ? "Local Ollama" : `Key ${i + 1}`}
-                      {a.is_validated && <span className="text-emerald-400"> · validated</span>}
+                    <span className="min-w-0 basis-[calc(100%-2rem)] break-words text-xs text-slate-300">
+                      {configuring.local ? "Local Ollama" : a.key_hint ? <span className="font-mono">••••{a.key_hint}</span> : `Key ${i + 1}`}
+                      {a.is_validated && (
+                        <span className="text-emerald-400">
+                          {" "}· verified{a.last_validated_at ? ` ${new Date(a.last_validated_at).toLocaleDateString()}` : ""}
+                        </span>
+                      )}
                       {!a.is_enabled && <span className="text-amber-400"> · disabled</span>}
                       {a.base_url && <span className="text-muted-foreground font-mono"> · {a.base_url}</span>}
                     </span>
@@ -545,12 +606,21 @@ export default function ModelsPage() {
                     <Button size="sm" variant="ghost" onClick={() => handleTest(a)} disabled={testing === a.id}>
                       {testing === a.id ? "Testing…" : "Test"}
                     </Button>
+                    {!configuring.local && (
+                      <Button size="sm" variant="ghost" aria-pressed={replacing === a.id} onClick={() => setReplacing(replacing === a.id ? null : a.id)}>
+                        {replacing === a.id ? "Cancel replace" : "Replace"}
+                      </Button>
+                    )}
                     <Button size="sm" variant="danger" onClick={() => handleDelete(a.id)}>
                       Remove
                     </Button>
                   </div>
                 ))}
-                <p className="text-xs text-muted-foreground">Add another key above to enable automatic rotation.</p>
+                <p role="status" className="text-xs text-muted-foreground">
+                  {replacing
+                    ? "Paste the new key above and save. It takes the place of the selected key."
+                    : "Add another key above to enable automatic rotation."}
+                </p>
               </div>
             )}
           </CardContent>

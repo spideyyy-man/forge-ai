@@ -53,7 +53,7 @@ const SAFEGUARDS = [
   ["Protected files", ".env files, private keys and certificate bundles are blocked from agent access."],
   ["No checkpoint, no write", "If a Git checkpoint cannot be created, the edit is refused. Your staged, unstaged and untracked work is left as it was."],
   ["Bounded commands", "Secret-looking environment variables are stripped, output is capped, and the process tree is stopped on timeout or cancel."],
-  ["Keys stay on the server", "Provider API keys are encrypted at rest and are not sent back to the browser."],
+  ["Keys stay on the server", "Provider API keys are encrypted at rest and never sent back to the browser; you see only the last four characters. A saved key cannot be pointed at a new address without entering it again."],
 ];
 
 const LIMITS = [
@@ -274,8 +274,8 @@ export function AuthScreen() {
               <h3 className="text-lg font-semibold text-white">Cloud, with your own key</h3>
               <p className="mt-2 text-sm leading-6 text-muted-foreground">
                 Gemini, Groq, NVIDIA NIM, Cerebras, DeepSeek, OpenRouter, Mistral, Anthropic, OpenAI, GitHub Models,
-                SambaNova, or an OpenAI-compatible endpoint. Relevant code is sent to the provider you allow, and that
-                provider may bill you.
+                SambaNova, or an OpenAI-compatible endpoint. Paste a key and it is checked on the spot; add a second one for
+                rate-limit rotation. Relevant code is sent to the provider you allow, and that provider may bill you.
               </p>
             </div>
           </div>

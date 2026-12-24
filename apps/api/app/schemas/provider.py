@@ -37,7 +37,8 @@ class ProviderResponse(BaseModel):
     user_id: UUID
     provider_type: str
     display_name: str
-    has_api_key: bool = True
+    has_api_key: bool = False
+    key_hint: Optional[str] = None
     base_url: Optional[str] = None
     is_enabled: bool
     is_validated: bool

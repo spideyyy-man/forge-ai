@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional
 from sqlalchemy import Boolean, DateTime, Enum, Float, ForeignKey, Integer, JSON, String, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.core.security import decrypt_api_key
 from app.models.base import BaseModel
 
 if TYPE_CHECKING:
@@ -84,6 +85,21 @@ class ProviderAccount(BaseModel):
         default=dict,
         nullable=False,
     )
+
+    @property
+    def has_api_key(self) -> bool:
+        return bool(self.encrypted_api_key)
+
+    @property
+    def key_hint(self) -> Optional[str]:
+        """Last four characters, so users can tell their keys apart. None for short or unreadable keys."""
+        if not self.encrypted_api_key:
+            return None
+        try:
+            key = decrypt_api_key(self.encrypted_api_key)
+        except ValueError:
+            return None
+        return key[-4:] if len(key) >= 12 else None
 
     # Relationships
     user: Mapped["User"] = relationship(

@@ -198,8 +198,18 @@ async def update_provider(
         raise HTTPException(status_code=404, detail="Provider not found")
 
     update_data = data.model_dump(exclude_unset=True)
-    if "api_key" in update_data and update_data["api_key"]:
-        update_data["encrypted_api_key"] = encrypt_api_key(update_data.pop("api_key"))
+    new_key = (update_data.pop("api_key", None) or "").strip()
+    new_url = (update_data.get("base_url") or "").rstrip("/")
+    url_changed = "base_url" in update_data and new_url != (provider.base_url or "").rstrip("/")
+    # A stored key is bound to its endpoint: otherwise a stolen session could point it
+    # at another server and receive the key.
+    if url_changed and new_url and provider.encrypted_api_key and not new_key:
+        raise HTTPException(status_code=400, detail="Enter the API key again to change the endpoint URL.")
+    if new_key:
+        update_data["encrypted_api_key"] = encrypt_api_key(new_key)
+    if new_key or url_changed:
+        provider.is_validated = False
+        provider.last_validated_at = None
 
     for field, value in update_data.items():
         setattr(provider, field, value)

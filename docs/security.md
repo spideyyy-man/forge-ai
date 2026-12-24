@@ -40,7 +40,8 @@ This document describes FORGE AI's implemented security controls, known limitati
 
 ## 4. Credential & Privacy Security *(Implemented & Tested)*
 
-- BYOK provider API keys are encrypted at rest with Fernet symmetric encryption and never returned in API responses after creation.
+- BYOK provider API keys are encrypted at rest with Fernet symmetric encryption and never returned in API responses; responses carry only the last four characters (`key_hint`, omitted for keys under 12 characters).
+- A stored key is bound to its endpoint: `PATCH /api/providers/{id}` refuses a new `base_url` unless the key is supplied again, and a new key or URL clears the verified status.
 - Provider validation (`POST /api/providers/{id}/test`) sends Gemini keys via `x-goog-api-key` header (never URL query strings) and redacts secrets from all upstream error responses.
 - `ModelRouter` redacts API keys from fallback errors/history and enforces strict `Local-Only` mode (hard-restricting both completion and streaming calls to local Ollama) and provider allowlists.
 - `PrivacyEngine.redact_secrets()` redacts common token/key patterns from repository snapshots and tool outputs before cloud LLM transmission (defense-in-depth, not a mathematical guarantee).
