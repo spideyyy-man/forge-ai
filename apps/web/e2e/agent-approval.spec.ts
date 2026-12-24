@@ -272,3 +272,26 @@ test("starts a task from home without sending it, and finds tasks with Ctrl+K", 
   await expect(page.getByRole("tab", { name: conversation.title })).toHaveAttribute("aria-selected", "true");
   expect(sent).toBe(0);
 });
+
+test("offers to build a finished plan, in review mode", async ({ page }) => {
+  await mockApi(page);
+  let browserSocket: WebSocketRoute | undefined;
+  await page.routeWebSocket(/\/ws\/user\//, (socket) => {
+    browserSocket = socket;
+    socket.onMessage((raw) => {
+      if (JSON.parse(String(raw)).type === "auth") socket.send(JSON.stringify({ type: "auth_success" }));
+    });
+  });
+  const bodies: Record<string, unknown>[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().endsWith("/messages")) bodies.push(request.postDataJSON());
+  });
+  await signInAndOpenConversation(page);
+  await page.getByRole("button", { name: "Plan only" }).click();
+  await page.waitForTimeout(500);
+  browserSocket!.send(JSON.stringify({ type: "agent_event", event_type: "completion", conversation_id: conversation.id, message_id: "plan-1", status: "COMPLETED", content: "1. Add a health check" }));
+  await page.getByRole("button", { name: "Build this plan" }).click();
+  await expect.poll(() => bodies.length).toBe(1);
+  expect(bodies[0]).toMatchObject({ content: "Implement the plan above.", agent_mode: "review", audit: true });
+  await expect(page.getByRole("button", { name: "Review", exact: true })).toHaveAttribute("aria-pressed", "true");
+});

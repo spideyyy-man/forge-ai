@@ -706,7 +706,7 @@ async def audit_node(state: AgentExecutionState) -> Dict[str, Any]:
     local_only = str(state.get("privacy_mode") or "").upper() == "LOCAL_ONLY"
     diff = auditor.build_diff(undo, current)[:auditor.MAX_AUDIT_CHARS]
     commands = "\n".join(f"{c.get('command')} -> exit {c.get('exit_code')}" for c in state.get("executed_commands") or [])
-    evidence = (f"Task:\n{state.get('description', '')[:4000]}\n\nDiff (may be truncated):\n{diff}\n\n"
+    evidence = (f"Task:\n{state.get('description', '')[-4000:]}\n\nDiff (may be truncated):\n{diff}\n\n"
                 f"Commands run:\n{commands or '(none)'}\n\nVerification: {state.get('verification_status')}")
     if not local_only:
         evidence = PrivacyEngine.redact_secrets(evidence)

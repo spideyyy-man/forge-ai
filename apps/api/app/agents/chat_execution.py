@@ -38,6 +38,7 @@ async def run_chat_completion(
 
     execution_id = await run_store.start_run(conversation_id, user_id, prompt)
     if not execution_id or not await run_store.is_execution_active(execution_id):
+        release()
         await connection_manager.send_to_user(user_id, {
             "type": "agent_event", "event_type": "error",
             "conversation_id": conversation_id,
@@ -47,6 +48,16 @@ async def run_chat_completion(
         return
 
     cancel_event = connection_manager.get_cancel_event(conversation_id, user_id=user_id)
+    released = False
+
+    def release():
+        # Once only: a follow-up may already own this conversation by the time we return.
+        nonlocal released
+        if not released:
+            released = True
+            connection_manager.clear_cancel(conversation_id)
+            connection_manager.finish_active_run(conversation_id)
+
     try:
         async with AsyncSessionLocal() as db:
             conversation = (await db.execute(select(Conversation).where(
@@ -192,6 +203,7 @@ async def run_chat_completion(
                 final_text=answer,
                 execution_id=execution_id,
             )
+            release()
             await connection_manager.send_to_user(user_id, {
                 "type": "agent_event",
                 "event_type": "completion",
@@ -215,6 +227,7 @@ async def run_chat_completion(
         await run_store.finish_run(
             conversation_id, status="CANCELLED", error="Chat response cancelled", execution_id=execution_id,
         )
+        release()
         await connection_manager.send_to_user(user_id, {
             "type": "agent_event", "event_type": "completion",
             "conversation_id": conversation_id, "content": "",
@@ -233,10 +246,10 @@ async def run_chat_completion(
                 content=f"Chat error: {safe_error}",
             ))
             await db.commit()
+        release()
         await connection_manager.send_to_user(user_id, {
             "type": "agent_event", "event_type": "error",
             "conversation_id": conversation_id, "content": f"Chat error: {safe_error}",
         })
     finally:
-        connection_manager.clear_cancel(conversation_id)
-        connection_manager.finish_active_run(conversation_id)
+        release()

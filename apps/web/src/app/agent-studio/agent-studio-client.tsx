@@ -1101,10 +1101,10 @@ export default function AgentStudioPage() {
     return false;
   };
 
-  const handleSend = async () => {
+  const handleSend = async (preset?: { text: string; agentMode: StudioAgentMode }) => {
     const targetTab = getActiveTab(tabsStateRef.current);
     const targetTabId = targetTab.tabId;
-    const text = targetTab.draftText.trim();
+    const text = preset?.text ?? targetTab.draftText.trim();
     if (!text || targetTab.runStatus === "running" || !canSubmitTask) return;
 
     const boundProjectId = targetTab.projectId || activeProject?.id || undefined;
@@ -1113,7 +1113,7 @@ export default function AgentStudioPage() {
       ? normalizeProjectSettingsForUI(boundProject.settings).is_fullstack
       : false;
     const boundWorkMode: StudioWorkMode | undefined = boundIsFullStack ? targetTab.workMode : undefined;
-    const boundAgentMode = targetTab.agentMode;
+    const boundAgentMode = preset?.agentMode ?? targetTab.agentMode;
     const boundModelId = targetTab.modelId || undefined;
 
     const userMsg: StudioChatMsg = { id: `u-${Date.now()}`, role: "user", content: text };
@@ -1123,7 +1123,8 @@ export default function AgentStudioPage() {
         ...tab,
         error: null,
         runStatus: "running",
-        draftText: "",
+        agentMode: boundAgentMode,
+        draftText: preset ? tab.draftText : "",
         streamingText: "",
         activityLog: [],
         audit: null,
@@ -2019,6 +2020,24 @@ export default function AgentStudioPage() {
               )}
 
               {/* Per-tab Approval Card */}
+              {activeTab.executionMode === "AGENT" && activeTab.agentMode === "plan_only" &&
+                activeTab.runStatus === "completed" && (
+                <div className="forge-plate flex flex-wrap items-center justify-between gap-3 rounded-xl p-4">
+                  <p className="text-sm text-slate-300">
+                    Happy with the plan? Building switches to Review mode, so each change waits for you.
+                    Type a reply instead to revise it.
+                  </p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={!canSubmitTask}
+                    onClick={() => void handleSend({ text: "Implement the plan above.", agentMode: "review" })}
+                  >
+                    Build this plan
+                  </Button>
+                </div>
+              )}
+
               {activeTab.approval && (
                 <ApprovalCard
                   approval={activeTab.approval}
@@ -2110,7 +2129,7 @@ export default function AgentStudioPage() {
                     );
                   }}
                   onKeyDown={onKeyDown}
-                  disabled={!canSubmitTask || sending}
+                  disabled={!canSubmitTask}
                   aria-label="Describe a coding task"
                   placeholder={
                     tabProjectMissing

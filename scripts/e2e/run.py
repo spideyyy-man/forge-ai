@@ -151,7 +151,7 @@ def main() -> int:
         audits = [e for e in events if e.get("event_type") == "audit_result"]
         final = events[-1]
         checks["auditor sent the builder back once, then passed"] = (
-            [a["verdict"] for a in audits] == ["changes_needed", "pass"]
+            [a["verdict"] for a in audits if a["verdict"] != "reviewing"] == ["changes_needed", "pass"]
             and hello.read_text(encoding="utf-8").startswith("# reviewed"))
 
         third = client.post("/api/conversations/", json={
@@ -161,6 +161,18 @@ def main() -> int:
         events = asyncio.run(drive(client, token, user_id, third["id"],
                                    "Create hello.py that prints 1 to 10, then run it.", audit=False))
         checks["audit can be switched off"] = not any(e.get("event_type") == "audit_result" for e in events)
+
+        fourth = client.post("/api/conversations/", json={
+            "project_id": project["id"], "title": "plan", "agent_type": "engineer",
+            "execution_mode": "AGENT"}).raise_for_status().json()
+        hello.unlink(missing_ok=True)
+        asked.clear()
+        asyncio.run(drive(client, token, user_id, fourth["id"], "Create hello.py that prints 1 to 10.",
+                          approve=lambda p: asked.append(p["kind"]) or True, agent_mode="plan_only"))
+        checks["plan only wrote nothing, though the model tried"] = not hello.exists() and not asked
+        events = asyncio.run(drive(client, token, user_id, fourth["id"], "Implement the plan above.",
+                                   approve=lambda p: asked.append(p["kind"]) or True, agent_mode="review"))
+        checks["building the plan then asks before writing"] = hello.exists() and "edit" in asked
 
         for name, ok in checks.items():
             print(("PASS " if ok else "FAIL ") + name)

@@ -465,6 +465,16 @@ async def run_agent_workflow(
         heartbeat_task = asyncio.create_task(
             _workflow_heartbeat_loop(execution_id), name=f"workflow-heartbeat-{execution_id}"
         ) if execution_id else None
+        released = False
+
+        def release():
+            # Once only: a follow-up may already own this conversation by the time we return.
+            nonlocal released
+            if not released:
+                released = True
+                connection_manager.clear_cancel(str(conversation_id))
+                connection_manager.finish_active_run(str(conversation_id))
+
         try:
             final_state = await engineering_graph.ainvoke(initial_state)
             # A repair or audit pass may touch the same file again; list it once.
@@ -561,6 +571,8 @@ async def run_agent_workflow(
             db.add(assistant_msg)
             await db.commit()
 
+            # Free the conversation before saying it is done, so an immediate follow-up is accepted.
+            release()
             # Push notification to client over WebSocket if user is listening
             await connection_manager.send_to_user(str(user_id), {
                 "type": "agent_event",
@@ -622,6 +634,7 @@ async def run_agent_workflow(
             )
             db.add(err_msg)
             await db.commit()
+            release()
             # Also push the failure live — otherwise a client whose poll window closed
             # (or that refreshed) never learns the run failed; the spinner just stops.
             await connection_manager.send_to_user(str(user_id), {
@@ -642,8 +655,7 @@ async def run_agent_workflow(
                     await heartbeat_task
                 except asyncio.CancelledError:
                     pass
-            connection_manager.clear_cancel(str(conversation_id))
-            connection_manager.finish_active_run(str(conversation_id))
+            release()
 
 
 @router.post("/", response_model=ConversationResponse, status_code=status.HTTP_201_CREATED)
