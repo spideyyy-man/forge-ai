@@ -425,6 +425,7 @@ export default function AgentStudioPage() {
   const [toolsOpen, setToolsOpen] = useState(false);
   const [availableModels, setAvailableModels] = useState<AvailableModelOption[]>([]);
   const [confirmRevertTabId, setConfirmRevertTabId] = useState<string | null>(null);
+  const [revertUndoId, setRevertUndoId] = useState<string | null>(null);
   const [revertingTabId, setRevertingTabId] = useState<string | null>(null);
   const [revertBanner, setRevertBanner] = useState<string | null>(null);
 
@@ -1922,6 +1923,9 @@ export default function AgentStudioPage() {
                               <div className="flex items-center gap-1.5">
                                 {confirmRevertTabId === activeTab.tabId ? (
                                   <>
+                                    <span className="text-[11px] text-slate-300">
+                                      Also removes anything you changed since. You can undo this.
+                                    </span>
                                     <Button
                                       type="button"
                                       size="sm"
@@ -1935,7 +1939,8 @@ export default function AgentStudioPage() {
                                         try {
                                           const res = await api.rollbackWorkspaceCheckpoint(tabWorkspaceId, cpId, true);
                                           if (res.success) {
-                                            setRevertBanner(`Reverted changes back to pre-task checkpoint ${cpId.slice(0, 8)} (pre-existing user edits preserved).`);
+                                            setRevertBanner("Folder restored to how it was before this run.");
+                                            setRevertUndoId(res.undo_checkpoint_id ?? null);
                                             setConfirmRevertTabId(null);
                                           } else {
                                             setTabsState((prev) =>
@@ -1990,6 +1995,21 @@ export default function AgentStudioPage() {
                           {revertBanner && (
                             <p className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs text-emerald-200">
                               {revertBanner}
+                              {revertUndoId && tabWorkspaceId && (
+                                <button
+                                  type="button"
+                                  className="ml-2 cursor-pointer font-semibold underline underline-offset-2"
+                                  onClick={async () => {
+                                    const res = await api
+                                      .rollbackWorkspaceCheckpoint(tabWorkspaceId, revertUndoId, true)
+                                      .catch(() => null);
+                                    setRevertBanner(res?.success ? "Revert undone." : "Could not undo the revert. Nothing further was changed.");
+                                    if (res?.success) setRevertUndoId(null);
+                                  }}
+                                >
+                                  Undo the revert
+                                </button>
+                              )}
                             </p>
                           )}
                           <div className="flex flex-wrap gap-1.5">

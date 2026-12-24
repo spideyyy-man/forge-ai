@@ -310,6 +310,10 @@ class GitOperations:
             meta = self._find_checkpoint(repo, ref)
 
             if meta is not None:
+                # A rollback also undoes the user's own later work, so snapshot it first.
+                safety = await self.create_checkpoint(canonical_repo, f"[FORGE AI] Before rollback to {ref}")
+                if not safety.get("success"):
+                    return {"success": False, "error": f"Nothing changed: could not snapshot the current files first ({safety.get('error')})"}
                 worktree_tree = meta["worktree_tree"]
                 index_tree = meta["index_tree"]
                 saved_paths = set(meta.get("worktree_paths", []))
@@ -397,6 +401,7 @@ class GitOperations:
                     "success": True,
                     "repo_path": canonical_repo,
                     "rolled_back_to": meta["checkpoint_id"],
+                    "undo_checkpoint_id": safety["checkpoint_id"],
                     "removed_files": sorted(removed_recorded),
                 }
 

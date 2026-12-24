@@ -400,6 +400,7 @@ export interface WorkspaceCheckpointResponse {
 }
 
 export interface WorkspaceRollbackResponse {
+  undo_checkpoint_id?: string;
   success: boolean;
   repo_path?: string;
   rolled_back_to?: string;

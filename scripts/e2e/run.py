@@ -54,9 +54,13 @@ async def drive(client, token, user_id, conversation_id, content, approve=lambda
             event = json.loads(await asyncio.wait_for(socket.recv(), timeout=120))
             events.append(event)
             if event.get("type") == "approval_request":
-                await socket.send(json.dumps({
-                    "type": "approval_decision", "approval_id": event["approval_id"],
-                    "conversation_id": conversation_id, "approved": approve(event["proposal"])}))
+                decision = approve(event["proposal"])
+                if decision is None:  # press Stop instead of answering
+                    await socket.send(json.dumps({"type": "cancel", "conversation_id": conversation_id}))
+                else:
+                    await socket.send(json.dumps({
+                        "type": "approval_decision", "approval_id": event["approval_id"],
+                        "conversation_id": conversation_id, "approved": decision}))
             if event.get("event_type") in ("completion", "error"):
                 return events
 
@@ -173,6 +177,38 @@ def main() -> int:
         events = asyncio.run(drive(client, token, user_id, fourth["id"], "Implement the plan above.",
                                    approve=lambda p: asked.append(p["kind"]) or True, agent_mode="review"))
         checks["building the plan then asks before writing"] = hello.exists() and "edit" in asked
+
+        def git_conversation(title):
+            return client.post("/api/conversations/", json={
+                "project_id": project["id"], "title": title, "agent_type": "engineer",
+                "execution_mode": "AGENT"}).raise_for_status().json()["id"]
+
+        hello.unlink(missing_ok=True)
+        events = asyncio.run(drive(client, token, user_id, git_conversation("reject"),
+                                   "Create hello.py that prints 1 to 10.",
+                                   approve=lambda p: False, agent_mode="review"))
+        checks["a rejected change is never written"] = not hello.exists() and events[-1]["event_type"] == "completion"
+
+        stopped = git_conversation("stop")
+        events = asyncio.run(drive(client, token, user_id, stopped, "Create hello.py that prints 1 to 10.",
+                                   approve=lambda p: None, agent_mode="review"))
+        checks["stop ends a run that is waiting for approval"] = (
+            events[-1].get("status") == "CANCELLED" and not hello.exists())
+
+        # Undo: the user's own uncommitted work must survive.
+        (workspace / "README.md").write_text("# e2e\nmy unsaved notes\n", encoding="utf-8")
+        (workspace / "mine.txt").write_text("untracked\n", encoding="utf-8")
+        events = asyncio.run(drive(client, token, user_id, git_conversation("undo"),
+                                   "Create hello.py that prints 1 to 10."))
+        (workspace / "later.txt").write_text("made after the run\n", encoding="utf-8")
+        rollback = lambda ref: client.post(f"/api/workspaces/{ws_record['id']}/git/rollback",
+                                           json={"ref": ref, "approved": True}, timeout=60).raise_for_status().json()
+        undone = rollback(events[-1]["checkpoint_id"])
+        checks["undo removes the run's file, keeps your uncommitted work"] = (
+            not hello.exists() and "my unsaved notes" in (workspace / "README.md").read_text(encoding="utf-8")
+            and (workspace / "mine.txt").exists())
+        rollback(undone.get("undo_checkpoint_id") or (undone.get("result") or {}).get("undo_checkpoint_id"))
+        checks["the undo itself can be undone"] = hello.exists() and (workspace / "later.txt").exists()
 
         for name, ok in checks.items():
             print(("PASS " if ok else "FAIL ") + name)
