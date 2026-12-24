@@ -509,6 +509,7 @@ class ApiClient {
       model_override?: string;
       agent_mode?: "autonomous" | "review" | "plan_only";
       execution_mode?: "CHAT" | "AGENT";
+      audit?: boolean;
     }
   ): Promise<Message> {
     return this.request(`/conversations/${conversationId}/messages`, {

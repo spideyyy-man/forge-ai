@@ -47,6 +47,12 @@ def slim_event(event: Dict[str, Any]) -> Dict[str, Any]:
         sources = event.get("sources")
         if isinstance(sources, list):
             out["sources"] = [str(value)[:40] for value in sources[:4] if isinstance(value, str)]
+    if out["type"] == "audit_result":
+        out["verdict"] = str(event.get("verdict"))[:40]
+        out["summary"] = str(event.get("summary") or "")[:400]
+        out["findings"] = (event.get("findings") or [])[:8]
+        out["model"] = event.get("model")
+        out["will_fix"] = bool(event.get("will_fix"))
     args = event.get("arguments")
     if isinstance(args, dict):
         out["target"] = (

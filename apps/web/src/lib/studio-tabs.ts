@@ -1,5 +1,26 @@
 import type { Conversation, ExecutionEventRecord, Message, Project, RunRecord } from "@/types";
 
+export interface AuditResult {
+  verdict: "reviewing" | "pass" | "changes_needed" | "unavailable";
+  summary: string;
+  findings: { file: string; issue: string }[];
+  model?: string | null;
+  willFix?: boolean;
+}
+
+const VERDICTS = ["reviewing", "pass", "changes_needed", "unavailable"];
+
+export function toAudit(event: Record<string, unknown>): AuditResult | null {
+  if (!VERDICTS.includes(String(event.verdict))) return null;
+  return {
+    verdict: event.verdict as AuditResult["verdict"],
+    summary: String(event.summary || ""),
+    findings: Array.isArray(event.findings) ? (event.findings as AuditResult["findings"]) : [],
+    model: typeof event.model === "string" ? event.model : null,
+    willFix: Boolean(event.will_fix),
+  };
+}
+
 export const MAX_STUDIO_TABS = 8;
 export const MAX_DRAFT_CHARS = 16_000;
 export const STUDIO_TABS_STORAGE_VERSION = 1;
@@ -72,6 +93,7 @@ export interface StudioTab {
   activityOpen: boolean;
   currentActivity: string | null;
   runRecord: RunRecord | null;
+  audit?: AuditResult | null;
   executionId: string | null;
   lastEventSequence: number;
   approval: StudioApproval | null;
@@ -618,6 +640,7 @@ export function applyHydratedConversation(
       agentMode: conv ? parseAgentModeFromApi(conv.agent_type) : tab.agentMode,
       messages: nextMessages,
       runRecord: run,
+      audit: latestAudit(run, isActivelyRunning),
       executionId: nextExecutionId,
       lastEventSequence: hasReplaySnapshot
         ? lastEventSequence
@@ -673,6 +696,12 @@ export function applyExecutionEventPageToTabs(
   return next;
 }
 
+function latestAudit(run: RunRecord | null | undefined, running: boolean): AuditResult | null {
+  const event = [...(run?.events || [])].reverse().find((item) => item.type === "audit_result");
+  const audit = event ? toAudit(event as unknown as Record<string, unknown>) : null;
+  return audit?.verdict === "reviewing" && !running ? null : audit;
+}
+
 export function applyWsEventToTabs(
   state: StudioTabsState,
   msg: Record<string, unknown>
@@ -721,6 +750,11 @@ export function applyWsEventToTabs(
     }
 
     if (msg.type === "agent_event") {
+      if (msg.event_type === "audit_result") {
+        const audit = toAudit(msg);
+        return audit ? { ...tab, audit } : tab;
+      }
+
       if (msg.event_type === "checkpoint_created" && typeof msg.checkpoint_id === "string" && msg.checkpoint_id) {
         return {
           ...tab,

@@ -131,6 +131,7 @@ async def run_agent_workflow(
     work_mode: str = None,
     agent_mode: str = None,
     prestarted_execution_id: str | None = None,
+    audit: bool = True,
 ):
     """Background task to run LangGraph cycle and stream back to database and client."""
     import uuid as _uuid
@@ -391,6 +392,10 @@ async def run_agent_workflow(
             "verification_passed": False,
             "retry_count": 0,
             "max_retries": 2,
+            "audit_enabled": audit,
+            "audit": None,
+            "audit_rounds": 0,
+            "audit_requests_fix": False,
         }
 
         # Register an owner-bound cancel handle and active-run marker for this conversation.
@@ -462,6 +467,8 @@ async def run_agent_workflow(
         ) if execution_id else None
         try:
             final_state = await engineering_graph.ainvoke(initial_state)
+            # A repair or audit pass may touch the same file again; list it once.
+            final_state["modified_files"] = list(dict.fromkeys(final_state.get("modified_files") or []))
 
             # Record final assistant message
             assistant_messages = [m for m in final_state.get("messages", []) if m.get("role") == "assistant"]
@@ -499,6 +506,14 @@ async def run_agent_workflow(
                 f"Verification: {verification_status or 'not reported'}"
                 + (f" ({diagnostics.get('test_command')})" if diagnostics.get("test_command") else "")
             )
+            audit_result = final_state.get("audit")
+            if audit_result:
+                line = f"Audit: {audit_result['verdict'].replace('_', ' ')}. {audit_result['summary']}".strip()
+                if audit_result.get("model"):
+                    line += f" ({audit_result['model']}{'' if audit_result.get('independent') else ', same model as builder'})"
+                run_facts.append(line)
+                if audit_result["verdict"] == "changes_needed":
+                    run_facts.extend(f"Open finding, {f['file']}: {f['issue']}" for f in audit_result["findings"])
             evidence = final_state.get("evidence") or []
             if evidence:
                 citations = []
@@ -563,6 +578,7 @@ async def run_agent_workflow(
                 "model_used": final_state.get("model_used"),
                 "provider": final_state.get("provider"),
                 "fallback_attempts": final_state.get("fallback_attempts", 0),
+                "audit": final_state.get("audit"),
                 "checkpoint_id": final_state.get("forge_checkpoint_id"),
                 "error": final_state.get("error"),
             })
@@ -937,6 +953,8 @@ async def create_message(
                 False,
                 effective_work_mode,
                 effective_agent_mode,
+                None,
+                data.audit,
             )
 
     return message

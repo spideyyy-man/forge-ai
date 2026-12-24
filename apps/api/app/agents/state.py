@@ -38,7 +38,7 @@ class AgentExecutionState(TypedDict):
     messages: Annotated[List[Dict[str, Any]], operator.add]
     modified_files: Annotated[List[str], operator.add]
     executed_commands: Annotated[List[Dict[str, Any]], operator.add]
-    undo_buffer: Optional[List[Dict[str, Any]]]  # per-file {path, old_content, was_created} for rollback
+    undo_buffer: Annotated[List[Dict[str, Any]], operator.add]  # per-file {path, old_content, was_created} for rollback
     diagnostics: Optional[Dict[str, Any]]
     error: Optional[str]
     repair_context: Optional[str]  # test-failure output fed into the next coding pass
@@ -46,3 +46,7 @@ class AgentExecutionState(TypedDict):
     verification_status: Optional[str]
     retry_count: int
     max_retries: int
+    audit_enabled: bool  # the user's choice for this run
+    audit: Optional[Dict[str, Any]]  # latest auditor verdict
+    audit_rounds: int
+    audit_requests_fix: bool

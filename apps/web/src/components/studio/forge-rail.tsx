@@ -2,12 +2,12 @@
 
 import React, { useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { ClipboardList, FlaskConical, Flag, PenLine, Search, ShieldCheck } from "lucide-react";
+import { ClipboardList, FlaskConical, Flag, PenLine, ScanEye, Search, ShieldCheck } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { currentStage, STAGES, toolStage, type Stage } from "@/lib/forge-stages";
 import type { StudioTab } from "@/lib/studio-tabs";
 
-const ICONS = { Plan: ClipboardList, Inspect: Search, Approve: ShieldCheck, Edit: PenLine, Test: FlaskConical, Report: Flag };
+const ICONS = { Plan: ClipboardList, Inspect: Search, Approve: ShieldCheck, Edit: PenLine, Test: FlaskConical, Audit: ScanEye, Report: Flag };
 
 const EMPTY: Record<Stage, string> = {
   Plan: "The agent drafts a plan first. It appears in the conversation.",
@@ -15,6 +15,7 @@ const EMPTY: Record<Stage, string> = {
   Approve: "Nothing is waiting for your approval.",
   Edit: "No files changed yet.",
   Test: "No commands or tests run yet.",
+  Audit: "A second model reviews the changes after they are made.",
   Report: "The summary appears when the run ends.",
 };
 
@@ -22,6 +23,7 @@ function details(tab: StudioTab, stage: Stage): string[] {
   const steps = tab.activityLog.filter((item) => item.tool && toolStage(item.tool) === stage).map((item) => item.label);
   if (stage === "Edit") return [...steps, ...(tab.runRecord?.modified_files ?? []).map((f) => `Changed ${f}`)];
   if (stage === "Approve") return tab.approval ? ["A change is waiting for you below the conversation."] : [];
+  if (stage === "Audit") return tab.audit ? [tab.audit.summary || "Reviewing the changes…"] : [];
   if (stage === "Report" && tab.runStatus !== "running" && tab.runStatus !== "idle") return [`Run ${tab.runStatus}.`];
   return steps;
 }
@@ -37,13 +39,13 @@ export function ForgeRail({ tab }: { tab: StudioTab }) {
 
   return (
     <nav aria-label="Run stages" className="forge-plate rounded-xl px-2 py-3">
-      <ol className="relative grid grid-cols-6">
-        <span aria-hidden className="absolute left-[8.33%] right-[8.33%] top-[18px] h-0.5 rounded bg-border" />
+      <ol className="relative grid grid-cols-7">
+        <span aria-hidden className="absolute left-[7.14%] right-[7.14%] top-[18px] h-0.5 rounded bg-border" />
         <motion.span
           aria-hidden
-          className="absolute left-[8.33%] top-[18px] h-0.5 rounded bg-ember"
+          className="absolute left-[7.14%] top-[18px] h-0.5 rounded bg-ember"
           initial={false}
-          animate={{ width: `${(Math.max(activeIndex, 0) / (STAGES.length - 1)) * 83.34}%` }}
+          animate={{ width: `${(Math.max(activeIndex, 0) / (STAGES.length - 1)) * 85.72}%` }}
           transition={reduced ? { duration: 0 } : { type: "spring", stiffness: 90, damping: 18 }}
         />
         {STAGES.map((stage, index) => {

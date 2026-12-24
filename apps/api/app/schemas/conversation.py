@@ -43,6 +43,7 @@ class MessageCreate(BaseModel):
     model_override: Optional[str] = None
     work_mode: Optional[WorkMode] = None
     agent_mode: Optional[AgentMode] = None
+    audit: bool = True  # let a second model review the changes
     execution_mode: Optional[ExecutionMode] = None
 
 

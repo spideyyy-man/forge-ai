@@ -14,6 +14,8 @@ import { computeReadiness } from "@/lib/setup-status";
 import { normalizeProjectSettingsForUI, resolveChildPath } from "@/lib/project-defaults";
 import { StudioToolsDrawer } from "@/components/studio/studio-tools-drawer";
 import { StudioTabStrip } from "@/components/studio/studio-tab-strip";
+import { AuditToggle } from "@/components/studio/audit-toggle";
+import { AuditCard } from "@/components/studio/audit-card";
 import { ForgeRail } from "@/components/studio/forge-rail";
 import { ModelSwitchNotice } from "@/components/studio/model-switch-notice";
 import {
@@ -1111,6 +1113,7 @@ export default function AgentStudioPage() {
         draftText: "",
         streamingText: "",
         activityLog: [],
+        audit: null,
         activityOpen: true,
         currentActivity: "Planning task…",
         approval: null,
@@ -1153,6 +1156,7 @@ export default function AgentStudioPage() {
         model_override: boundModelId,
         agent_mode: boundAgentMode,
         execution_mode: targetTab.executionMode,
+        audit: window.localStorage.getItem("forge.audit") !== "off",
       });
 
       const got = await waitForReply(targetTabId, convId, baseline);
@@ -1569,6 +1573,8 @@ export default function AgentStudioPage() {
                 })}
               </div>}
 
+              {activeTab.executionMode === "AGENT" && <AuditToggle />}
+
               {/* Integrated Files / Git / Terminal Tools Panel Toggle */}
               {activeTab.executionMode === "AGENT" && <button
                 type="button"
@@ -1633,6 +1639,7 @@ export default function AgentStudioPage() {
 
               {activeTab.executionMode === "AGENT" && <ForgeRail key={activeTab.tabId} tab={activeTab} />}
               <ModelSwitchNotice conversationId={activeTab.conversationId} />
+              {activeTab.audit && <AuditCard audit={activeTab.audit} />}
 
               {/* Contextual Prerequisite Setup Card */}
               {storesLoaded && !readiness.allReady && (

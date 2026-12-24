@@ -23,9 +23,19 @@ def reply(body):
     text = lambda value: {"role": "assistant", "content": value}
     if "planning stage" in system:
         return text(json.dumps({"steps": ["Look at the folder", "Create hello.py", "Run it and report"]}))
+    if "audit stage" in system:
+        evidence = str(messages[-1].get("content", ""))
+        if "[audit:reject]" in evidence and "# reviewed" not in evidence:
+            return text(json.dumps({"verdict": "changes_needed", "summary": "Missing a comment.",
+                                    "findings": [{"file": "hello.py", "issue": "Add the '# reviewed' comment."}]}))
+        return text(json.dumps({"verdict": "pass", "summary": "The change matches the task.", "findings": []}))
     if not body.get("tools"):
         return text("Nothing to summarise.")
     done = sum(1 for m in messages if m.get("role") == "tool")
+    if any("independent reviewer" in str(m.get("content", "")) for m in messages):
+        if done == 0:
+            return call("apply_edit", {"path": "hello.py", "content": "# reviewed\n" + HELLO}, "fix")
+        return text("Added the comment the reviewer asked for.")
     steps = [
         ("list_directory", {"path": "."}),
         ("apply_edit", {"path": "hello.py", "content": HELLO}),

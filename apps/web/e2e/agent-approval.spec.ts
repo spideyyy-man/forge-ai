@@ -225,6 +225,13 @@ test("shows run stages and model switches, and jumps to usage with Ctrl+K", asyn
   browserSocket!.send(JSON.stringify({ ...call, provider: "GROQ", model: "groq/llama", ok: false, reason: "rate_limited" }));
   browserSocket!.send(JSON.stringify({ ...call, provider: "GEMINI", model: "gemini/flash", ok: true, switched_from: "groq/llama" }));
   await expect(page.getByText("GROQ hit its rate limit. Switched to gemini/flash.")).toBeVisible();
+  browserSocket!.send(JSON.stringify({ type: "agent_event", event_type: "audit_result", conversation_id: conversation.id, verdict: "changes_needed", summary: "One requirement is missing.", findings: [{ file: "src/example.ts", issue: "Empty input is not handled." }], model: "gemini/flash" }));
+  await expect(page.getByText("Audit found problems")).toBeVisible();
+  await expect(page.getByText("Empty input is not handled.")).toBeVisible();
+  const audit = page.getByRole("button", { name: "Audit on" });
+  await audit.click();
+  await expect(page.getByRole("button", { name: "Audit off" })).toHaveAttribute("aria-pressed", "false");
+
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/studio.png` });
 
   await page.keyboard.press("Control+k");
