@@ -38,7 +38,6 @@ async def run_chat_completion(
 
     execution_id = await run_store.start_run(conversation_id, user_id, prompt)
     if not execution_id or not await run_store.is_execution_active(execution_id):
-        release()
         await connection_manager.send_to_user(user_id, {
             "type": "agent_event", "event_type": "error",
             "conversation_id": conversation_id,

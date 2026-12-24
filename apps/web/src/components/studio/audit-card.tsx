@@ -9,7 +9,7 @@ const LOOK = {
   reviewing: { Icon: Loader2, title: "Auditor is reviewing the changes", tone: "border-iris/40 bg-iris/10 text-iris-bright" },
   pass: { Icon: ShieldCheck, title: "Audit passed", tone: "border-emerald-500/30 bg-emerald-500/10 text-emerald-200" },
   changes_needed: { Icon: ShieldAlert, title: "Audit found problems", tone: "border-ember/40 bg-ember/10 text-ember-hot" },
-  unavailable: { Icon: ShieldQuestion, title: "Not audited", tone: "border-border bg-surface-elevated text-slate-300" },
+  unavailable: { Icon: ShieldQuestion, title: "Not fully audited", tone: "border-border bg-surface-elevated text-slate-300" },
 } as const;
 
 /** The auditor's verdict: advice about the diff, never an approval. */

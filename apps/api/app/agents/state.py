@@ -38,6 +38,7 @@ class AgentExecutionState(TypedDict):
     messages: Annotated[List[Dict[str, Any]], operator.add]
     modified_files: Annotated[List[str], operator.add]
     executed_commands: Annotated[List[Dict[str, Any]], operator.add]
+    blocked_writes: List[str]
     undo_buffer: Annotated[List[Dict[str, Any]], operator.add]  # per-file {path, old_content, was_created} for rollback
     diagnostics: Optional[Dict[str, Any]]
     error: Optional[str]

@@ -351,6 +351,7 @@ async def coding_node(state: AgentExecutionState) -> Dict[str, Any]:
                 "execute_command", {"cwd": proposal.get("cwd")}, workspace_path)["cwd"]
         return await connection_manager.request_user_approval(user_id, conv_id, proposal)
 
+    blocked_writes: list[str] = []
     async def emit(event):
         # Commit to the append-only ledger before notifying live subscribers. The
         # sequence is the client's durable cursor, so a reconnect can fill any gap.
@@ -366,6 +367,8 @@ async def coding_node(state: AgentExecutionState) -> Dict[str, Any]:
                 uuid.UUID(str(state["execution_id"])),
                 f"{event_type}:{stable_component}",
             ))
+        if event_type == "write_blocked":
+            blocked_writes.append(str(event.get("path") or "a file"))
         event_sequence = await run_store.append_event(
             conv_id,
             event,
@@ -413,7 +416,7 @@ async def coding_node(state: AgentExecutionState) -> Dict[str, Any]:
                     "message": f"Forge auto-checkpoint before task {conv_id[:8]}",
                 },
                 user_id=user_id,
-                timeout_seconds=20,
+                timeout_seconds=60,  # a loaded machine can take well over 20s; giving up blocks the write
             )
             if isinstance(cp, dict) and cp.get("success") and cp.get("checkpoint_id"):
                 return str(cp["checkpoint_id"])
@@ -448,6 +451,7 @@ async def coding_node(state: AgentExecutionState) -> Dict[str, Any]:
         "modified_files": result.get("modified_files", []),
         "executed_commands": result.get("executed_commands", []),
         "undo_buffer": result.get("undo", []),
+        "blocked_writes": blocked_writes,
         "forge_checkpoint_id": result.get("checkpoint_id") or state.get("forge_checkpoint_id"),
         "model_used": result.get("model_used"),
         "provider": result.get("provider"),
@@ -540,7 +544,7 @@ async def verification_node(state: AgentExecutionState) -> Dict[str, Any]:
                 approved = await connection_manager.request_user_approval(
                     user_id,
                     conv_id,
-                    {"kind": "command", "command": cmd, "cwd": target_cwd},
+                    {"kind": "command", "command": cmd, "cwd": target_cwd, "purpose": "verification"},
                 )
                 if not approved:
                     continue
@@ -705,7 +709,11 @@ async def audit_node(state: AgentExecutionState) -> Dict[str, Any]:
             current[path] = None
 
     local_only = str(state.get("privacy_mode") or "").upper() == "LOCAL_ONLY"
-    diff = auditor.build_diff(undo, current)[:auditor.MAX_AUDIT_CHARS]
+    full_diff = auditor.build_diff(undo, current)
+    diff = full_diff[:auditor.MAX_AUDIT_CHARS]
+    unseen = [path for path, content in current.items() if content is None]
+    if len(full_diff) > len(diff):
+        unseen.append("the end of a long diff")
     commands = "\n".join(f"{c.get('command')} -> exit {c.get('exit_code')}" for c in state.get("executed_commands") or [])
     evidence = (f"Task:\n{state.get('description', '')[-4000:]}\n\nDiff (may be truncated):\n{diff}\n\n"
                 f"Commands run:\n{commands or '(none)'}\n\nVerification: {state.get('verification_status')}")
@@ -739,6 +747,9 @@ async def audit_node(state: AgentExecutionState) -> Dict[str, Any]:
 
     rounds = state.get("audit_rounds", 0)
     verdict = verdict or {"verdict": "unavailable", "summary": "The auditor gave no usable verdict.", "findings": []}
+    if verdict["verdict"] == "pass" and unseen:  # never call a partial review a pass
+        verdict = {**verdict, "verdict": "unavailable",
+                   "summary": f"Partial review: nothing wrong in what was seen. Not reviewed: {', '.join(unseen[:5])}."}
     stopped = connection_manager.get_cancel_event(conv_id, user_id=user_id).is_set()  # Stop beats "fix"
     fix = (not stopped and verdict["verdict"] == "changes_needed" and verdict["findings"]
            and rounds < auditor.MAX_FIX_ROUNDS)

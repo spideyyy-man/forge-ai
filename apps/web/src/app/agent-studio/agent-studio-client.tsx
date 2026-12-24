@@ -20,6 +20,7 @@ import { ForgeRail } from "@/components/studio/forge-rail";
 import { ModelSwitchNotice } from "@/components/studio/model-switch-notice";
 import {
   applyStudioIntent,
+  MAX_STUDIO_TABS,
   agentModeToApiType,
   applyHydratedConversation,
   applyExecutionEventPageToTabs,
@@ -340,7 +341,7 @@ function ApprovalCard({
         )}
       </div>
 
-      <label className="block px-4 pb-3 text-xs text-slate-400">
+      {p.purpose !== "verification" && <label className="block px-4 pb-3 text-xs text-slate-400">
         If you reject, say what to do instead (optional)
         <input
           value={note}
@@ -351,7 +352,7 @@ function ApprovalCard({
           maxLength={1000}
           className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60"
         />
-      </label>
+      </label>}
 
       <div className="flex flex-col-reverse gap-2 border-t border-border-strong p-4 sm:flex-row sm:justify-end">
         <Button type="button" variant="outline" size="lg" className="text-sm sm:min-w-32" onClick={() => onDecide(false, note.trim() || undefined)}>
@@ -450,9 +451,10 @@ export default function AgentStudioPage() {
   const [toolsOpen, setToolsOpen] = useState(false);
   const [availableModels, setAvailableModels] = useState<AvailableModelOption[]>([]);
   const [confirmRevertTabId, setConfirmRevertTabId] = useState<string | null>(null);
-  const [revertUndoId, setRevertUndoId] = useState<string | null>(null);
   const [revertingTabId, setRevertingTabId] = useState<string | null>(null);
-  const [revertBanner, setRevertBanner] = useState<string | null>(null);
+  // What the last revert did, and in which tab; gone as soon as that tab starts another run.
+  const [revert, setRevert] = useState<{ tabId: string; text: string; undoId?: string } | null>(null);
+  const sendSeqRef = useRef(new Map<string, number>()); // a poller stops once its tab sends again
 
   // Per-tab isolated state
   const [tabsState, setTabsState] = useState<StudioTabsState>(() => createInitialStudioTabsState());
@@ -721,13 +723,20 @@ export default function AgentStudioPage() {
   const studioIntent = useUIStore((s) => s.studioIntent);
   useEffect(() => {
     if (!studioIntent || !user?.id || reconciledUserIdRef.current !== user.id) return;
+    const { tabs } = tabsStateRef.current;
+    const active = getActiveTab(tabsStateRef.current);
+    // With no room for another tab, keep what was asked until the user closes one.
+    if (!studioIntent.conversationId && tabs.length >= MAX_STUDIO_TABS && (active.conversationId || active.draftText.trim())) {
+      setTabsState((prev) => ({ ...prev, limitWarning: "Close a tab to open the task you just asked for." }));
+      return;
+    }
     useUIStore.getState().setStudioIntent(null);
     const defaults = {
       projectId: activeProject?.id ?? projects[0]?.id ?? null,
       projectName: activeProject?.name ?? projects[0]?.name ?? null,
     };
     setTabsState((prev) => applyStudioIntent(prev, studioIntent, conversations, projects, defaults));
-  }, [studioIntent, user?.id, conversations, projects, activeProject, conversationsLoaded]);
+  }, [studioIntent, user?.id, conversations, projects, activeProject, conversationsLoaded, tabsState.tabs.length]);
 
   // Keep draft tabs without a project attached to the default activeProject once projects load.
   useEffect(() => {
@@ -990,6 +999,7 @@ export default function AgentStudioPage() {
     );
 
     try {
+      setRevert((current) => (current?.tabId === tabId ? null : current));
       await api.resumeConversation(conversationId, acknowledgeAmbiguousSideEffect);
       await hydrateTab(tabId, conversationId);
     } catch (err: unknown) {
@@ -1020,6 +1030,7 @@ export default function AgentStudioPage() {
 
   // Fallback poller bound strictly to (targetTabId, targetConvId) — never touches other tabs or closed tabs.
   const waitForReply = async (targetTabId: string, targetConvId: string, baseline: number): Promise<boolean> => {
+    const sendSeq = sendSeqRef.current.get(targetTabId);
     // Poll every 1.5s for the first 2 minutes, then every 5s for up to 10 more minutes
     // so slow local CPU models stay visibly running (with Stop available) instead of desyncing.
     for (let i = 0; i < 200; i++) {
@@ -1029,6 +1040,7 @@ export default function AgentStudioPage() {
       // Tab was closed or already transitioned off running via WebSocket completion/error.
       if (!currentTab || currentTab.conversationId !== targetConvId) return true;
       if (currentTab.runStatus !== "running") return true;
+      if (sendSeqRef.current.get(targetTabId) !== sendSeq) return true;
 
       if (i === 80) {
         setTabsState((prev) =>
@@ -1051,6 +1063,7 @@ export default function AgentStudioPage() {
           const r = String(m.role).toLowerCase();
           return r === "assistant" || r === "system";
         });
+        if (sendSeqRef.current.get(targetTabId) !== sendSeq) return true;
         if (replies.length > baseline) {
           const latest = replies[replies.length - 1];
           const finalRun = run ?? (await api.getConversationRun(targetConvId).catch(() => null));
@@ -1143,6 +1156,8 @@ export default function AgentStudioPage() {
     const boundAgentMode = preset?.agentMode ?? targetTab.agentMode;
     const boundModelId = targetTab.modelId || undefined;
 
+    sendSeqRef.current.set(targetTabId, (sendSeqRef.current.get(targetTabId) ?? 0) + 1);
+    setRevert((current) => (current?.tabId === targetTabId ? null : current));
     const userMsg: StudioChatMsg = { id: `u-${Date.now()}`, role: "user", content: text };
 
     setTabsState((prev) =>
@@ -1960,12 +1975,11 @@ export default function AgentStudioPage() {
                                         const cpId = activeTab.runRecord?.checkpoint_id;
                                         if (!cpId || !tabWorkspaceId) return;
                                         setRevertingTabId(activeTab.tabId);
-                                        setRevertBanner(null);
+                                        setRevert(null);
                                         try {
                                           const res = await api.rollbackWorkspaceCheckpoint(tabWorkspaceId, cpId, true);
                                           if (res.success) {
-                                            setRevertBanner("Folder restored to how it was before this run.");
-                                            setRevertUndoId(res.undo_checkpoint_id ?? null);
+                                            setRevert({ tabId: activeTab.tabId, text: "Folder restored to how it was before this run.", undoId: res.undo_checkpoint_id });
                                             setConfirmRevertTabId(null);
                                           } else {
                                             setTabsState((prev) =>
@@ -2017,19 +2031,24 @@ export default function AgentStudioPage() {
                               </div>
                             )}
                           </div>
-                          {revertBanner && (
+                          {revert?.tabId === activeTab.tabId && (
                             <p className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs text-emerald-200">
-                              {revertBanner}
-                              {revertUndoId && tabWorkspaceId && (
+                              {revert.text}
+                              {revert.undoId && tabWorkspaceId && !sending && (
                                 <button
                                   type="button"
-                                  className="ml-2 cursor-pointer font-semibold underline underline-offset-2"
+                                  disabled={revertingTabId === activeTab.tabId}
+                                  className="ml-2 cursor-pointer font-semibold underline underline-offset-2 disabled:opacity-50"
                                   onClick={async () => {
+                                    const { tabId, undoId } = revert;
+                                    setRevertingTabId(tabId);
                                     const res = await api
-                                      .rollbackWorkspaceCheckpoint(tabWorkspaceId, revertUndoId, true)
+                                      .rollbackWorkspaceCheckpoint(tabWorkspaceId, undoId!, true)
                                       .catch(() => null);
-                                    setRevertBanner(res?.success ? "Revert undone." : "Could not undo the revert. Nothing further was changed.");
-                                    if (res?.success) setRevertUndoId(null);
+                                    setRevertingTabId(null);
+                                    setRevert(res?.success
+                                      ? { tabId, text: "Revert undone." }
+                                      : { tabId, undoId, text: "Could not undo the revert. Nothing further was changed." });
                                   }}
                                 >
                                   Undo the revert

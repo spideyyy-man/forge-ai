@@ -63,3 +63,4 @@ class MessageResponse(BaseModel):
 
 class ConversationResumeRequest(BaseModel):
     acknowledge_ambiguous_side_effect: bool = False
+    audit: bool = True

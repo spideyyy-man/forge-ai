@@ -503,6 +503,8 @@ async def run_agent_workflow(
                 run_facts.append(f"Plan ({source}): " + " → ".join(str(step) for step in plan))
             changed = final_state.get("modified_files") or []
             run_facts.append("Files changed: " + (", ".join(changed) if changed else "none"))
+            if final_state.get("blocked_writes"):
+                run_facts.append("NOT written (no safety snapshot could be made): " + ", ".join(final_state["blocked_writes"]))
             commands = final_state.get("executed_commands") or []
             if commands:
                 run_facts.append("Commands run: " + "; ".join(
@@ -1079,6 +1081,7 @@ async def resume_interrupted_conversation(
         True,
         _extract_work_mode(conversation.agent_type),
         prestarted_execution_id=prestarted_execution_id,
+        audit=data.audit if data else True,
     )
     return {"status": "RUNNING", "conversation_id": str(conversation_id)}
 

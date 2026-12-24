@@ -14,6 +14,12 @@ test("an audit intent arrives in plan-only mode", () => {
   assert.equal(getActiveTab(next).agentMode, "plan_only");
 });
 
+test("a reused draft follows the project the request was made about", () => {
+  const stale = createInitialStudioTabsState({ projectId: "a", projectName: "A" });
+  const next = applyStudioIntent(stale, { draft: "x" }, [], [], { projectId: "b", projectName: "B" });
+  assert.equal(getActiveTab(next).projectId, "b");
+});
+
 test("an unknown conversation changes nothing", () => {
   const state = createInitialStudioTabsState();
   assert.equal(applyStudioIntent(state, { conversationId: "gone" }, []), state);

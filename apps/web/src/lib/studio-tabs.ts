@@ -68,6 +68,7 @@ export interface StudioProposal {
   cwd?: string;
   repo_path?: string;
   message?: string;
+  purpose?: string;
 }
 
 export interface StudioApproval {
@@ -314,6 +315,9 @@ export function applyStudioIntent(
   if (!opened.tab) return opened.state;
   return updateTab(opened.state, opened.tab.tabId, (tab) => ({
     ...tab,
+    // The request was made about the current project, whatever a reused draft pointed at.
+    projectId: defaults.projectId ?? tab.projectId,
+    projectName: defaults.projectName ?? tab.projectName,
     draftText: intent.draft ?? "",
     agentMode: intent.agentMode ?? tab.agentMode,
     executionMode: "AGENT",

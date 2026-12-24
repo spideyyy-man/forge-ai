@@ -473,7 +473,10 @@ class ApiClient {
   ): Promise<{ status: string; conversation_id: string }> {
     return this.request(`/conversations/${conversationId}/resume`, {
       method: "POST",
-      body: JSON.stringify({ acknowledge_ambiguous_side_effect: acknowledgeAmbiguousSideEffect }),
+      body: JSON.stringify({
+        acknowledge_ambiguous_side_effect: acknowledgeAmbiguousSideEffect,
+        audit: window.localStorage.getItem("forge.audit") !== "off",
+      }),
     });
   }
 

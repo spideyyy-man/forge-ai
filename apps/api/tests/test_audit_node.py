@@ -56,6 +56,23 @@ async def test_local_only_audits_with_ollama_alone(calls):
 
 
 @pytest.mark.asyncio
+async def test_a_file_that_cannot_be_read_is_never_a_pass(calls, monkeypatch):
+    async def gone(*args, **kwargs):
+        raise ConnectionError("agent offline")
+
+    async def approve(**kwargs):
+        message = SimpleNamespace(content='{"verdict":"pass","summary":"ok","findings":[]}')
+        return {"success": True, "model_used": "GROQ",
+                "response": SimpleNamespace(choices=[SimpleNamespace(message=message)])}
+
+    monkeypatch.setattr(workflow, "execute_remote_tool", gone)
+    monkeypatch.setattr(workflow.model_router, "execute_completion", approve)
+    result = await workflow.audit_node(_state())
+    assert result["audit"]["verdict"] == "unavailable"
+    assert "a.py" in result["audit"]["summary"]
+
+
+@pytest.mark.asyncio
 async def test_stop_during_the_audit_cancels_instead_of_fixing(calls, monkeypatch):
     complete = workflow.model_router.execute_completion
 
