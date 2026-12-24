@@ -1,0 +1,93 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { ArrowRight, History } from "lucide-react";
+import { api } from "@/lib/api";
+import { useUIStore, type StudioIntent } from "@/stores/ui-store";
+import { Button } from "@/components/ui/button";
+import type { Conversation } from "@/types";
+
+const IDEAS = [
+  "Explain how this project is put together",
+  "Find and fix one bug, then show me the diff",
+  "Add tests for the riskiest code",
+];
+
+/** Home for a ready setup: say what you want, or pick up a recent task. Nothing is sent from here. */
+export function HomeStart({ projectName }: { projectName: string }) {
+  const router = useRouter();
+  const [text, setText] = useState("");
+  const [recent, setRecent] = useState<Conversation[]>([]);
+
+  useEffect(() => {
+    api.getConversations().then((list) => setRecent(list.slice(0, 4)), () => setRecent([]));
+  }, []);
+
+  const open = (intent: StudioIntent) => {
+    useUIStore.getState().setStudioIntent(intent);
+    router.push("/agent-studio");
+  };
+
+  return (
+    <div className="space-y-6">
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (text.trim()) open({ draft: text.trim() });
+        }}
+        className="forge-plate space-y-3 rounded-xl p-4"
+      >
+        <label htmlFor="home-task" className="block text-base font-semibold text-white">
+          What should change in {projectName}?
+        </label>
+        <textarea
+          id="home-task"
+          rows={3}
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          className="w-full resize-none rounded-lg border border-border bg-background px-3 py-2 text-sm text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60"
+        />
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <ul className="flex flex-wrap gap-2" aria-label="Example tasks">
+            {IDEAS.map((idea) => (
+              <li key={idea}>
+                <button
+                  type="button"
+                  onClick={() => setText(idea)}
+                  className="cursor-pointer rounded-full border border-border px-3 py-1 text-xs text-slate-300 hover:border-ember/50 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60"
+                >
+                  {idea}
+                </button>
+              </li>
+            ))}
+          </ul>
+          <Button type="submit" size="sm" disabled={!text.trim()}>
+            Continue in Studio <ArrowRight aria-hidden className="h-3.5 w-3.5" />
+          </Button>
+        </div>
+        <p className="text-xs text-muted-foreground">You can pick the model and mode there before sending.</p>
+      </form>
+
+      {recent.length > 0 && (
+        <section aria-labelledby="recent-tasks" className="space-y-2">
+          <h2 id="recent-tasks" className="text-sm font-semibold text-white">Pick up where you left off</h2>
+          <ul className="grid gap-2 sm:grid-cols-2">
+            {recent.map((task) => (
+              <li key={task.id}>
+                <button
+                  type="button"
+                  onClick={() => open({ conversationId: task.id })}
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2.5 text-left text-sm text-slate-200 hover:border-border-strong hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60"
+                >
+                  <History aria-hidden className="h-4 w-4 shrink-0 text-muted" />
+                  <span className="truncate">{task.title || "Untitled task"}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
+  );
+}

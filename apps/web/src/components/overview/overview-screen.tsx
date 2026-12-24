@@ -7,6 +7,7 @@ import { useSystemStore } from "@/stores/system-store";
 import { useUIStore } from "@/stores/ui-store";
 import { computeReadiness, StepDisplayStatus } from "@/lib/setup-status";
 import { Button } from "@/components/ui/button";
+import { HomeStart } from "@/components/overview/home-start";
 import { Badge } from "@/components/ui/badge";
 import {
   Laptop,
@@ -186,6 +187,8 @@ export function OverviewScreen() {
           </Button>
         </div>
       )}
+
+      {readiness.allReady && activeProject && <HomeStart projectName={activeProject.name} />}
 
       <ol aria-label="Setup steps" className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface">
         {steps.map((step) => {

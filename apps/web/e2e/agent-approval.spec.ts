@@ -251,3 +251,24 @@ test("shows run stages and model switches, and jumps to usage with Ctrl+K", asyn
     await page.screenshot({ path: `${process.env.SHOTS}/studio-mobile.png` });
   }
 });
+
+test("starts a task from home without sending it, and finds tasks with Ctrl+K", async ({ page }) => {
+  await mockApi(page);
+  let sent = 0;
+  page.on("request", (request) => { if (request.method() === "POST" && request.url().includes("/messages")) sent += 1; });
+  await signInAndOpenConversation(page);
+
+  await page.getByRole("link", { name: "Overview" }).first().click();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/home.png`, fullPage: true });
+  await page.getByLabel(/What should change in/).fill("add a health check");
+  await page.getByRole("button", { name: "Continue in Studio" }).click();
+  await expect(page.getByLabel("Describe a coding task")).toHaveValue("add a health check");
+
+  await page.getByRole("link", { name: "Overview" }).first().click();
+  await page.keyboard.press("Control+k");
+  await page.getByLabel("Search pages and actions").fill("acceptance task");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/agent-studio/);
+  await expect(page.getByRole("tab", { name: conversation.title })).toHaveAttribute("aria-selected", "true");
+  expect(sent).toBe(0);
+});

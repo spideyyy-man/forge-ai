@@ -19,6 +19,7 @@ import { AuditCard } from "@/components/studio/audit-card";
 import { ForgeRail } from "@/components/studio/forge-rail";
 import { ModelSwitchNotice } from "@/components/studio/model-switch-notice";
 import {
+  applyStudioIntent,
   agentModeToApiType,
   applyHydratedConversation,
   applyExecutionEventPageToTabs,
@@ -689,6 +690,18 @@ export default function AgentStudioPage() {
       reconcileTabsWithBackend(prev, conversations, projects, deepLinkConvId, fallbackDefaults)
     );
   }, [user?.id, conversationsLoaded, hasLoadedWorkspaces, conversations, projects, activeProject]);
+
+  // Another page (home, Ctrl+K) asked for a task to be opened or started.
+  const studioIntent = useUIStore((s) => s.studioIntent);
+  useEffect(() => {
+    if (!studioIntent || !user?.id || reconciledUserIdRef.current !== user.id) return;
+    useUIStore.getState().setStudioIntent(null);
+    const defaults = {
+      projectId: activeProject?.id ?? projects[0]?.id ?? null,
+      projectName: activeProject?.name ?? projects[0]?.name ?? null,
+    };
+    setTabsState((prev) => applyStudioIntent(prev, studioIntent, conversations, projects, defaults));
+  }, [studioIntent, user?.id, conversations, projects, activeProject, conversationsLoaded]);
 
   // Keep draft tabs without a project attached to the default activeProject once projects load.
   useEffect(() => {

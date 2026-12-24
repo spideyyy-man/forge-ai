@@ -1,6 +1,11 @@
 import { create } from "zustand";
 
 export type ToastKind = "success" | "error" | "info";
+export interface StudioIntent {
+  conversationId?: string;
+  draft?: string;
+}
+
 export interface Toast {
   id: string;
   kind: ToastKind;
@@ -13,6 +18,8 @@ interface UIState {
   activeTab: string;
   isPairingDialogOpen: boolean;
   toasts: Toast[];
+  studioIntent: StudioIntent | null; // what Agent Studio should open next
+  setStudioIntent: (intent: StudioIntent | null) => void;
   toggleSidebar: () => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
   setMobileNavOpen: (open: boolean) => void;
@@ -29,6 +36,8 @@ export const useUIStore = create<UIState>((set) => ({
   activeTab: "overview",
   isPairingDialogOpen: false,
   toasts: [],
+  studioIntent: null,
+  setStudioIntent: (studioIntent) => set({ studioIntent }),
   toggleSidebar: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
   setSidebarCollapsed: (collapsed) => set({ sidebarCollapsed: collapsed }),
   setMobileNavOpen: (open) => set({ mobileNavOpen: open }),

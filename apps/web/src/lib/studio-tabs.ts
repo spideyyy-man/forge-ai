@@ -292,6 +292,23 @@ export function createConversationTab(
   };
 }
 
+/** Open what another page asked for. A draft is only filled in; the user still sends it. */
+export function applyStudioIntent(
+  state: StudioTabsState,
+  intent: { conversationId?: string; draft?: string },
+  conversations: Conversation[],
+  projects: Project[] = [],
+  defaults: DraftTabDefaults = {}
+): StudioTabsState {
+  if (intent.conversationId) {
+    const conversation = conversations.find((item) => item.id === intent.conversationId);
+    return conversation ? openConversationTab(state, conversation, projects).state : state;
+  }
+  const opened = openNewDraftTab(state, defaults);
+  if (!opened.tab) return opened.state;
+  return updateTab(opened.state, opened.tab.tabId, (tab) => ({ ...tab, draftText: intent.draft ?? "" }));
+}
+
 export function createInitialStudioTabsState(defaults: DraftTabDefaults = {}): StudioTabsState {
   const first = createDraftTab(defaults);
   return {
