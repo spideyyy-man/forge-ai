@@ -45,6 +45,6 @@ async def test_coding_node_uses_registered_git_checkpoint_tool(monkeypatch):
         "message": "Forge auto-checkpoint before task conversa",
     }
     assert kwargs["user_id"] == "user-1"
-    assert kwargs["timeout_seconds"] == 20
+    assert kwargs["timeout_seconds"] == 60
     assert captured["before_first_write"] is not None
     assert result["forge_checkpoint_id"] == "checkpoint-123"
