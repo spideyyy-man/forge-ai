@@ -13,7 +13,7 @@ from app.core.database import engine, get_db, AsyncSessionLocal
 from app.core.deps import authenticate_access_token
 from app.core.security import verify_device_token
 from app.models.device import Device, DeviceStatus
-from app.api import auth, devices, workspaces, projects, providers, conversations, tasks, health, settings as settings_routes, intelligence, skills, skill_intelligence, registered_agents, executions
+from app.api import auth, devices, workspaces, projects, providers, conversations, tasks, health, settings as settings_routes, intelligence, skills, skill_intelligence, registered_agents, executions, usage
 from app.websocket.manager import connection_manager
 from app.websocket.handlers import handle_websocket_message
 
@@ -163,6 +163,7 @@ async def global_exception_handler(request: Request, exc: Exception):
 
 
 # Include routers
+app.include_router(usage.router, prefix="/api/usage", tags=["Usage"])
 app.include_router(health.router, prefix="/api", tags=["Health"])
 app.include_router(auth.router, prefix="/api/auth", tags=["Authentication"])
 app.include_router(devices.router, prefix="/api/devices", tags=["Devices"])

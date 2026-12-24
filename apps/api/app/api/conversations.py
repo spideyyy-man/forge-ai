@@ -144,6 +144,9 @@ async def run_agent_workflow(
         logger.error("run_agent_workflow: invalid user/conversation id")
         return
 
+    from app.providers.usage import set_usage_context
+    set_usage_context(user_uuid, conv_uuid)
+
     async with AsyncSessionLocal() as db:
         # Check active device for user
         # Use the agent only if it's actually connected over WebSocket. Pick the first

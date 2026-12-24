@@ -41,6 +41,7 @@ import {
   SkillIntelSearchResult,
   SkillIntelDivergenceSummary,
   SkillTrustStatus,
+  UsageSummary,
 } from "@/types";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
@@ -106,6 +107,10 @@ class ApiClient {
 
   async getCurrentUser(): Promise<User> {
     return this.request("/auth/me");
+  }
+
+  async getUsage(days = 30): Promise<UsageSummary> {
+    return this.request(`/usage?days=${days}`);
   }
 
   // Devices

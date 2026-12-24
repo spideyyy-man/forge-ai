@@ -1,0 +1,103 @@
+"use client";
+
+import React, { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { Search } from "lucide-react";
+import { useUIStore } from "@/stores/ui-store";
+
+const PAGES: [string, string][] = [
+  ["Overview", "/"], ["Projects", "/projects"], ["Agent Studio", "/agent-studio"], ["Models and keys", "/models"],
+  ["Usage", "/usage"], ["Skills", "/skills"], ["Transport", "/transport"], ["Settings", "/settings"],
+];
+
+/** Ctrl+K / Cmd+K: type where you want to go. The native dialog supplies focus trapping and Escape. */
+export function CommandMenu() {
+  const router = useRouter();
+  const setPairing = useUIStore((s) => s.setIsPairingDialogOpen);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [query, setQuery] = useState("");
+  const [index, setIndex] = useState(0);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        if (dialog.current?.open) dialog.current.close();
+        else {
+          setQuery("");
+          setIndex(0);
+          dialog.current?.showModal();
+        }
+      }
+    };
+    const onOpen = () => {
+      setQuery("");
+      setIndex(0);
+      dialog.current?.showModal();
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("forge:command-menu", onOpen);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("forge:command-menu", onOpen);
+    };
+  }, []);
+
+  const commands = [
+    ...PAGES.map(([label, href]) => ({ label, run: () => router.push(href) })),
+    { label: "Connect a device", run: () => setPairing(true) },
+  ].filter((c) => c.label.toLowerCase().includes(query.trim().toLowerCase()));
+
+  const run = (i: number) => {
+    const command = commands[i];
+    if (!command) return;
+    dialog.current?.close();
+    command.run();
+  };
+
+  return (
+    <dialog
+      ref={dialog}
+      aria-label="Command menu"
+      onClick={(e) => e.target === e.currentTarget && e.currentTarget.close()}
+      className="forge-plate m-auto mt-[15vh] w-[min(32rem,92vw)] rounded-xl p-0 text-foreground backdrop:bg-black/60 backdrop:backdrop-blur-sm"
+    >
+      <div className="flex items-center gap-2 border-b border-border px-3">
+        <Search aria-hidden className="h-4 w-4 text-muted" />
+        <input
+          autoFocus
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setIndex(0);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              e.preventDefault();
+              const step = e.key === "ArrowDown" ? 1 : -1;
+              setIndex((i) => (i + step + commands.length) % Math.max(commands.length, 1));
+            } else if (e.key === "Enter") run(index);
+          }}
+          aria-label="Search pages and actions"
+          placeholder="Where to?"
+          className="h-12 w-full bg-transparent text-sm outline-none"
+        />
+      </div>
+      <ul className="max-h-72 overflow-y-auto p-1.5">
+        {commands.map((c, i) => (
+          <li key={c.label}>
+            <button
+              type="button"
+              onClick={() => run(i)}
+              onMouseMove={() => setIndex(i)}
+              className={`w-full rounded-md px-3 py-2 text-left text-sm ${i === index ? "bg-ember text-on-ember" : "text-slate-200"}`}
+            >
+              {c.label}
+            </button>
+          </li>
+        ))}
+        {!commands.length && <li className="px-3 py-2 text-sm text-muted">No match.</li>}
+      </ul>
+    </dialog>
+  );
+}

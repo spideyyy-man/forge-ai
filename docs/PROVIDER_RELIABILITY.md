@@ -51,3 +51,7 @@ The unit tests use synthetic provider exceptions and mocked LiteLLM calls. They 
 - A model that just failed (rate limit, outage, missing) moves to the back of the list for a while; a pinned model stays first.
 - A rate-limited key rotates to the next key without retrying. A key rejected with 401 is skipped for the rest of the request.
 - Tool-using tasks skip models marked as not supporting tools.
+
+## Usage tracking
+
+Every model call made during a run is stored in `model_usage`: provider, model, outcome, token counts, latency and estimated cost. No prompt or answer text is stored. The Usage page (`/usage`, API `GET /api/usage`) shows totals, per-provider status and recent failures. Token counts are estimated when a provider does not report them, cost uses LiteLLM's list prices, and remaining quota is not tracked. Status reflects the most recent call, not a live probe.

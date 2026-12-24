@@ -6,6 +6,16 @@ const conversation = { id: "e2e-conversation", title: "Approval acceptance task"
 const device = { id: "e2e-device", name: "E2E Local Agent", device_type: "WINDOWS", status: "ACTIVE", is_connected: true, os_info: "Windows", created_at: new Date().toISOString() };
 const workspace = { id: "e2e-workspace", device_id: device.id, name: "E2E Workspace", root_path: "C:/forge-e2e", is_active: true, created_at: new Date().toISOString() };
 
+const totals = { calls: 4, failures: 1, prompt_tokens: 12000, completion_tokens: 2400, cost_usd: 0.031, unpriced_calls: 0, estimated_calls: 1 };
+const usageFixture = {
+  days: 30,
+  total: totals,
+  providers: [{ provider: "GROQ", status: "cooling", ...totals }, { provider: "GEMINI", status: "ready", ...totals }],
+  daily: [{ date: "2026-12-23", ...totals, prompt_tokens: 4000 }, { date: "2026-12-24", ...totals }],
+  tasks: [{ conversation_id: conversation.id, title: conversation.title, ...totals }],
+  switches: [{ at: "2026-12-24T05:00:00+00:00", provider: "GROQ", model: "groq/llama", reason: "rate_limited" }],
+};
+
 type ReplayEvent = {
   sequence: number;
   message_id: string;
@@ -59,6 +69,7 @@ async function mockApi(
     else if (path === `/conversations/${conversation.id}/run`) body = { status: "RUNNING", conversation_id: conversation.id, pending_approval: null, events: [] };
     else if (path === "/settings/approval-policy") body = { modes: { file_read: "auto", file_write: "approve", command_exec: "approve", git_write: "approve" } };
     else if (path === "/skills/preferences") body = { enabled_skill_ids: [] };
+    else if (path === "/usage") body = usageFixture;
     else if (path.startsWith("/health")) body = { status: "ok" };
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
   });
@@ -192,4 +203,44 @@ test("recovers sequence gaps and replays a new execution generation after reconn
   await page.waitForTimeout(100);
   await expect(page.getByText("Task activity (1 step)")).toBeVisible();
   await expect(page.getByRole("region", { name: "Task activity" }).getByText("Reading src/new-generation.ts")).toHaveCount(1);
+});
+
+test("shows run stages and model switches, and jumps to usage with Ctrl+K", async ({ page }) => {
+  await mockApi(page);
+  let browserSocket: WebSocketRoute | undefined;
+  await page.routeWebSocket(/\/ws\/user\//, (socket) => {
+    browserSocket = socket;
+    socket.onMessage((raw) => {
+      if (JSON.parse(String(raw)).type === "auth") socket.send(JSON.stringify({ type: "auth_success" }));
+    });
+  });
+  await signInAndOpenConversation(page);
+  await page.waitForTimeout(500);
+
+  const stages = page.getByRole("navigation", { name: "Run stages" });
+  await stages.getByRole("button", { name: "Test" }).click();
+  await expect(stages.getByText("No commands or tests run yet.")).toBeVisible();
+
+  const call = { type: "agent_event", event_type: "model_call", conversation_id: conversation.id };
+  browserSocket!.send(JSON.stringify({ ...call, provider: "GROQ", model: "groq/llama", ok: false, reason: "rate_limited" }));
+  browserSocket!.send(JSON.stringify({ ...call, provider: "GEMINI", model: "gemini/flash", ok: true, switched_from: "groq/llama" }));
+  await expect(page.getByText("GROQ hit its rate limit. Switched to gemini/flash.")).toBeVisible();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/studio.png` });
+
+  await page.keyboard.press("Control+k");
+  const menu = page.getByRole("dialog", { name: "Command menu" });
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/menu.png` });
+  await menu.getByLabel("Search pages and actions").fill("usa");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/usage$/);
+  await expect(page.getByText("Cooling down")).toBeVisible();
+  await expect(page.getByText("14,400").first()).toBeVisible();
+  if (process.env.SHOTS) {
+    await page.screenshot({ path: `${process.env.SHOTS}/usage.png`, fullPage: true });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.screenshot({ path: `${process.env.SHOTS}/usage-mobile.png` });
+    await page.goto(`/agent-studio?c=${conversation.id}`);
+    await expect(stages).toBeVisible();
+    await page.screenshot({ path: `${process.env.SHOTS}/studio-mobile.png` });
+  }
 });

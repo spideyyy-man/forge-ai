@@ -850,3 +850,22 @@ export interface SkillIntelSearchResult {
   repository?: string;
   installs_hint?: string;
 }
+
+export interface UsageTotals {
+  calls: number;
+  failures: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  cost_usd: number;
+  unpriced_calls: number;
+  estimated_calls: number;
+}
+
+export interface UsageSummary {
+  days: number;
+  total: UsageTotals;
+  providers: (UsageTotals & { provider: string; status: string })[];
+  daily: (UsageTotals & { date: string })[];
+  tasks: (UsageTotals & { conversation_id: string; title: string })[];
+  switches: { at: string; provider: string; model: string; reason: string | null }[];
+}

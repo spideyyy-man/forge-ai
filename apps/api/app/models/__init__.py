@@ -13,6 +13,7 @@ from app.models.provider import ModelEntry, ProviderAccount, ProviderType, Speed
 from app.models.registered_agent import RegisteredAgent, RegisteredAgentStatus
 from app.models.run import AgentRun, AgentRunStatus
 from app.models.task import AgentTask, AgentTaskStatus, TaskComplexity
+from app.models.usage import ModelUsage
 from app.models.user import User
 from app.models.workspace import Workspace
 
@@ -51,4 +52,5 @@ __all__ = [
     "RegisteredAgentStatus",
     "ApprovalPolicy",
     "LoginAttemptBucket",
+    "ModelUsage",
 ]

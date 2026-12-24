@@ -21,6 +21,7 @@ function getPageTitle(pathname: string): string {
   if (pathname === "/intelligence") return "Code Index";
   if (pathname === "/transport") return "Transport";
   if (pathname === "/skills") return "Skills";
+  if (pathname === "/usage") return "Usage";
   if (pathname === "/full-stack") return "Full Stack";
   return "FORGE AI";
 }
@@ -112,6 +113,14 @@ export const Topbar = () => {
 
       {/* Right: Actionable Model + Agent status + Account */}
       <div className="flex items-center gap-2 shrink-0">
+        <button
+          type="button"
+          onClick={() => window.dispatchEvent(new Event("forge:command-menu"))}
+          className="hidden sm:inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated/80 px-2.5 text-xs text-slate-300 hover:border-border-strong hover:text-white cursor-pointer"
+        >
+          Jump to <kbd className="font-mono text-muted">Ctrl K</kbd>
+        </button>
+
         <Link
           href="/models"
           className={`inline-flex items-center gap-1.5 h-8 rounded-lg border px-2.5 text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60 ${

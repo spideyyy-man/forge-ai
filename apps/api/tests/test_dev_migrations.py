@@ -56,7 +56,8 @@ def _assert_head_schema(database_path):
             revision = connection.exec_driver_sql(
                 "SELECT version_num FROM alembic_version"
             ).scalar_one()
-        assert revision == "20261209_04"
+        assert revision == "20261224_01"
+        assert "model_usage" in inspector.get_table_names()
     finally:
         engine.dispose()
 

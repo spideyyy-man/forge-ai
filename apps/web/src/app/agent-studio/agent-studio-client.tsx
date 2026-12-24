@@ -14,6 +14,8 @@ import { computeReadiness } from "@/lib/setup-status";
 import { normalizeProjectSettingsForUI, resolveChildPath } from "@/lib/project-defaults";
 import { StudioToolsDrawer } from "@/components/studio/studio-tools-drawer";
 import { StudioTabStrip } from "@/components/studio/studio-tab-strip";
+import { ForgeRail } from "@/components/studio/forge-rail";
+import { ModelSwitchNotice } from "@/components/studio/model-switch-notice";
 import {
   agentModeToApiType,
   applyHydratedConversation,
@@ -1628,6 +1630,9 @@ export default function AgentStudioPage() {
                   </Button>
                 </div>
               )}
+
+              {activeTab.executionMode === "AGENT" && <ForgeRail key={activeTab.tabId} tab={activeTab} />}
+              <ModelSwitchNotice conversationId={activeTab.conversationId} />
 
               {/* Contextual Prerequisite Setup Card */}
               {storesLoaded && !readiness.allReady && (

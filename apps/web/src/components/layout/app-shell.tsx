@@ -2,6 +2,8 @@
 
 import React, { useEffect } from "react";
 import { usePathname } from "next/navigation";
+import { MotionConfig } from "framer-motion";
+import { CommandMenu } from "@/components/layout/command-menu";
 import { Sidebar } from "@/components/layout/sidebar";
 import { Topbar } from "@/components/layout/topbar";
 import { DevicePairingModal } from "@/components/devices/device-pairing-modal";
@@ -159,12 +161,16 @@ export const AppShell = ({ children }: { children: React.ReactNode }) => {
                 : "min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6 sm:py-6"
             }
           >
-            {children}
+            {/* A short rise on each page change; CSS only, off with reduced motion. */}
+            <div key={pathname} className={isFullBleedRoute ? "forge-page h-full" : "forge-page"}>
+              {children}
+            </div>
           </main>
         </div>
 
         <DevicePairingModal />
         <Toaster />
+        <CommandMenu />
       </div>
     );
   }
@@ -172,7 +178,8 @@ export const AppShell = ({ children }: { children: React.ReactNode }) => {
   return (
     <>
       <AppBootstrap />
-      {content}
+      {/* Framer animations follow the system's reduced-motion setting. */}
+      <MotionConfig reducedMotion="user">{content}</MotionConfig>
     </>
   );
 };

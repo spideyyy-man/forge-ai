@@ -7,6 +7,7 @@ import time
 import importlib
 from app.providers.registry import MODEL_REGISTRY, ModelCapability
 from app.privacy.engine import PrivacyEngine
+from app.providers import usage
 from app.providers.reliability import classify_provider_error, provider_health, retry_delay
 
 logger = logging.getLogger(__name__)
@@ -178,6 +179,10 @@ def assemble_candidates(configured_providers, avail, discovered_ok, all_discover
         }
         for d in merged
     ]
+
+
+# Providers known to accept stream_options; elsewhere token counts are estimated.
+_STREAM_USAGE = {"OPENAI", "GROQ", "DEEPSEEK", "OPENROUTER", "ANTHROPIC", "GEMINI"}
 
 
 class RouterPolicy:
@@ -355,9 +360,11 @@ class ModelRouter:
         from types import SimpleNamespace
 
         content_parts: List[str] = []
+        stream_usage = None
         tool_calls_by_idx: Dict[int, Dict[str, Any]] = {}
 
         async for chunk in stream_response:
+            stream_usage = getattr(chunk, "usage", None) or stream_usage
             choices = getattr(chunk, "choices", None) or []
             if not choices:
                 continue
@@ -415,9 +422,21 @@ class ModelRouter:
             content="".join(content_parts),
             tool_calls=assembled_tcs or None,
         )
-        return SimpleNamespace(choices=[SimpleNamespace(message=msg)])
+        return SimpleNamespace(choices=[SimpleNamespace(message=msg)], usage=stream_usage)
 
-    async def execute_completion(
+    async def execute_completion(self, messages: List[Dict[str, Any]], *args, **kwargs) -> Dict[str, Any]:
+        """Run a completion (see `_execute`) and record its usage."""
+        result = await self._execute(messages, *args, **kwargs)
+        await usage.record(result, messages)
+        return result
+
+    async def stream_completion(self, messages: List[Dict[str, Any]], *args, **kwargs) -> Dict[str, Any]:
+        """Stream a completion (see `_stream`) and record its usage."""
+        result = await self._stream(messages, *args, **kwargs)
+        await usage.record(result, messages)
+        return result
+
+    async def _execute(
         self,
         messages: List[Dict[str, Any]],
         tools: Optional[List[Dict[str, Any]]] = None,
@@ -481,6 +500,8 @@ class ModelRouter:
             msgs = _apply_prompt_cache(bounded_messages, model.provider)
             for ki, api_key in enumerate(keys):
                 kwargs: Dict[str, Any] = {"model": model.litellm_id, "messages": msgs, "stream": want_stream}
+                if want_stream and model.provider in _STREAM_USAGE:
+                    kwargs["stream_options"] = {"include_usage": True}
                 if api_key:
                     kwargs["api_key"] = api_key
                 if getattr(model, "api_base", None):
@@ -514,7 +535,8 @@ class ModelRouter:
                         failure = classify_provider_error(exc)
                         provider_health.record_failure(model.provider, model.litellm_id, failure)
                         errors.append(f"{model.litellm_id} stream interrupted: {safe_err}")
-                        fallback_chain.append({"model": model.litellm_id, "provider": model.provider, "error": safe_err})
+                        fallback_chain.append({"model": model.litellm_id, "provider": model.provider, "error": safe_err,
+                                               "category": classify_provider_error(exc).category})
                         self.fallback_history.append({"timestamp": time.time(), "model": model.litellm_id, "error": safe_err})
                         return {
                             "success": False,
@@ -526,6 +548,7 @@ class ModelRouter:
                     if want_stream and tools and not _is_rate_limit(exc):
                         try:
                             non_stream_kwargs = {**kwargs, "stream": False}
+                            non_stream_kwargs.pop("stream_options", None)
                             start_time = time.time()
                             response = await _provider_request_with_retry(
                                 non_stream_kwargs,
@@ -549,7 +572,8 @@ class ModelRouter:
                     if classify_provider_error(exc).status_code == 401:
                         rejected_keys.add((model.provider, api_key))
                     errors.append(f"{model.litellm_id} failed: {safe_err}")
-                    fallback_chain.append({"model": model.litellm_id, "provider": model.provider, "error": safe_err})
+                    fallback_chain.append({"model": model.litellm_id, "provider": model.provider, "error": safe_err,
+                                               "category": classify_provider_error(exc).category})
                     self.fallback_history.append({"timestamp": time.time(), "model": model.litellm_id, "error": safe_err})
                     if _is_rate_limit(exc) and ki + 1 < len(keys):
                         logger.warning(f"[ModelRouter] {model.litellm_id} rate-limited; rotating to next key")
@@ -563,7 +587,7 @@ class ModelRouter:
             "fallback_chain": fallback_chain,
         }
 
-    async def stream_completion(
+    async def _stream(
         self,
         messages: List[Dict[str, Any]],
         policy: str = RouterPolicy.QUALITY,
@@ -623,6 +647,8 @@ class ModelRouter:
             msgs = _apply_prompt_cache(bounded_messages, model.provider)
             for ki, api_key in enumerate(keys):
                 kwargs: Dict[str, Any] = {"model": model.litellm_id, "messages": msgs, "stream": True}
+                if model.provider in _STREAM_USAGE:
+                    kwargs["stream_options"] = {"include_usage": True}
                 if api_key:
                     kwargs["api_key"] = api_key
                 if getattr(model, "api_base", None):
@@ -633,8 +659,10 @@ class ModelRouter:
                     logger.info(f"[ModelRouter] Streaming {model.litellm_id} (key {ki + 1}/{len(keys)})")
                     response = await _provider_request_with_retry(kwargs, provider=model.provider, model=model.litellm_id, api_key=api_key, spare_key=ki + 1 < len(keys))
                     full = ""
+                    stream_usage = None
                     stream_consumption_started = True
                     async for chunk in response:
+                        stream_usage = getattr(chunk, "usage", None) or stream_usage
                         try:
                             delta = chunk.choices[0].delta.content or ""
                         except Exception:
@@ -647,6 +675,7 @@ class ModelRouter:
                     return {
                         "success": True,
                         "text": full,
+                        "usage": stream_usage,
                         "model_used": model.litellm_id,
                         "provider": model.provider,
                         "latency_ms": (time.time() - start_time) * 1000,
@@ -658,7 +687,8 @@ class ModelRouter:
                     if classify_provider_error(exc).status_code == 401:
                         rejected_keys.add((model.provider, api_key))
                     errors.append(f"{model.litellm_id} failed: {safe_err}")
-                    fallback_chain.append({"model": model.litellm_id, "provider": model.provider, "error": safe_err})
+                    fallback_chain.append({"model": model.litellm_id, "provider": model.provider, "error": safe_err,
+                                               "category": classify_provider_error(exc).category})
                     self.fallback_history.append({"timestamp": time.time(), "model": model.litellm_id, "error": safe_err})
                     if stream_consumption_started:
                         provider_health.record_failure(model.provider, model.litellm_id, classify_provider_error(exc))
