@@ -3,7 +3,9 @@
 Everything is isolated (temporary database, home folder and workspace) and uses a scripted
 model, so it needs no key and touches nothing of yours. Run from the repository root:
 
-    apps/api/venv/Scripts/python.exe scripts/e2e/run.py [--keep]
+    apps/api/venv/Scripts/python.exe scripts/e2e/run.py [--keep] [--ui]
+
+--ui drives the web app in a browser instead of the API checks (needs apps/web installed).
 """
 import asyncio
 import json
@@ -20,7 +22,7 @@ import httpx
 import websockets
 
 ROOT = Path(__file__).resolve().parents[2]
-API_PORT, MODEL_PORT = 8317, 8399
+API_PORT, MODEL_PORT, WEB_PORT = 8317, 8399, 3220
 BASE = f"http://127.0.0.1:{API_PORT}"
 
 
@@ -79,7 +81,7 @@ def main() -> int:
     env = {**os.environ, "ENVIRONMENT": "development", "DEBUG": "false",
            "DATABASE_URL": f"sqlite+aiosqlite:///{(temp / 'e2e.db').as_posix()}",
            "SECRET_KEY": secrets.token_hex(32), "ALLOW_PRIVATE_PROVIDER_NETWORKS": "true",
-           "PYTHONUNBUFFERED": "1"}
+           "CORS_ORIGINS": f"http://127.0.0.1:{WEB_PORT}", "PYTHONUNBUFFERED": "1"}
     processes = []
 
     def start(name, args, cwd, environment=env):
@@ -126,6 +128,13 @@ def main() -> int:
         conversation = client.post("/api/conversations/", json={
             "project_id": project["id"], "title": "e2e", "agent_type": "engineer",
             "execution_mode": "AGENT"}).raise_for_status().json()
+
+        if "--ui" in sys.argv:  # drive the real web app in a browser, then stop
+            web_env = {**os.environ, "E2E_PORT": str(WEB_PORT), "LIVE_EMAIL": account["email"],
+                       "LIVE_PASSWORD": account["password"], "NEXT_PUBLIC_API_URL": f"{BASE}/api",
+                       "NEXT_PUBLIC_WS_URL": f"ws://127.0.0.1:{API_PORT}/ws/user"}
+            return subprocess.run([shutil.which("npx") or "npx", "playwright", "test", "e2e/live.spec.ts"],
+                                  cwd=ROOT / "apps/web", env=web_env).returncode
 
         asked = []
         events = asyncio.run(drive(client, token, user_id, conversation["id"],

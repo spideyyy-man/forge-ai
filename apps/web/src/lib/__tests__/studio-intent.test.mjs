@@ -6,6 +6,7 @@ test("a draft intent opens a filled, unsent task", () => {
   const next = applyStudioIntent(createInitialStudioTabsState(), { draft: "add tests" }, []);
   assert.equal(getActiveTab(next).draftText, "add tests");
   assert.equal(getActiveTab(next).runStatus, "idle");
+  assert.equal(next.tabs.length, 1, "an untouched draft is reused");
 });
 
 test("an unknown conversation changes nothing", () => {

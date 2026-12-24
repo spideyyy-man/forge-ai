@@ -55,7 +55,9 @@ export interface StudioBatchEditItem {
 }
 
 export interface StudioProposal {
-  kind: "edit" | "batch_edit" | "command" | "commit";
+  kind: "edit" | "batch_edit" | "command" | "commit" | "read";
+  tool?: string;
+  args?: Record<string, unknown>;
   path?: string;
   diff?: string;
   additions?: number;
@@ -304,7 +306,11 @@ export function applyStudioIntent(
     const conversation = conversations.find((item) => item.id === intent.conversationId);
     return conversation ? openConversationTab(state, conversation, projects).state : state;
   }
-  const opened = openNewDraftTab(state, defaults);
+  // Reuse an untouched draft rather than leaving an empty tab behind.
+  const active = getActiveTab(state);
+  const opened = !active.conversationId && !active.draftText.trim()
+    ? { state, tab: active }
+    : openNewDraftTab(state, defaults);
   if (!opened.tab) return opened.state;
   return updateTab(opened.state, opened.tab.tabId, (tab) => ({ ...tab, draftText: intent.draft ?? "" }));
 }

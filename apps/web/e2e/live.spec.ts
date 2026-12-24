@@ -1,0 +1,49 @@
+import { expect, test } from "@playwright/test";
+
+// The real UI against the real API, agent and scripted model. Started by:
+//   scripts/e2e/run.py --ui
+test.skip(!process.env.LIVE_PASSWORD, "needs the stack that scripts/e2e/run.py --ui starts");
+
+test("a task from home to an audited change, through the real stack", async ({ page }) => {
+  test.setTimeout(240_000);
+  const shot = async (name: string) => {
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/live-${name}.png` });
+  };
+  const problems: string[] = [];
+  page.on("pageerror", (error) => problems.push(error.message));
+  page.on("response", (response) => {
+    if (response.url().includes("/api/") && response.status() >= 400 && response.status() !== 401)
+      problems.push(`${response.status()} ${new URL(response.url()).pathname}`);
+  });
+
+  await page.goto("/");
+  await page.getByLabel("Email").fill(process.env.LIVE_EMAIL!);
+  await page.getByLabel("Password").fill(process.env.LIVE_PASSWORD!);
+  await page.getByRole("button", { name: "Sign in" }).click();
+
+  await page.getByLabel(/What should change in/).fill("Create hello.py that prints 1 to 10, then run it.");
+  await page.getByRole("button", { name: "Continue in Studio" }).click();
+  await expect(page.getByLabel("Describe a coding task")).toHaveValue(/hello\.py/, { timeout: 60_000 });
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+  await page.getByRole("button", { name: "Send task to the agent" }).click();
+
+  // Review mode also asks before reading.
+  await page.getByRole("button", { name: "Allow reading" }).click({ timeout: 90_000 });
+  await page.getByRole("button", { name: "Approve & apply" }).click({ timeout: 90_000 });
+  await shot("command-approval");
+  await page.getByRole("button", { name: "Approve & run" }).click({ timeout: 60_000 });
+  await expect(page.getByText("Audit passed")).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByText(/Forge run record/)).toBeVisible({ timeout: 60_000 });
+  await shot("done");
+  await expect(page.getByRole("button", { name: "Review", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText(/\dh ago/)).toHaveCount(0);
+
+  await page.reload();
+  await expect(page.getByText("Audit passed")).toBeVisible({ timeout: 60_000 });
+  await shot("reloaded");
+
+  await page.goto("/usage");
+  await expect(page.getByText("CUSTOM").first()).toBeVisible({ timeout: 60_000 });
+  await shot("usage");
+  expect(problems).toEqual([]);
+});

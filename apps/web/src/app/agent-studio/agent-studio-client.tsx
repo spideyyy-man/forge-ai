@@ -257,7 +257,9 @@ function ApprovalCard({
         ? `${p.created ? "Create" : "Edit"} ${p.path}`
         : p.kind === "command"
           ? "Run terminal command"
-          : "Commit git changes";
+          : p.kind === "read"
+            ? "Read from your project"
+            : "Commit git changes";
 
   return (
     <div
@@ -287,6 +289,8 @@ function ApprovalCard({
               ? "Review the proposed diff below before applying it to your local workspace."
               : p.kind === "command"
                 ? "Review this command carefully before allowing the local agent to execute it."
+                : p.kind === "read"
+                  ? "Nothing changes. What is read may be sent to your model provider."
                 : "Review the commit message before creating a local git commit."}
         </p>
 
@@ -323,6 +327,11 @@ function ApprovalCard({
             {p.cwd ? `\n(in ${p.cwd})` : ""}
           </pre>
         )}
+        {p.kind === "read" && (
+          <pre className="whitespace-pre-wrap break-all rounded-md border border-border bg-background p-3 font-mono text-sm leading-6 text-white">
+            {p.tool} {Object.values(p.args ?? {}).join(" ")}
+          </pre>
+        )}
         {p.kind === "commit" && (
           <pre className="whitespace-pre-wrap break-all rounded-md border border-border bg-background p-3 font-mono text-sm leading-6 text-white">
             {p.message}
@@ -341,7 +350,9 @@ function ApprovalCard({
             ? `Approve & apply all (${batchEdits.length} files)`
             : p.kind === "edit"
               ? "Approve & apply"
-              : "Approve & run"}
+              : p.kind === "read"
+                ? "Allow reading"
+                : "Approve & run"}
         </Button>
       </div>
     </div>
@@ -1654,7 +1665,6 @@ export default function AgentStudioPage() {
 
               {activeTab.executionMode === "AGENT" && <ForgeRail key={activeTab.tabId} tab={activeTab} />}
               <ModelSwitchNotice conversationId={activeTab.conversationId} />
-              {activeTab.audit && <AuditCard audit={activeTab.audit} />}
 
               {/* Contextual Prerequisite Setup Card */}
               {storesLoaded && !readiness.allReady && (
@@ -2040,6 +2050,8 @@ export default function AgentStudioPage() {
               )}
 
               {/* Per-tab Approval Card */}
+              {activeTab.audit && <AuditCard audit={activeTab.audit} />}
+
               {activeTab.executionMode === "AGENT" && activeTab.agentMode === "plan_only" &&
                 activeTab.runStatus === "completed" && (
                 <div className="forge-plate flex flex-wrap items-center justify-between gap-3 rounded-xl p-4">

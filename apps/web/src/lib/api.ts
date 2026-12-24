@@ -44,6 +44,8 @@ import {
   UsageSummary,
 } from "@/types";
 
+import { asUtc } from "./utc";
+
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
 
 class ApiClient {
@@ -87,7 +89,7 @@ class ApiClient {
       return {} as T;
     }
 
-    return response.json();
+    return JSON.parse(await response.text(), asUtc);
   }
 
   // Auth
