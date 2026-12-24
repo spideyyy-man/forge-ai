@@ -2,6 +2,7 @@
 import asyncio
 import logging
 import re
+from contextvars import ContextVar
 from typing import List, Dict, Any, Optional, AsyncGenerator
 import time
 import importlib
@@ -94,6 +95,26 @@ def _apply_context_budget(
     return system_msgs + kept
 
 
+# Set per run: the user asked never to be billed through OpenRouter, where one key reaches both
+# free and paid models. Tasks inherit it, so every model call in the run is covered.
+_free_only: ContextVar[bool] = ContextVar("forge_openrouter_free_only", default=False)
+
+
+def set_free_only(accounts) -> None:
+    """Read the choice from the user's enabled provider accounts; one key asking for it is enough."""
+    _free_only.set(any(
+        str(getattr(a.provider_type, "value", a.provider_type)).upper() == "OPENROUTER"
+        and bool((a.settings or {}).get("free_only"))
+        for a in accounts
+    ))
+
+
+def _billing_allowed(provider: Any, model_id: Any) -> bool:
+    if not _free_only.get() or str(provider).upper() != "OPENROUTER":
+        return True
+    return str(model_id).endswith(":free") or str(model_id) == "openrouter/free"
+
+
 # Non-chat models that showing up in a provider's model list but must not be tried as a chat completion.
 _NON_CHAT = ("dall-e", "sora", "babbage", "davinci", "realtime", "transcribe", "-search", "ocr", "tts", "embedding", "embed", "image", "imagen", "whisper", "audio", "live", "aqa", "veo", "vision-only", "rerank", "moderation", "guard")
 
@@ -133,7 +154,7 @@ def assemble_candidates(configured_providers, avail, discovered_ok, all_discover
     """
     known = []
     for cap in MODEL_REGISTRY.values():
-        if cap.provider not in configured_providers:
+        if cap.provider not in configured_providers or not _billing_allowed(cap.provider, cap.model_id):
             continue
         if cap.provider in discovered_ok and cap.model_id not in avail.get(cap.provider, set()):
             continue  # provider confirmed it doesn't offer this model
@@ -151,7 +172,7 @@ def assemble_candidates(configured_providers, avail, discovered_ok, all_discover
         if d["litellm_id"] in seen or d["provider"] not in configured_providers:
             continue
         seen.add(d["litellm_id"])
-        if any(x in d["model_id"].lower() for x in _NON_CHAT):
+        if any(x in d["model_id"].lower() for x in _NON_CHAT) or not _billing_allowed(d["provider"], d["model_id"]):
             continue
         extra.append({**d, "score": score_model(d["model_id"])})
 
@@ -309,6 +330,11 @@ class ModelRouter:
         )
         if not resolved and not effective_allowlist and not local_only:
             resolved = list(MODEL_REGISTRY.values())
+
+        billable = resolved
+        resolved = [c for c in resolved if _billing_allowed(getattr(c, "provider", ""), getattr(c, "model_id", ""))]
+        if billable and not resolved:
+            return [], "OpenRouter is set to free models only and none is available right now. Try again later, or change that in Models."
 
         if local_only:
             resolved = [c for c in resolved if str(getattr(c, "provider", "")).upper() == "OLLAMA"]

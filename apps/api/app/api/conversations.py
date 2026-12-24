@@ -247,8 +247,8 @@ async def run_agent_workflow(
             logger.warning("Could not load approval policy: %s", e)
         if resume_mode or effective_agent_mode == "review":
             # Recovery and Review mode always require explicit approval before
-            # file writes, shell commands, or commits.
-            approval_policy = {key: "approve" for key in approval_policy}
+            # file writes, shell commands, or commits. Reading keeps the user's own setting.
+            approval_policy = {key: "approve" if key != "file_read" else mode for key, mode in approval_policy.items()}
 
         # Load the user's BYOK provider keys (decrypted) so the agent can call their
         # models. The model registry names providers slightly differently from the
@@ -265,7 +265,10 @@ async def run_agent_workflow(
                     ProviderAccount.is_enabled == True,
                 )
             )
-            for p in prov_res.scalars().all():
+            accounts = prov_res.scalars().all()
+            from app.providers.router import set_free_only
+            set_free_only(accounts)
+            for p in accounts:
                 db_type = str(getattr(p.provider_type, "value", p.provider_type)).upper()
                 reg_name = DB_TO_REGISTRY.get(db_type, db_type)
                 if db_type == "OLLAMA":

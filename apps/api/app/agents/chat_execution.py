@@ -85,6 +85,8 @@ async def run_chat_completion(
             rows = (await db.execute(select(ProviderAccount).where(
                 ProviderAccount.user_id == uid, ProviderAccount.is_enabled == True,
             ))).scalars().all()
+            from app.providers.router import set_free_only
+            set_free_only(rows)
             for account in rows:
                 db_type = str(getattr(account.provider_type, "value", account.provider_type)).upper()
                 reg_name = db_to_registry.get(db_type, db_type)

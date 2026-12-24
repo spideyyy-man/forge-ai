@@ -93,7 +93,7 @@ async def list_available_models(
     """Discover chat-capable models across the current user's enabled providers."""
     import asyncio
     from app.providers.discovery import discover_models
-    from app.providers.router import assemble_candidates
+    from app.providers.router import assemble_candidates, set_free_only
 
     DB_TO_REGISTRY = {"GOOGLE": "GEMINI", "NVIDIA": "NVIDIA_NIM"}
     result = await db.execute(
@@ -105,6 +105,7 @@ async def list_available_models(
     providers = result.scalars().all()
     if not providers:
         return {"models": []}
+    set_free_only(providers)
 
     metas = []
     configured_providers = set()
