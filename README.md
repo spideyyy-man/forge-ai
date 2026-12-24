@@ -11,6 +11,10 @@ A self-hostable, BYOK (Bring Your Own Key) autonomous AI coding agent platform w
 - **Approval-Gated Local Execution:** Every file edit, shell command, and Git commit is previewed as a reviewable diff or command card before touching disk.
 - **BYOK & Local-Only Routing:** Use your own cloud provider keys or local Ollama models with strict provider allowlist enforcement (never silently falling back to unconfigured cloud providers).
 
+- **Planner, builder, auditor:** A plan is drafted from your code, the builder makes approval-gated changes, and an auditor reviews the diff and can send it back once. The auditor uses a different model when you have one, has no tools, and can be switched off. Its verdict is advice, not a guarantee.
+- **You stay in control:** Plan only (writes blocked), then "Build this plan"; Review mode; say why when you reject; Stop at any time; undo a run, and undo that undo.
+- **Audit on demand:** One click reviews your uncommitted changes without modifying them.
+
 ## Architecture
 
 FORGE AI consists of three independent systems:
@@ -74,7 +78,11 @@ See [docs/configuration.md](docs/configuration.md) for development defaults vs. 
 
 # Run frontend unit tests (Node 22+)
 cd apps/web
-node --experimental-strip-types --test src/lib/__tests__/studio-tabs.test.mjs src/lib/__tests__/project-defaults.test.mjs
+node --experimental-strip-types --test src/lib/__tests__/*.test.mjs
+
+# End-to-end run with a scripted model: API, local agent, approvals, audit, undo.
+# Isolated and offline; needs no key. Add --ui to drive the web app in a browser.
+apps\api\venv\Scripts\python.exe scripts\e2e\run.py
 
 # Setup development environment
 .\scripts\setup.ps1

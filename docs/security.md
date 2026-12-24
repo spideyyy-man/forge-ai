@@ -51,6 +51,13 @@ This document describes FORGE AI's implemented security controls, known limitati
 - Checkpoints use a temporary `GIT_INDEX_FILE` + `refs/forge/checkpoints/<id>` without modifying `HEAD`, branch history, or pre-existing staged/unstaged/untracked work.
 - Rollback inspects post-checkpoint paths lexically via `os.lstat` before deletion so newly added symlinks or Windows directory junctions unlink only the link itself and never delete target directories.
 - Rollback to raw non-checkpoint refs refuses when uncommitted or untracked changes exist.
+- Rolling back to a checkpoint also removes work done after it, so the agent snapshots the folder first and refuses to proceed if it cannot (`undo_checkpoint_id`).
+
+## Auditor
+
+- Has no tools. Its input (diff, command results) is treated as untrusted data and secrets are redacted before cloud calls.
+- Local-Only projects audit with Ollama only.
+- A model reviewing a model can miss problems or be misled by file content; approval prompts, not the auditor, are the control.
 
 ## 6. Network & Planned Controls
 
