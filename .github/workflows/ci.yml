@@ -84,7 +84,7 @@ jobs:
       - name: TypeScript typecheck
         run: npx tsc --noEmit
       - name: Frontend unit tests
-        run: node --experimental-strip-types --test src/lib/__tests__/studio-tabs.test.mjs src/lib/__tests__/project-defaults.test.mjs
+        run: node --experimental-strip-types --test src/lib/__tests__/*.test.mjs
       - name: Production build
         run: npm run build
 
@@ -104,6 +104,42 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
+
+  full-stack-e2e:
+    name: Full stack (real API, agent and browser; scripted model)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      SHOTS: ${{ github.workspace }}/e2e-shots
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Install dependencies
+        run: |
+          python -m venv apps/api/venv
+          apps/api/venv/Scripts/python.exe -m pip install -r apps/api/requirements.txt
+          python -m venv services/local-agent/venv
+          services/local-agent/venv/Scripts/python.exe -m pip install -r services/local-agent/requirements.txt
+          npm ci --prefix apps/web
+      - run: npx playwright install chromium
+        working-directory: apps/web
+      - name: Approvals, audit, undo, new folders
+        run: apps/api/venv/Scripts/python.exe scripts/e2e/run.py
+      - name: The same stack through the web app
+        run: apps/api/venv/Scripts/python.exe scripts/e2e/run.py --ui
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-screenshots
+          path: e2e-shots
+          if-no-files-found: ignore
 
   postgres-migrations:
     name: Migrations (PostgreSQL)

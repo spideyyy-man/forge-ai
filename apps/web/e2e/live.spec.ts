@@ -5,7 +5,7 @@ import { expect, test } from "@playwright/test";
 test.skip(!process.env.LIVE_PASSWORD, "needs the stack that scripts/e2e/run.py --ui starts");
 
 test("a task from home to an audited change, through the real stack", async ({ page }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(900_000); // the dev server compiles each page on first visit
   const shot = async (name: string) => {
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/live-${name}.png` });
   };
@@ -28,7 +28,8 @@ test("a task from home to an audited change, through the real stack", async ({ p
   await page.getByRole("button", { name: "Send task to the agent" }).click();
 
   // Reading does not ask; the first question is the change itself.
-  await page.getByRole("button", { name: "Approve & apply" }).click({ timeout: 90_000 });
+  // The first model call after the API starts also loads the model library, which is slow on a busy machine.
+  await page.getByRole("button", { name: "Approve & apply" }).click({ timeout: 300_000 });
   await shot("command-approval");
   await page.getByRole("button", { name: "Approve & run" }).click({ timeout: 60_000 });
   await expect(page.getByText("Audit passed")).toBeVisible({ timeout: 90_000 });
