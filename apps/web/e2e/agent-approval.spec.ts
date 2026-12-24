@@ -43,7 +43,7 @@ async function mockApi(
     else if (["/workspaces/", "/workspaces"].includes(path)) body = [workspace];
     else if (["/projects/", "/projects"].includes(path)) body = [project];
     else if (["/providers/", "/providers"].includes(path)) body = [{ id: "e2e-provider", provider_type: "OPENAI", display_name: "E2E Provider", is_enabled: true, status: "ACTIVE" }];
-    else if (path === "/providers/available-models") body = { models: [{ id: "e2e-model", model_id: "e2e-model", name: "E2E Model", provider: "OPENAI", provider_type: "OPENAI", supports_tools: true }] };
+    else if (path === "/providers/available-models") body = { models: [{ id: "e2e-model", litellm_id: "e2e-model", model_id: "e2e-model", name: "E2E Model", provider: "OPENAI", provider_type: "OPENAI", supports_tools: true }] };
     else if (path === "/providers/e2e-provider/models") body = [{ id: "e2e-model", model_id: "e2e-model", name: "E2E Model", provider: "OPENAI" }];
     else if (["/conversations/", "/conversations"].includes(path)) body = [conversation];
     else if (path === `/conversations/${conversation.id}`) body = conversation;

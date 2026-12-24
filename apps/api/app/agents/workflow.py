@@ -739,7 +739,9 @@ async def audit_node(state: AgentExecutionState) -> Dict[str, Any]:
 
     rounds = state.get("audit_rounds", 0)
     verdict = verdict or {"verdict": "unavailable", "summary": "The auditor gave no usable verdict.", "findings": []}
-    fix = verdict["verdict"] == "changes_needed" and verdict["findings"] and rounds < auditor.MAX_FIX_ROUNDS
+    stopped = connection_manager.get_cancel_event(conv_id, user_id=user_id).is_set()  # Stop beats "fix"
+    fix = (not stopped and verdict["verdict"] == "changes_needed" and verdict["findings"]
+           and rounds < auditor.MAX_FIX_ROUNDS)
 
     await auditor.publish(state, {
         "verdict": verdict["verdict"], "summary": verdict["summary"], "findings": verdict["findings"],
@@ -747,6 +749,8 @@ async def audit_node(state: AgentExecutionState) -> Dict[str, Any]:
 
     update: Dict[str, Any] = {"audit": verdict, "audit_rounds": rounds + 1,
                               "audit_requests_fix": bool(fix), "repair_context": None}
+    if stopped:
+        update["status"] = "CANCELLED"
     if fix:
         update["repair_context"] = "An independent reviewer found problems:\n" + "\n".join(
             f"- {f['file']}: {f['issue']}" for f in verdict["findings"])
