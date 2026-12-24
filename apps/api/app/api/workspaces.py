@@ -14,6 +14,9 @@ from app.agents.tool_dispatcher import execute_remote_tool
 from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.models.approval import ApprovalPolicy
+from app.models.conversation import Conversation
+from app.models.execution import AgentExecution, ExecutionStatus
+from app.models.project import Project
 from app.models.device import Device, DeviceStatus
 from app.models.user import User
 from app.models.workspace import Workspace
@@ -517,6 +520,18 @@ async def workspace_git_rollback(
             detail="Explicit confirmation required before rolling back workspace state.",
         )
     workspace, device_id = await _get_owned_workspace_and_device(workspace_id, current_user, db)
+    running = await db.scalar(
+        select(AgentExecution.id)
+        .join(Conversation, Conversation.id == AgentExecution.conversation_id)
+        .join(Project, Project.id == Conversation.project_id)
+        .where(Project.workspace_id == workspace.id, AgentExecution.status == ExecutionStatus.RUNNING)
+        .limit(1)
+    )
+    if running:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A task is still running in this folder. Stop it or wait for it to finish, then revert.",
+        )
     return await _dispatch_tool(
         device_id,
         "git_rollback",

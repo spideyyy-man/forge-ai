@@ -208,8 +208,15 @@ def main() -> int:
         (workspace / "greet.py").unlink(missing_ok=True)
 
         stopped = git_conversation("stop")
+        mid_run = []
+
+        def revert_then_stop(_):
+            mid_run.append(client.post(f"/api/workspaces/{ws_record['id']}/git/rollback",
+                                       json={"ref": "any", "approved": True}, timeout=60).status_code)
+
         events = asyncio.run(drive(client, token, user_id, stopped, "Create hello.py that prints 1 to 10.",
-                                   approve=lambda p: None, agent_mode="review"))
+                                   approve=revert_then_stop, agent_mode="review"))
+        checks["a revert is refused while a task is running"] = mid_run[:1] == [409]
         checks["stop ends a run that is waiting for approval"] = (
             events[-1].get("status") == "CANCELLED" and not hello.exists())
 
