@@ -265,8 +265,10 @@ test("starts a task from home without sending it, and finds tasks with Ctrl+K", 
   await expect(page.getByLabel("Describe a coding task")).toHaveValue("add a health check");
 
   await page.getByRole("link", { name: "Overview" }).first().click();
+  await expect(page.getByLabel(/What should change in/)).toBeVisible();
   await page.keyboard.press("Control+k");
   await page.getByLabel("Search pages and actions").fill("acceptance task");
+  await expect(page.getByRole("button", { name: `Task: ${conversation.title}` })).toBeVisible();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/agent-studio/);
   await expect(page.getByRole("tab", { name: conversation.title })).toHaveAttribute("aria-selected", "true");
