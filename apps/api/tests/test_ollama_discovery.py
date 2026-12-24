@@ -117,6 +117,7 @@ async def test_dahl_discovery_uses_live_catalog_and_exact_litellm_model_ids(monk
         models,
     )
     assert len(candidates) == 3
-    assert candidates[0]["context_window"] == 180000
-    assert candidates[0]["supports_tools"] is True
-    assert candidates[0]["api_base"] == "https://inference.dahl.global/v1"
+    by_id = {c["model_id"]: c for c in candidates}
+    assert by_id["MiniMaxAI/MiniMax-M2.7"]["context_window"] == 180000
+    assert all(c["supports_tools"] for c in candidates)
+    assert all(c["api_base"] == "https://inference.dahl.global/v1" for c in candidates)

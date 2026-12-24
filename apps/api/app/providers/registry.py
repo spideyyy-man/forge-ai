@@ -37,15 +37,15 @@ MODEL_REGISTRY: Dict[str, ModelCapability] = {
         reasoning_score=88,
         speed_tier="ULTRA_FAST",
     ),
-    "groq/qwen-2.5-coder-32b": ModelCapability(
+    "groq/llama-3.1-8b-instant": ModelCapability(
         model_id="llama-3.1-8b-instant",
         provider="GROQ",
         litellm_id="groq/llama-3.1-8b-instant",
         context_window=128000,
         supports_tools=True,
         supports_streaming=True,
-        coding_score=92,
-        reasoning_score=86,
+        coding_score=78,
+        reasoning_score=74,
         speed_tier="ULTRA_FAST",
     ),
     # Google Gemini

@@ -306,7 +306,7 @@ async def run_agent_workflow(
                     avail[reg].add(d["model_id"])
                     all_discovered.append(d)
             configured_providers = {"OLLAMA"} if local_only else set(configured_keys.keys())
-            model_candidates = assemble_candidates(configured_providers, avail, discovered_ok, all_discovered)
+            model_candidates = assemble_candidates(configured_providers, avail, discovered_ok, all_discovered, preferred=model_id)
             logger.info("Model candidates for task: %s", [c["litellm_id"] for c in model_candidates])
         except Exception as e:
             logger.warning("Model discovery failed: %s", e)

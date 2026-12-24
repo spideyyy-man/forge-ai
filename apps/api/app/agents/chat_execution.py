@@ -105,7 +105,7 @@ async def run_chat_completion(
                     available[registry_name].add(item["model_id"])
                     all_models.append(item)
             providers = {"OLLAMA"} if local_only else set(configured_keys)
-            candidates = assemble_candidates(providers, available, discovered_ok, all_models)
+            candidates = assemble_candidates(providers, available, discovered_ok, all_models, preferred=model_id)
             if not candidates:
                 raise RuntimeError("No available model provider. Configure a provider in Models first.")
 

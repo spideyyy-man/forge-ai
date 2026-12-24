@@ -89,6 +89,12 @@ def retry_delay(failure: ProviderFailure, attempt: int, *, base: float = 0.5, ca
     return min(cap, base * (2 ** max(0, attempt - 1)) * (0.5 + rand))
 
 
+_COOLDOWN_SECONDS = {
+    "rate_limited": 60, "timeout": 30, "upstream_unavailable": 30, "transport_unavailable": 30,
+    "insufficient_credits": 600, "model_or_endpoint_not_found": 600, "request_rejected": 600,
+}
+
+
 class ProviderHealthRegistry:
     """Process-local health observations; never treated as proof that a provider is permanently down."""
     def __init__(self):
@@ -105,6 +111,17 @@ class ProviderHealthRegistry:
         key = f"{provider}:{model}"
         item = self._items.setdefault(key, {"provider": provider, "model": model, "last_success_at": None, "last_latency_ms": None})
         item.update({"healthy": False, "last_failure_at": time.time(), "last_error_category": failure.category})
+        seconds = _COOLDOWN_SECONDS.get(failure.category, 0)
+        if failure.retry_after_seconds is not None:
+            seconds = min(failure.retry_after_seconds, 600)
+        item["retry_at"] = time.time() + seconds
+
+    def cooling_down(self, provider: str, model: str) -> bool:
+        """True shortly after a failure that is likely to repeat."""
+        item = self._items.get(f"{provider}:{model}")
+        if not item or item["healthy"]:
+            return False
+        return time.time() < item.get("retry_at", 0)
 
     def snapshot(self) -> list[dict[str, Any]]:
         return [dict(item) for item in self._items.values()]

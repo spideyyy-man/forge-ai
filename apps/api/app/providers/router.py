@@ -93,17 +93,41 @@ def _apply_context_budget(
     return system_msgs + kept
 
 
-_FREE_HINTS = ("flash", "lite", "mini", "nano", "instant", "8b", "7b", "9b", "small", "free", "gemma", "haiku", "scout")
 # Non-chat models that showing up in a provider's model list but must not be tried as a chat completion.
-_NON_CHAT = ("tts", "embedding", "embed", "image", "imagen", "whisper", "audio", "live", "aqa", "veo", "vision-only", "rerank", "moderation", "guard")
+_NON_CHAT = ("dall-e", "sora", "babbage", "davinci", "realtime", "transcribe", "-search", "ocr", "tts", "embedding", "embed", "image", "imagen", "whisper", "audio", "live", "aqa", "veo", "vision-only", "rerank", "moderation", "guard")
 
 
-def assemble_candidates(configured_providers, avail, discovered_ok, all_discovered, limit: int = 12):
+# Strength guess for models the registry doesn't list, on the registry's coding+reasoning
+# scale. First match wins.
+# shortcut: name patterns go stale; replace with provider metadata or measured results.
+_FAMILIES = tuple((re.compile(pattern), score) for pattern, score in (
+    (r"fable", 197), (r"opus", 196), (r"sonnet", 194), (r"gpt-5|(^|/)o[34]($|-)", 192),
+    (r"gemini.*pro", 188), (r"deepseek.*(r1|v[34]|reasoner)", 188), (r"qwen.*coder|qwen-?3", 182),
+    (r"glm|kimi|minimax|gpt-4|gpt-oss-120b", 180), (r"codestral|devstral|mistral-large", 178),
+    (r"gemini.*flash|deepseek", 178), (r"haiku", 176), (r"llama-?(3\.3|4)", 170), (r"llama", 150),
+    (r"gemma", 140), (r"gpt-3", 110),
+))
+_SMALL_MODEL_RE = re.compile(r"(^|[-_/:.])(mini|nano|lite|haiku|instant|small|tiny|([1-9]|1[0-4])b)($|[-_:.])")
+
+
+def score_model(model_id: str) -> int:
+    mid = model_id.lower()
+    score = next((value for pattern, value in _FAMILIES if pattern.search(mid)), 150)
+    if _SMALL_MODEL_RE.search(mid):
+        score -= 20
+    if mid.endswith(":free"):  # free-first: aggregator free tiers go before their paid models
+        score += 30
+    return score
+
+
+def assemble_candidates(configured_providers, avail, discovered_ok, all_discovered, limit: int = 12,
+                        preferred: Optional[str] = None):
     """Merge the curated registry with live-discovered models into a ranked candidate list.
 
     - Keep registry models for configured providers, but DROP any the provider's live
       list says it doesn't have (kills stale/blocked IDs automatically).
-    - Append free-friendly discovered models the registry doesn't know about.
+    - Add discovered models the registry doesn't know about, ranked on the same scale.
+    - The cut to `limit` keeps each provider's best model and the `preferred` one.
     Returns a list of {litellm_id, provider, model_id} dicts, best first.
     """
     known = []
@@ -119,22 +143,30 @@ def assemble_candidates(configured_providers, avail, discovered_ok, all_discover
             "supports_vision": cap.supports_vision,
             "score": cap.coding_score + cap.reasoning_score,
         })
-    known.sort(key=lambda d: -d["score"])
-    known_lids = {d["litellm_id"] for d in known}
+    seen = {d["litellm_id"] for d in known}
 
     extra = []
-    seen = set(known_lids)
     for d in all_discovered:
-        if d["litellm_id"] in seen:
+        if d["litellm_id"] in seen or d["provider"] not in configured_providers:
             continue
         seen.add(d["litellm_id"])
-        mid = d["model_id"].lower()
-        if any(x in mid for x in _NON_CHAT):
+        if any(x in d["model_id"].lower() for x in _NON_CHAT):
             continue
-        extra.append({**d, "score": 1 if any(h in mid for h in _FREE_HINTS) else 0})
-    extra.sort(key=lambda d: -d["score"])
+        extra.append({**d, "score": score_model(d["model_id"])})
 
-    merged = known + extra
+    merged = sorted(known + extra, key=lambda d: -d["score"])
+    pref = (preferred or "").strip().lower()
+    keep, providers = [], set()
+    for d in merged:
+        if pref and pref in (d["litellm_id"].lower(), d["model_id"].lower()):
+            keep.append(d)
+    for d in merged:
+        if d["provider"] not in providers:
+            providers.add(d["provider"])
+            if d not in keep:
+                keep.append(d)
+    keep += [d for d in merged if d not in keep][:max(0, limit - len(keep))]
+    merged = sorted(keep, key=lambda d: -d["score"])
     capability_fields = ("context_window", "supports_tools", "supports_streaming", "supports_vision")
     return [
         {
@@ -145,7 +177,7 @@ def assemble_candidates(configured_providers, avail, discovered_ok, all_discover
             **{field: d[field] for field in capability_fields if field in d},
         }
         for d in merged
-    ][:limit]
+    ]
 
 
 class RouterPolicy:
@@ -177,7 +209,8 @@ def _is_rate_limit(exc) -> bool:
     return classify_provider_error(exc).category == "rate_limited"
 
 
-async def _provider_request_with_retry(kwargs, *, provider: str, model: str, api_key: Optional[str], max_attempts: int = 3):
+async def _provider_request_with_retry(kwargs, *, provider: str, model: str, api_key: Optional[str], max_attempts: int = 3,
+                                  spare_key: bool = False):
     """Retry only transient request-establishment failures; cancellation always propagates."""
     import asyncio
     for attempt in range(1, max_attempts + 1):
@@ -186,7 +219,7 @@ async def _provider_request_with_retry(kwargs, *, provider: str, model: str, api
         except Exception as exc:
             failure = classify_provider_error(exc)
             provider_health.record_failure(provider, model, failure)
-            if not failure.retryable or attempt >= max_attempts:
+            if not failure.retryable or attempt >= max_attempts or (spare_key and failure.category == "rate_limited"):
                 raise
             delay = retry_delay(failure, attempt)
             logger.warning("[ModelRouter] transient %s from %s; retry %s/%s in %.2fs",
@@ -288,6 +321,15 @@ class ModelRouter:
             resolved = [c for c in resolved if str(getattr(c, "provider", "")).upper() in allowed_set]
             if not resolved:
                 return [], f"No candidate models match allowed providers: {', '.join(sorted(allowed_set))}."
+
+        if requires_tools:
+            # Dropping the tools silently would give a chat answer that edits nothing.
+            resolved = [c for c in resolved if getattr(c, "supports_tools", True)]
+            if not resolved:
+                return [], "None of the available models supports tool calling, which this task needs."
+
+        # Recently failing models go last (still tried if nothing else works).
+        resolved.sort(key=lambda c: provider_health.cooling_down(c.provider, c.litellm_id))
 
         if preferred_model:
             pref = preferred_model.strip().lower()
@@ -432,8 +474,10 @@ class ModelRouter:
         fallback_chain: List[Dict[str, Any]] = []
         want_stream = bool(stream or on_delta is not None)
 
+        rejected_keys: set = set()
         for model in candidates:
             keys = _rotated_keys(model.provider, configured_keys) or [None]
+            keys = [k for k in keys if (model.provider, k) not in rejected_keys]
             msgs = _apply_prompt_cache(bounded_messages, model.provider)
             for ki, api_key in enumerate(keys):
                 kwargs: Dict[str, Any] = {"model": model.litellm_id, "messages": msgs, "stream": want_stream}
@@ -448,7 +492,7 @@ class ModelRouter:
                 try:
                     start_time = time.time()
                     logger.info(f"[ModelRouter] Attempting {model.litellm_id} (key {ki + 1}/{len(keys)}, stream={want_stream})")
-                    raw_response = await _provider_request_with_retry(kwargs, provider=model.provider, model=model.litellm_id, api_key=api_key)
+                    raw_response = await _provider_request_with_retry(kwargs, provider=model.provider, model=model.litellm_id, api_key=api_key, spare_key=ki + 1 < len(keys))
                     if want_stream and on_delta is not None and hasattr(raw_response, "__aiter__"):
                         stream_consumption_started = True
                         response = await self._collect_streamed_completion(raw_response, on_delta=on_delta)
@@ -502,6 +546,8 @@ class ModelRouter:
                         except Exception as fallback_exc:
                             exc = fallback_exc
                     safe_err = _redact_router_error(exc, api_key)
+                    if classify_provider_error(exc).status_code == 401:
+                        rejected_keys.add((model.provider, api_key))
                     errors.append(f"{model.litellm_id} failed: {safe_err}")
                     fallback_chain.append({"model": model.litellm_id, "provider": model.provider, "error": safe_err})
                     self.fallback_history.append({"timestamp": time.time(), "model": model.litellm_id, "error": safe_err})
@@ -570,8 +616,10 @@ class ModelRouter:
             }
         errors: List[str] = []
         fallback_chain: List[Dict[str, Any]] = []
+        rejected_keys: set = set()
         for model in candidates:
             keys = _rotated_keys(model.provider, configured_keys) or [None]
+            keys = [k for k in keys if (model.provider, k) not in rejected_keys]
             msgs = _apply_prompt_cache(bounded_messages, model.provider)
             for ki, api_key in enumerate(keys):
                 kwargs: Dict[str, Any] = {"model": model.litellm_id, "messages": msgs, "stream": True}
@@ -583,7 +631,7 @@ class ModelRouter:
                 try:
                     start_time = time.time()
                     logger.info(f"[ModelRouter] Streaming {model.litellm_id} (key {ki + 1}/{len(keys)})")
-                    response = await _provider_request_with_retry(kwargs, provider=model.provider, model=model.litellm_id, api_key=api_key)
+                    response = await _provider_request_with_retry(kwargs, provider=model.provider, model=model.litellm_id, api_key=api_key, spare_key=ki + 1 < len(keys))
                     full = ""
                     stream_consumption_started = True
                     async for chunk in response:
@@ -607,6 +655,8 @@ class ModelRouter:
                     }
                 except Exception as exc:
                     safe_err = _redact_router_error(exc, api_key)
+                    if classify_provider_error(exc).status_code == 401:
+                        rejected_keys.add((model.provider, api_key))
                     errors.append(f"{model.litellm_id} failed: {safe_err}")
                     fallback_chain.append({"model": model.litellm_id, "provider": model.provider, "error": safe_err})
                     self.fallback_history.append({"timestamp": time.time(), "model": model.litellm_id, "error": safe_err})

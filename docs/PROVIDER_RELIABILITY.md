@@ -43,3 +43,11 @@ The router uses a lazy LiteLLM facade so importing Forge does not synchronously 
 ## Verification boundary
 
 The unit tests use synthetic provider exceptions and mocked LiteLLM calls. They do not consume paid tokens or require a live provider API key. A real provider smoke test remains necessary before relying on a provider's actual concurrency, error payloads, or Retry-After semantics.
+
+## Auto model selection
+
+- Registry and discovered models are ranked on one scale. Unlisted models are scored by name family (`score_model` in `app/providers/router.py`), a heuristic rather than a measurement.
+- Auto prefers the strongest model, which can cost more on paid keys. OpenRouter `:free` models rank first.
+- A model that just failed (rate limit, outage, missing) moves to the back of the list for a while; a pinned model stays first.
+- A rate-limited key rotates to the next key without retrying. A key rejected with 401 is skipped for the rest of the request.
+- Tool-using tasks skip models marked as not supporting tools.
