@@ -1,0 +1,165 @@
+"""Real end-to-end coding run: API, local agent, approvals, checkpoint, switching, usage.
+
+Everything is isolated (temporary database, home folder and workspace) and uses a scripted
+model, so it needs no key and touches nothing of yours. Run from the repository root:
+
+    apps/api/venv/Scripts/python.exe scripts/e2e/run.py [--keep]
+"""
+import asyncio
+import json
+import os
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import httpx
+import websockets
+
+ROOT = Path(__file__).resolve().parents[2]
+API_PORT, MODEL_PORT = 8317, 8399
+BASE = f"http://127.0.0.1:{API_PORT}"
+
+
+def venv_python(service: str) -> str:
+    found = ROOT / service / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    return str(found) if found.exists() else sys.executable
+
+
+def wait_for(check, what: str, seconds: int = 90):
+    end = time.time() + seconds
+    while time.time() < end:
+        try:
+            value = check()
+            if value:
+                return value
+        except (httpx.HTTPError, OSError):
+            pass
+        time.sleep(0.5)
+    raise AssertionError(f"Timed out waiting for {what}")
+
+
+async def drive(client, token, user_id, conversation_id, content, approve=lambda proposal: True, **extra):
+    """Send one task and answer approvals until the run ends. Returns every event seen."""
+    events = []
+    async with websockets.connect(f"ws://127.0.0.1:{API_PORT}/ws/user/{user_id}") as socket:
+        await socket.send(json.dumps({"type": "auth", "token": token}))
+        assert json.loads(await socket.recv())["type"] == "auth_success"
+        client.post(f"/api/conversations/{conversation_id}/messages",
+                    json={"content": content, "role": "user", **extra}).raise_for_status()
+        while True:
+            event = json.loads(await asyncio.wait_for(socket.recv(), timeout=120))
+            events.append(event)
+            if event.get("type") == "approval_request":
+                await socket.send(json.dumps({
+                    "type": "approval_decision", "approval_id": event["approval_id"],
+                    "conversation_id": conversation_id, "approved": approve(event["proposal"])}))
+            if event.get("event_type") in ("completion", "error"):
+                return events
+
+
+def main() -> int:
+    temp = Path(tempfile.mkdtemp(prefix="forge-e2e-"))
+    workspace, home = temp / "workspace", temp / "home"
+    workspace.mkdir()
+    home.mkdir()
+    for args in (["init", "-q"], ["config", "user.email", "e2e@forge.local"], ["config", "user.name", "E2E"]):
+        subprocess.run(["git", *args], cwd=workspace, check=True)
+    (workspace / "README.md").write_text("# e2e\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=workspace, check=True)
+    subprocess.run(["git", "commit", "-qm", "start"], cwd=workspace, check=True)
+
+    env = {**os.environ, "ENVIRONMENT": "development", "DEBUG": "false",
+           "DATABASE_URL": f"sqlite+aiosqlite:///{(temp / 'e2e.db').as_posix()}",
+           "SECRET_KEY": secrets.token_hex(32), "ALLOW_PRIVATE_PROVIDER_NETWORKS": "true",
+           "PYTHONUNBUFFERED": "1"}
+    processes = []
+
+    def start(name, args, cwd, environment=env):
+        log = open(temp / f"{name}.log", "w", encoding="utf-8")
+        processes.append(subprocess.Popen(args, cwd=cwd, env=environment, stdout=log, stderr=subprocess.STDOUT))
+
+    subprocess.run([venv_python("apps/api"), "-m", "alembic", "upgrade", "head"], cwd=ROOT / "apps/api",
+                   env=env, check=True, capture_output=True)
+
+    try:
+        start("model", [venv_python("apps/api"), str(ROOT / "scripts/e2e/mock_model.py"), str(MODEL_PORT)], temp)
+        start("api", [venv_python("apps/api"), "-m", "uvicorn", "app.main:app", "--port", str(API_PORT)],
+              ROOT / "apps/api")
+        client = httpx.Client(base_url=BASE, timeout=30)
+        wait_for(lambda: client.get("/api/health").status_code == 200, "the API")
+
+        # A throwaway account in the temporary database; the password never leaves this process.
+        account = {"email": "e2e@forge.local", "username": "e2e", "password": secrets.token_urlsafe(18) + "aA1!"}
+        client.post("/api/auth/register", json=account).raise_for_status()
+        token = client.post("/api/auth/login", json=account).raise_for_status().json()["access_token"]
+        client.headers["Authorization"] = f"Bearer {token}"
+        user_id = client.get("/api/auth/me").json()["id"]
+
+        device = client.post("/api/devices/register", json={"name": "e2e", "device_type": "WINDOWS"}).json()
+        config = temp / "agent.toml"
+        config.write_text(
+            f'[server]\nurl = "ws://127.0.0.1:{API_PORT}/ws/agent"\n[agent]\ndevice_id = "{device["id"]}"\n'
+            f'[workspaces]\napproved = [{json.dumps(str(workspace))}]\n', encoding="utf-8")
+        # Its own home folder, so pairing cannot overwrite your agent's saved credentials.
+        agent_env = {**env, "HOME": str(home), "USERPROFILE": str(home)}
+        start("agent", [venv_python("services/local-agent"), "run.py", "--config", str(config),
+                        "--pair", device["pairing_code"], "--device-id", device["id"],
+                        "--api", f"{BASE}/api", "--server", f"ws://127.0.0.1:{API_PORT}/ws/agent"],
+              ROOT / "services/local-agent", agent_env)
+        wait_for(lambda: client.get(f"/api/devices/{device['id']}").json().get("is_connected"), "the agent")
+
+        ws_record = client.post("/api/workspaces/", json={
+            "device_id": device["id"], "name": "e2e", "root_path": str(workspace)}).raise_for_status().json()
+        project = client.post("/api/projects/", json={
+            "workspace_id": ws_record["id"], "name": "e2e", "root_path": str(workspace)}).raise_for_status().json()
+        client.post("/api/providers/", json={
+            "provider_type": "CUSTOM", "display_name": "Mock", "api_key": "mock-key",
+            "base_url": f"http://127.0.0.1:{MODEL_PORT}/v1"}).raise_for_status()
+        conversation = client.post("/api/conversations/", json={
+            "project_id": project["id"], "title": "e2e", "agent_type": "engineer",
+            "execution_mode": "AGENT"}).raise_for_status().json()
+
+        asked = []
+        events = asyncio.run(drive(client, token, user_id, conversation["id"],
+                                   "Create hello.py that prints 1 to 10, then run it.",
+                                   approve=lambda p: asked.append(p["kind"]) or True))
+        final = events[-1]
+        hello = workspace / "hello.py"
+        usage = client.get("/api/usage").json()
+        switches = [e for e in events if e.get("event_type") == "model_call" and e.get("switched_from")]
+        checks = {
+            "run completed": final.get("status") == "COMPLETED",
+            "file written": hello.exists() and "range(1, 11)" in hello.read_text(encoding="utf-8"),
+            "edit and command both asked for approval": "edit" in asked and "command" in asked,
+            "command ran with exit 0": any(c.get("exit_code") == 0 for c in final.get("executed_commands", [])),
+            "checkpoint made before writing": bool(final.get("checkpoint_id")),
+            "switched away from the rate-limited model": bool(switches),
+            "usage recorded": usage["total"]["calls"] > 0 and usage["total"]["prompt_tokens"] > 0,
+        }
+        for name, ok in checks.items():
+            print(("PASS " if ok else "FAIL ") + name)
+        if not all(checks.values()):
+            print(json.dumps({k: final.get(k) for k in ("status", "error", "content", "executed_commands")},
+                             indent=1)[:3000])
+            return 1
+        return 0
+    finally:
+        for process in reversed(processes):
+            process.terminate()
+        for process in processes:
+            try:
+                process.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                process.kill()
+        if "--keep" in sys.argv:
+            print(f"Logs and workspace kept in {temp}")
+        else:
+            shutil.rmtree(temp, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

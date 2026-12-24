@@ -43,6 +43,9 @@ def resolve_workspace_tool_arguments(name: str, arguments: Dict[str, Any], works
         if not isinstance(value, str) or not value.strip() or paths.isabs(value):
             continue
         resolved[key] = paths.join(workspace_path, value)
+    # Without a cwd the agent would run the command in its own program folder.
+    if name == "execute_command" and not str(resolved.get("cwd") or "").strip():
+        resolved["cwd"] = workspace_path
     return resolved
 
 
@@ -342,6 +345,9 @@ async def coding_node(state: AgentExecutionState) -> Dict[str, Any]:
         return {"success": False, "error": "Local agent read failed after one reconnect retry."}
 
     async def request_approval(proposal):
+        if proposal.get("kind") == "command":  # show where it will actually run
+            proposal = {**proposal, "cwd": resolve_workspace_tool_arguments(
+                "execute_command", {"cwd": proposal.get("cwd")}, workspace_path)["cwd"]}
         return await connection_manager.request_user_approval(user_id, conv_id, proposal)
 
     async def emit(event):

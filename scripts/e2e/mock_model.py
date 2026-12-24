@@ -1,0 +1,75 @@
+"""Scripted OpenAI-compatible model for end-to-end tests. Deterministic, free, offline.
+
+"gpt-5-flaky" always answers 429 so automatic switching is exercised; "qwen-coder-steady"
+plays a tiny coding session. Messages containing [audit:reject] make the auditor object once.
+"""
+import json
+import sys
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+HELLO = "for number in range(1, 11):\n    print(number)\n"
+MODELS = ["gpt-5-flaky", "qwen-coder-steady"]
+
+
+def call(name, args, n):
+    return {"role": "assistant", "content": None, "tool_calls": [
+        {"index": 0, "id": f"call_{n}", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}]}
+
+
+def reply(body):
+    messages = body.get("messages", [])
+    system = str(messages[0].get("content", "")) if messages else ""
+    text = lambda value: {"role": "assistant", "content": value}
+    if "planning stage" in system:
+        return text(json.dumps({"steps": ["Look at the folder", "Create hello.py", "Run it and report"]}))
+    if not body.get("tools"):
+        return text("Nothing to summarise.")
+    done = sum(1 for m in messages if m.get("role") == "tool")
+    steps = [
+        ("list_directory", {"path": "."}),
+        ("apply_edit", {"path": "hello.py", "content": HELLO}),
+        ("execute_command", {"command": "python hello.py"}),
+    ]
+    if done < len(steps):
+        return call(*steps[done], done)
+    return text("Created hello.py and ran it; it printed 1 to 10.")
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def send(self, status, payload, content_type="application/json"):
+        data = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        self.send(200, {"data": [{"id": m, "object": "model"} for m in MODELS]})
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        model = body.get("model", "")
+        if "flaky" in model:
+            return self.send(429, {"error": {"message": "rate limit reached", "type": "rate_limit_error"}})
+        message = reply(body)
+        finish = "tool_calls" if message.get("tool_calls") else "stop"
+        usage = {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120}
+        base = {"id": "mock", "created": int(time.time()), "model": model}
+        if not body.get("stream"):
+            return self.send(200, {**base, "object": "chat.completion", "usage": usage,
+                                   "choices": [{"index": 0, "message": message, "finish_reason": finish}]})
+        chunks = [{**base, "object": "chat.completion.chunk",
+                   "choices": [{"index": 0, "delta": message, "finish_reason": None}]},
+                  {**base, "object": "chat.completion.chunk",
+                   "choices": [{"index": 0, "delta": {}, "finish_reason": finish}]}]
+        data = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
+        self.send(200, data.encode(), "text/event-stream")
+
+
+if __name__ == "__main__":
+    ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
