@@ -42,8 +42,10 @@ class _DummyWebSocket:
 
 
 @pytest_asyncio.fixture
-async def multi_tab_env(monkeypatch):
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+async def multi_tab_env(monkeypatch, tmp_path):
+    # A file, not :memory:, which puts every session on one connection: one run closing
+    # its session would roll back the other run's uncommitted rows.
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'multi_tab.db'}")
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
