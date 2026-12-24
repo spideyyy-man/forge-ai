@@ -81,9 +81,12 @@ export const DevicePairingModal = () => {
   const agentScript = process.env.NEXT_PUBLIC_AGENT_SCRIPT || "scripts\\run-agent.ps1";
   // Repo-relative agent dir for the manual fallback, derived from the script path.
   const agentDir = agentScript.replace(/[\\/]scripts[\\/]run-agent\.ps1$/i, "\\services\\local-agent");
+  // The agent defaults to port 8000, so always tell it where this site's API really is.
+  const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
+  const server = apiUrl.replace(/^http/, "ws").replace(/\/api\/?$/, "/ws/agent");
   const runCommand =
     generatedPairingCode && deviceId
-      ? `powershell -ExecutionPolicy Bypass -File "${agentScript}" -PairingCode ${generatedPairingCode} -DeviceId ${deviceId}`
+      ? `powershell -ExecutionPolicy Bypass -File "${agentScript}" -PairingCode ${generatedPairingCode} -DeviceId ${deviceId} -Api ${apiUrl} -Server ${server}`
       : "";
 
   const handleCopyCommand = () => {
@@ -232,12 +235,12 @@ export const DevicePairingModal = () => {
                   {runCommand}
                 </code>
                 <p className="text-xs leading-5 text-muted">
-                  Keep the window open while you work. The first launch can take around 40 seconds.
+                  {!process.env.NEXT_PUBLIC_AGENT_SCRIPT && "Run it from the Forge AI folder. "}Keep the window open while you work. The first launch can take around 40 seconds.
                 </p>
                 <details className="text-xs text-muted-foreground">
                   <summary className="cursor-pointer py-1 hover:text-white">Run it manually instead</summary>
                   <code className="mt-1.5 block select-all overflow-x-auto whitespace-pre rounded-md border border-border bg-background p-3 font-mono">
-                    {`cd "${agentDir}"\n.\\venv\\Scripts\\python.exe run.py --pair ${generatedPairingCode} --device-id ${deviceId}`}
+                    {`cd "${agentDir}"\n.\\venv\\Scripts\\python.exe run.py --pair ${generatedPairingCode} --device-id ${deviceId} --api ${apiUrl} --server ${server}`}
                   </code>
                 </details>
               </div>
