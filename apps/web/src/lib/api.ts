@@ -82,7 +82,7 @@ class ApiClient {
         // Fallback to response status text
         errorMessage = response.statusText || errorMessage;
       }
-      throw new Error(errorMessage);
+      throw Object.assign(new Error(errorMessage), { status: response.status });
     }
 
     if (response.status === 204) {
@@ -387,6 +387,7 @@ class ApiClient {
     display_name: string;
     api_key?: string;
     base_url?: string;
+    settings?: Record<string, unknown>;
   }): Promise<ProviderAccount> {
     return this.request("/providers/", {
       method: "POST",
@@ -396,7 +397,7 @@ class ApiClient {
 
   async updateProvider(
     id: string,
-    data: { display_name?: string; api_key?: string; base_url?: string; is_enabled?: boolean }
+    data: { display_name?: string; api_key?: string; base_url?: string; is_enabled?: boolean; settings?: Record<string, unknown> }
   ): Promise<ProviderAccount> {
     return this.request(`/providers/${id}`, {
       method: "PATCH",

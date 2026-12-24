@@ -39,8 +39,13 @@ const NAV_GROUPS = [
       { label: "Models", href: "/models", icon: Cpu, match: (p: string) => p === "/models" },
       { label: "Usage", href: "/usage", icon: Gauge, match: (p: string) => p === "/usage" },
       { label: "Skills", href: "/skills", icon: Blocks, match: (p: string) => p === "/skills" || p.startsWith("/skills/") },
-      { label: "Transport", href: "/transport", icon: RadioTower, match: (p: string) => p === "/transport" },
       { label: "Settings", href: "/settings", icon: Settings, match: (p: string) => p === "/settings" },
+    ],
+  },
+  {
+    title: "Advanced",
+    items: [
+      { label: "Transport", href: "/transport", icon: RadioTower, match: (p: string) => p === "/transport" },
     ],
   },
 ];

@@ -5,6 +5,7 @@ export interface StudioIntent {
   conversationId?: string;
   draft?: string;
   agentMode?: "autonomous" | "review" | "plan_only";
+  chat?: boolean; // a plain conversation: needs a model, but no device or project
 }
 
 /** Reviews what is already changed. Plan-only, so trusted code blocks every write. */

@@ -13,6 +13,7 @@ import { useUIStore } from "@/stores/ui-store";
 import { computeReadiness } from "@/lib/setup-status";
 import { normalizeProjectSettingsForUI, resolveChildPath } from "@/lib/project-defaults";
 import { StudioToolsDrawer } from "@/components/studio/studio-tools-drawer";
+import { LivePreview } from "@/components/studio/live-preview";
 import { StudioTabStrip } from "@/components/studio/studio-tab-strip";
 import { AuditToggle } from "@/components/studio/audit-toggle";
 import { AuditCard } from "@/components/studio/audit-card";
@@ -47,6 +48,7 @@ import {
   Bot,
   Send,
   Sparkles,
+  Eye,
   FolderOpen,
   User2,
   Loader2,
@@ -59,7 +61,6 @@ import {
   Circle,
   Plus,
   Square,
-  Laptop,
   AlertCircle,
   AlertTriangle,
   MessageSquare,
@@ -81,10 +82,17 @@ const MODES: readonly { id: StudioAgentMode; label: string; hint: string }[] = [
 ] as const;
 
 const EXAMPLES = [
-  "Inspect this repository and summarize the architecture and entry points.",
-  "Add input validation to the main form and write focused tests for it.",
-  "Find where API errors are swallowed and surface clear error states.",
-  "Update the README with accurate local setup and test commands.",
+  "Build a one-page website in index.html about something I like. Ask me what it should be about first.",
+  "Explain what this project does and how to run it, in plain words.",
+  "Find where errors are swallowed and show the user what went wrong.",
+  "Update the README with accurate setup and test commands.",
+];
+
+const CHAT_EXAMPLES = [
+  "Help me choose a small first coding project.",
+  "Explain what Git is and why people use it.",
+  "Review the code I paste and suggest improvements.",
+  "Explain an error message I paste, and how to fix it.",
 ];
 
 function formatRelativeDate(iso?: string | null): string {
@@ -290,7 +298,9 @@ function ApprovalCard({
             : p.kind === "edit"
               ? "Review the proposed diff below before applying it to your local workspace."
               : p.kind === "command"
-                ? "Review this command carefully before allowing the local agent to execute it."
+                ? p.purpose === "git_init"
+                  ? "This folder has no Git history yet, and Forge needs it to undo changes. This adds a hidden .git folder and changes none of your files."
+                  : "Review this command carefully before allowing the local agent to execute it."
                 : p.kind === "read"
                   ? "Nothing changes. What is read may be sent to your model provider."
                 : "Review the commit message before creating a local git commit."}
@@ -341,7 +351,7 @@ function ApprovalCard({
         )}
       </div>
 
-      {p.purpose !== "verification" && <label className="block px-4 pb-3 text-xs text-slate-400">
+      {p.purpose !== "verification" && p.purpose !== "git_init" && <label className="block px-4 pb-3 text-xs text-slate-400">
         If you reject, say what to do instead (optional)
         <input
           value={note}
@@ -449,6 +459,7 @@ export default function AgentStudioPage() {
   const [conversationsError, setConversationsError] = useState<string | null>(null);
   const [mobileSessionsOpen, setMobileSessionsOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const [availableModels, setAvailableModels] = useState<AvailableModelOption[]>([]);
   const [confirmRevertTabId, setConfirmRevertTabId] = useState<string | null>(null);
   const [revertingTabId, setRevertingTabId] = useState<string | null>(null);
@@ -492,9 +503,6 @@ export default function AgentStudioPage() {
 
   // Shared device/model readiness (global per account/device)
   const agentConnected = readiness.device.ready;
-  const hasPairedOfflineDevice = readiness.device.state === "paired_stopped";
-  const hasModelProvider = readiness.model.ready;
-  const hasWorkspace = readiness.project.ready;
   const storesLoaded = hasLoadedDevices && hasLoadedWorkspaces && hasLoadedProviders;
   const storeError = devicesError || workspacesError || providersError;
 
@@ -531,6 +539,11 @@ export default function AgentStudioPage() {
   })();
   const tabWorkspaceId =
     tabProject?.workspace_id || (!activeTab.conversationId ? activeWorkspace?.id || null : null);
+
+  // Chat needs only a model; the agent also needs a device and a project.
+  const isChat = activeTab.executionMode === "CHAT";
+  const missingItems = isChat ? readiness.missingItems.filter((item) => item.id === "model") : readiness.missingItems;
+  const changedPage = activeTab.runRecord?.modified_files?.find((path) => /\.html?$/i.test(path));
 
   const canSubmitTask =
     storesLoaded &&
@@ -1479,7 +1492,9 @@ export default function AgentStudioPage() {
                         ? "border-rose-500/35 bg-rose-500/10 text-rose-200"
                         : tabProjectName
                           ? "border-border-strong bg-surface-elevated text-slate-100 hover:border-ember/40"
-                          : "border-amber-500/35 bg-amber-500/10 text-amber-200 hover:bg-amber-500/15"
+                          : isChat
+                            ? "border-border text-slate-400 hover:text-white"
+                            : "border-amber-500/35 bg-amber-500/10 text-amber-200 hover:bg-amber-500/15"
                     }`}
                     title={tabRootPath || "Choose a project"}
                   >
@@ -1489,7 +1504,7 @@ export default function AgentStudioPage() {
                           ? "text-rose-400"
                           : tabProjectName
                             ? "text-ember-hot"
-                            : "text-amber-300"
+                            : isChat ? "" : "text-amber-300"
                       }`}
                     />
                     <span className="truncate">
@@ -1646,6 +1661,16 @@ export default function AgentStudioPage() {
                 <PanelRight className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">Tools</span>
               </button>}
+
+              {activeTab.executionMode === "AGENT" && agentConnected && tabWorkspaceId && (
+                <button
+                  type="button"
+                  onClick={() => setPreviewOpen(true)}
+                  className="inline-flex items-center gap-1.5 h-8 rounded-lg border border-border bg-surface-elevated px-2.5 text-xs font-medium text-slate-200 hover:border-border-strong transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60"
+                >
+                  <Eye aria-hidden className="h-3.5 w-3.5" /> Preview
+                </button>
+              )}
             </div>
           </div>
 
@@ -1697,103 +1722,78 @@ export default function AgentStudioPage() {
               <ModelSwitchNotice conversationId={activeTab.conversationId} />
 
               {/* Contextual Prerequisite Setup Card */}
-              {storesLoaded && !readiness.allReady && (
+              {storesLoaded && missingItems.length > 0 && (
                 <section
                   aria-label="Workspace setup checklist"
                   className="rounded-lg border border-border-strong bg-surface p-4 sm:p-5 space-y-4"
                 >
                   <div className="space-y-1">
-                    <h2 className="text-base font-semibold text-white">Finish setup to run coding tasks</h2>
+                    <h2 className="text-base font-semibold text-white">
+                      {isChat ? "Add a model to start chatting" : "Finish setup to let the agent build"}
+                    </h2>
                     <p className="text-sm text-slate-400">
-                      Complete the remaining{" "}
-                      {readiness.missingItems.length === 1 ? "step" : `${readiness.missingItems.length} steps`} so Forge
-                      can inspect your project, propose diffs, and run commands safely.
+                      {isChat
+                        ? "Several providers offer free keys. It takes about a minute."
+                        : "The agent needs a model to think with, your computer to work on, and a project folder."}
                     </p>
                   </div>
 
-                  <div className="space-y-2.5">
-                    <div
-                      className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5 ${
-                        agentConnected
-                          ? "border-emerald-500/25 bg-emerald-500/[0.04]"
-                          : "border-border bg-background/50"
-                      }`}
-                    >
-                      <div className="flex items-start gap-3 min-w-0">
-                        {agentConnected ? (
-                          <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
-                        ) : (
-                          <Circle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
-                        )}
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium text-slate-100">1. Connect your device</p>
-                          <p className="text-xs text-slate-400 mt-0.5">{readiness.device.detail}</p>
-                        </div>
-                      </div>
-                      {!agentConnected && (
-                        <Button type="button" size="sm" variant="primary" onClick={() => setIsPairingDialogOpen(true)}>
-                          <Laptop className="h-3.5 w-3.5" />
-                          {hasPairedOfflineDevice ? "Reconnect device" : "Connect device"}
-                        </Button>
-                      )}
-                    </div>
-
-                    <div
-                      className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5 ${
-                        hasModelProvider
-                          ? "border-emerald-500/25 bg-emerald-500/[0.04]"
-                          : "border-border bg-background/50"
-                      }`}
-                    >
-                      <div className="flex items-start gap-3 min-w-0">
-                        {hasModelProvider ? (
-                          <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
-                        ) : (
-                          <Circle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
-                        )}
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium text-slate-100">2. Configure models</p>
-                          <p className="text-xs text-slate-400 mt-0.5">{readiness.model.detail}</p>
-                        </div>
-                      </div>
-                      {!hasModelProvider && (
-                        <Link href="/models">
-                          <Button type="button" size="sm" variant="secondary">
-                            <Cpu className="h-3.5 w-3.5" />
-                            Configure models
-                          </Button>
-                        </Link>
-                      )}
-                    </div>
-
-                    <div
-                      className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5 ${
-                        hasWorkspace
-                          ? "border-emerald-500/25 bg-emerald-500/[0.04]"
-                          : "border-border bg-background/50"
-                      }`}
-                    >
-                      <div className="flex items-start gap-3 min-w-0">
-                        {hasWorkspace ? (
-                          <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
-                        ) : (
-                          <Circle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
-                        )}
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium text-slate-100">3. Choose a project</p>
-                          <p className="text-xs text-slate-400 mt-0.5 break-all">{readiness.project.detail}</p>
-                        </div>
-                      </div>
-                      {!hasWorkspace && (
-                        <Link href="/projects">
-                          <Button type="button" size="sm" variant="secondary">
-                            <FolderOpen className="h-3.5 w-3.5" />
-                            Choose project
-                          </Button>
-                        </Link>
-                      )}
-                    </div>
-                  </div>
+                  <ol className="space-y-2.5">
+                    {(isChat ? (["model"] as const) : (["model", "device", "project"] as const)).map((id, index) => {
+                      const step = readiness[id];
+                      const missing = readiness.missingItems.find((item) => item.id === id);
+                      return (
+                        <li
+                          key={id}
+                          className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5 ${
+                            step.ready ? "border-emerald-500/25 bg-emerald-500/[0.04]" : "border-border bg-background/50"
+                          }`}
+                        >
+                          <div className="flex items-start gap-3 min-w-0">
+                            {step.ready ? (
+                              <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
+                            ) : (
+                              <Circle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+                            )}
+                            <div className="min-w-0">
+                              <p className="text-sm font-medium text-slate-100">
+                                {isChat ? "" : `${index + 1}. `}
+                                {{ model: step.ready ? "Model" : "Add a free model", device: "Connect your computer", project: "Choose a project" }[id]}
+                              </p>
+                              <p className="text-xs text-slate-400 mt-0.5 break-words">{step.detail}</p>
+                            </div>
+                          </div>
+                          {missing && (id === "device" ? (
+                            <Button type="button" size="sm" variant="secondary" onClick={() => setIsPairingDialogOpen(true)}>
+                              {missing.actionLabel}
+                            </Button>
+                          ) : (
+                            <Link
+                              href={missing.href || "/"}
+                              className="inline-flex h-8 items-center rounded-md border border-border-strong px-3 text-xs font-medium text-slate-100 hover:bg-surface-elevated"
+                            >
+                              {missing.actionLabel}
+                            </Link>
+                          ))}
+                        </li>
+                      );
+                    })}
+                  </ol>
+                  {!isChat && readiness.model.ready && !activeTab.conversationId && (
+                    <p className="text-sm text-slate-400">
+                      Only have a question?{" "}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setTabsState((prev) => updateTab(prev, activeTab.tabId, (tab) => ({ ...tab, executionMode: "CHAT" })))
+                        }
+                        className="cursor-pointer font-medium text-ember-hot underline underline-offset-4"
+                      >
+                        Chat now
+                      </button>
+                      , no setup needed.
+                    </p>
+                  )}
                 </section>
               )}
 
@@ -1806,19 +1806,21 @@ export default function AgentStudioPage() {
               )}
 
               {/* Empty State when ready and no messages yet */}
-              {!activeTab.hydrating && activeTab.messages.length === 0 && storesLoaded && readiness.allReady && !tabProjectMissing && (
+              {!activeTab.hydrating && activeTab.messages.length === 0 && storesLoaded && missingItems.length === 0 && !tabProjectMissing && (
                 <div className="py-10 text-center space-y-6">
                   <div className="space-y-2">
                     <h1 className="font-display text-2xl font-semibold text-white">
-                      What should we build in {tabProjectName}?
+                      {isChat ? "Ask me anything" : `What should we build in ${tabProjectName}?`}
                     </h1>
                     <p className="text-sm text-slate-400 max-w-lg mx-auto">
-                      Describe a bug, feature, or refactor. FORGE AI inspects relevant files, proposes reviewable diffs, and runs checks with your approval.
+                      {isChat
+                        ? "Chat answers questions. It cannot see or change your files."
+                        : "Describe what you want in your own words. You see every change and command before it happens, and you can undo a run."}
                     </p>
                   </div>
 
                   <div className="grid gap-2.5 sm:grid-cols-2 text-left">
-                    {EXAMPLES.map((ex) => (
+                    {(isChat ? CHAT_EXAMPLES : EXAMPLES).map((ex) => (
                       <button
                         key={ex}
                         type="button"
@@ -2086,6 +2088,15 @@ export default function AgentStudioPage() {
               {/* Per-tab Approval Card */}
               {activeTab.audit && <AuditCard audit={activeTab.audit} />}
 
+              {changedPage && activeTab.runStatus === "completed" && tabWorkspaceId && agentConnected && (
+                <div className="forge-plate flex flex-wrap items-center justify-between gap-3 rounded-xl p-4">
+                  <p className="text-sm text-slate-300">This run changed a web page. See how it looks and try it out.</p>
+                  <Button type="button" size="sm" onClick={() => setPreviewOpen(true)}>
+                    <Eye aria-hidden className="h-3.5 w-3.5" /> Open preview
+                  </Button>
+                </div>
+              )}
+
               {activeTab.executionMode === "AGENT" && activeTab.agentMode === "plan_only" &&
                 activeTab.runStatus === "completed" && (
                 <div className="forge-plate flex flex-wrap items-center justify-between gap-3 rounded-xl p-4">
@@ -2149,14 +2160,14 @@ export default function AgentStudioPage() {
                 </div>
               )}
 
-              {storesLoaded && !canSubmitTask && !storeError && !tabProjectMissing && (
+              {storesLoaded && !canSubmitTask && !storeError && !tabProjectMissing && activeTab.messages.length > 0 && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/25 bg-amber-500/[0.07] px-3 py-2 text-xs text-amber-200">
                   <span>
                     Required before sending:{" "}
-                    {readiness.missingItems.map((p) => p.label.toLowerCase()).join(", ")}.
+                    {missingItems.map((p) => p.label.toLowerCase()).join(", ")}.
                   </span>
                   <div className="flex flex-wrap items-center gap-3">
-                    {readiness.missingItems.map((item) =>
+                    {missingItems.map((item) =>
                       item.id === "device" ? (
                         <button
                           key={item.id}
@@ -2197,14 +2208,16 @@ export default function AgentStudioPage() {
                     );
                   }}
                   onKeyDown={onKeyDown}
-                  disabled={!canSubmitTask}
-                  aria-label="Describe a coding task"
+                  disabled={tabProjectMissing}
+                  aria-label={isChat ? "Write a message" : "Describe a coding task"}
                   placeholder={
                     tabProjectMissing
                       ? "This conversation's project is unavailable. Open a new tab with an active project…"
-                      : canSubmitTask
-                        ? `Describe a task for ${tabProjectName}…`
-                        : "Complete the missing prerequisites above to send a task…"
+                      : !canSubmitTask
+                        ? "You can write now and send it once the setup above is done…"
+                        : isChat
+                          ? "Ask a question…"
+                          : `Describe a task for ${tabProjectName}…`
                   }
                   rows={2}
                   className="flex-1 bg-transparent text-base sm:text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none resize-none px-2 py-1.5 max-h-40 disabled:cursor-not-allowed"
@@ -2257,6 +2270,24 @@ export default function AgentStudioPage() {
           </div>
         </div>
       </div>
+
+      {previewOpen && tabWorkspaceId && (
+        <LivePreview
+          workspaceId={tabWorkspaceId}
+          rootPath={tabRootPath}
+          startAt={changedPage && !/^([A-Za-z]:|[\\/])/.test(changedPage) ? changedPage.replace(/\\/g, "/") : undefined}
+          onClose={() => setPreviewOpen(false)}
+          onFix={(error) => {
+            setPreviewOpen(false);
+            setTabsState((prev) =>
+              updateTab(prev, activeTab.tabId, (tab) => ({
+                ...tab,
+                draftText: `${tab.draftText.trim() ? `${tab.draftText.trim()}\n\n` : ""}The page shows this error in the preview:\n${error}\nFind the cause and fix it.`,
+              }))
+            );
+          }}
+        />
+      )}
 
       {/* Desktop docked Tools Panel (Files, Git, Terminal) — scoped to active tab's project & workstream */}
       {toolsOpen && (

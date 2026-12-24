@@ -175,7 +175,7 @@ export function computeReadiness(params: {
       state: "not_configured",
       stepStatus: "not_started",
       label: "Not started",
-      detail: "Add an API key or connect local Ollama once for your account.",
+      detail: "Use a free key from Groq, Google or OpenRouter, or run a model on your own computer with Ollama.",
       ready: false,
     };
   } else if (hasValidationFailure) {
@@ -265,19 +265,19 @@ export function computeReadiness(params: {
   }
 
   const missingItems: ReadinessSnapshot["missingItems"] = [];
-  if (!device.ready) {
-    missingItems.push({
-      id: "device",
-      label: device.state === "paired_stopped" ? "Start your local agent" : "Connect your device",
-      actionLabel: device.state === "paired_stopped" ? "Reconnect device" : "Connect device",
-    });
-  }
   if (!model.ready) {
     missingItems.push({
       id: "model",
       label: model.state === "validation_failed" ? "Fix model configuration" : "Configure a model",
       href: "/models",
-      actionLabel: "Configure models",
+      actionLabel: "Get a free model",
+    });
+  }
+  if (!device.ready) {
+    missingItems.push({
+      id: "device",
+      label: device.state === "paired_stopped" ? "Start your local agent" : "Connect your device",
+      actionLabel: device.state === "paired_stopped" ? "Reconnect device" : "Connect device",
     });
   }
   if (!project.ready) {
@@ -290,9 +290,10 @@ export function computeReadiness(params: {
   }
 
   const allReady = device.ready && model.ready && project.ready;
-  const activeStep: 1 | 2 | 3 | "ready" = !device.ready
+  // The model comes first: it takes a minute and chat works from there.
+  const activeStep: 1 | 2 | 3 | "ready" = !model.ready
     ? 1
-    : !model.ready
+    : !device.ready
       ? 2
       : !project.ready
         ? 3

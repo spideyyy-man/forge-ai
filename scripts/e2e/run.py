@@ -47,13 +47,14 @@ def wait_for(check, what: str, seconds: int = 90):
 async def drive(client, token, user_id, conversation_id, content, approve=lambda proposal: True, **extra):
     """Send one task and answer approvals until the run ends. Returns every event seen."""
     events = []
-    async with websockets.connect(f"ws://127.0.0.1:{API_PORT}/ws/user/{user_id}") as socket:
+    # Like a browser, send no pings: a slow cold start must not make the client hang up.
+    async with websockets.connect(f"ws://127.0.0.1:{API_PORT}/ws/user/{user_id}", ping_interval=None) as socket:
         await socket.send(json.dumps({"type": "auth", "token": token}))
         assert json.loads(await socket.recv())["type"] == "auth_success"
         client.post(f"/api/conversations/{conversation_id}/messages",
                     json={"content": content, "role": "user", **extra}).raise_for_status()
         while True:
-            event = json.loads(await asyncio.wait_for(socket.recv(), timeout=120))
+            event = json.loads(await asyncio.wait_for(socket.recv(), timeout=240))
             events.append(event)
             if event.get("type") == "approval_request":
                 decision = approve(event["proposal"])
@@ -72,6 +73,9 @@ def main() -> int:
     temp = Path(tempfile.mkdtemp(prefix="forge-e2e-"))
     workspace, home = temp / "workspace", temp / "home"
     workspace.mkdir()
+    plain = temp / "plain"  # a folder that never had Git, like a beginner's
+    plain.mkdir()
+    (plain / "notes.txt").write_text("mine\n", encoding="utf-8")
     home.mkdir()
     for args in (["init", "-q"], ["config", "user.email", "e2e@forge.local"], ["config", "user.name", "E2E"]):
         subprocess.run(["git", *args], cwd=workspace, check=True)
@@ -110,7 +114,7 @@ def main() -> int:
         config = temp / "agent.toml"
         config.write_text(
             f'[server]\nurl = "ws://127.0.0.1:{API_PORT}/ws/agent"\n[agent]\ndevice_id = "{device["id"]}"\n'
-            f'[workspaces]\napproved = [{json.dumps(str(workspace))}]\n', encoding="utf-8")
+            f'[workspaces]\napproved = [{json.dumps(str(workspace))}, {json.dumps(str(plain))}]\n', encoding="utf-8")
         # Its own home folder, so pairing cannot overwrite your agent's saved credentials.
         agent_env = {**env, "HOME": str(home), "USERPROFILE": str(home)}
         start("agent", [venv_python("services/local-agent"), "run.py", "--config", str(config),
@@ -227,13 +231,52 @@ def main() -> int:
                                    "Create hello.py that prints 1 to 10."))
         (workspace / "later.txt").write_text("made after the run\n", encoding="utf-8")
         rollback = lambda ref: client.post(f"/api/workspaces/{ws_record['id']}/git/rollback",
-                                           json={"ref": ref, "approved": True}, timeout=60).raise_for_status().json()
+                                           json={"ref": ref, "approved": True}, timeout=200).raise_for_status().json()
         undone = rollback(events[-1]["checkpoint_id"])
         checks["undo removes the run's file, keeps your uncommitted work"] = (
             not hello.exists() and "my unsaved notes" in (workspace / "README.md").read_text(encoding="utf-8")
             and (workspace / "mine.txt").exists())
         rollback(undone.get("undo_checkpoint_id") or (undone.get("result") or {}).get("undo_checkpoint_id"))
         checks["the undo itself can be undone"] = hello.exists() and (workspace / "later.txt").exists()
+
+        # A newcomer: chat before any project exists, then folders that have no Git history yet.
+        chat = client.post("/api/conversations/", json={
+            "title": "chat", "agent_type": "engineer", "execution_mode": "CHAT"}).raise_for_status().json()
+        events = asyncio.run(drive(client, token, user_id, chat["id"], "What is an API?"))
+        checks["chat works without a project"] = events[-1].get("status") == "COMPLETED"
+
+        def build_in(folder):
+            record = client.post("/api/workspaces/", json={
+                "device_id": device["id"], "name": folder.name, "root_path": str(folder)}).raise_for_status().json()
+            owner = client.post("/api/projects/", json={
+                "workspace_id": record["id"], "name": folder.name,
+                "root_path": str(folder)}).raise_for_status().json()
+            talk = client.post("/api/conversations/", json={
+                "project_id": owner["id"], "title": folder.name, "agent_type": "engineer",
+                "execution_mode": "AGENT"}).raise_for_status().json()
+            seen = []
+            run = asyncio.run(drive(client, token, user_id, talk["id"], "Create hello.py that prints 1 to 10.",
+                                    approve=lambda p: seen.append(p) or True, agent_mode="review"))
+            return record, seen, run[-1]
+
+        record, seen, final = build_in(plain)
+        checks["a folder without Git asks to start history, then builds"] = (
+            [p.get("purpose") for p in seen].count("git_init") == 1
+            and (plain / ".git").exists() and (plain / "hello.py").exists())
+        checks["review mode does not ask before reading"] = not any(
+            p.get("kind") not in ("edit", "command") for p in seen)
+        client.post(f"/api/workspaces/{record['id']}/git/rollback",
+                    json={"ref": final["checkpoint_id"], "approved": True}, timeout=200).raise_for_status()
+        checks["undo works in that folder and keeps your files"] = (
+            not (plain / "hello.py").exists() and (plain / "notes.txt").read_text(encoding="utf-8") == "mine\n")
+
+        created = client.post(f"/api/devices/{device['id']}/folders", json={
+            "parent_path": str(plain), "folder_name": "fresh", "confirmed": True},
+            timeout=60).raise_for_status().json()
+        _, seen, _ = build_in(plain / "fresh")
+        checks["a folder Forge creates is ready to build in"] = (
+            created.get("git_ready") is True and (plain / "fresh/hello.py").exists()
+            and not any(p.get("purpose") == "git_init" for p in seen))
 
         for name, ok in checks.items():
             print(("PASS " if ok else "FAIL ") + name)

@@ -12,7 +12,9 @@ A self-hostable, BYOK (Bring Your Own Key) autonomous AI coding agent platform w
 - **BYOK & Local-Only Routing:** Use your own cloud provider keys or local Ollama models with strict provider allowlist enforcement (never silently falling back to unconfigured cloud providers).
 
 - **Planner, builder, auditor:** A plan is drafted from your code, the builder makes approval-gated changes, and an auditor reviews the diff and can send it back once. The auditor uses a different model when you have one, has no tools, and can be switched off. Its verdict is advice, not a guarantee.
-- **You stay in control:** Plan only (writes blocked), then "Build this plan"; Review mode; say why when you reject; Stop at any time; undo a run, and undo that undo.
+- **Free to start:** Models opens with providers that offer free keys, chat works as soon as one is added, and a new OpenRouter key uses free models only until you change it.
+- **Live preview:** See a plain HTML/CSS/JS page the agent built, at desktop or phone width, sealed off from Forge and the internet. Pages that need a build or a dev server are not run.
+- **You stay in control:** Plan only (writes blocked), then "Build this plan"; Review mode asks before every change and command (reading follows your approval settings); say why when you reject; Stop at any time; undo a run, and undo that undo.
 - **Audit on demand:** One click reviews your uncommitted changes without modifying them.
 
 ## Architecture
@@ -81,7 +83,8 @@ cd apps/web
 node --experimental-strip-types --test src/lib/__tests__/*.test.mjs
 
 # End-to-end run with a scripted model: API, local agent, approvals, audit, undo.
-# Isolated and offline; needs no key. Add --ui to drive the web app in a browser.
+# Isolated and offline; needs no key. Add --ui to drive the web app in a browser
+# (set E2E_CHANNEL=chrome to use installed Chrome instead of Playwright's browser).
 apps\api\venv\Scripts\python.exe scripts\e2e\run.py
 
 # Setup development environment

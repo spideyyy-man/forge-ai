@@ -298,7 +298,7 @@ export function createConversationTab(
 /** Open what another page asked for. A draft is only filled in; the user still sends it. */
 export function applyStudioIntent(
   state: StudioTabsState,
-  intent: { conversationId?: string; draft?: string; agentMode?: StudioAgentMode },
+  intent: { conversationId?: string; draft?: string; agentMode?: StudioAgentMode; chat?: boolean },
   conversations: Conversation[],
   projects: Project[] = [],
   defaults: DraftTabDefaults = {}
@@ -320,7 +320,7 @@ export function applyStudioIntent(
     projectName: defaults.projectName ?? tab.projectName,
     draftText: intent.draft ?? "",
     agentMode: intent.agentMode ?? tab.agentMode,
-    executionMode: "AGENT",
+    executionMode: intent.chat ? "CHAT" : "AGENT",
   }));
 }
 

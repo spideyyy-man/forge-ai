@@ -9,6 +9,9 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HELLO = "for number in range(1, 11):\n    print(number)\n"
+PAGE = """<!doctype html><html><head><title>Counter</title></head><body><h1>Counter</h1>
+<button onclick="this.textContent = 'Clicked ' + (++clicks)">Click me</button>
+<script>let clicks = 0; localStorage.setItem("seen", "yes")</script></body></html>"""
 MODELS = ["gpt-5-flaky", "qwen-coder-steady"]
 
 
@@ -32,6 +35,8 @@ def reply(body):
     if not body.get("tools"):
         return text("Nothing to summarise.")
     done = sum(1 for m in messages if m.get("role") == "tool")
+    if any("Build a web page" in str(m.get("content", "")) for m in messages if m.get("role") == "user"):
+        return text("Built index.html.") if done else call("apply_edit", {"path": "index.html", "content": PAGE}, "page")
     if any("independent reviewer" in str(m.get("content", "")) for m in messages):
         if done == 0:
             return call("apply_edit", {"path": "hello.py", "content": "# reviewed\n" + HELLO}, "fix")

@@ -82,7 +82,7 @@ export const Topbar = () => {
         : `${enabledProviders.length} models ready`
       : readiness.model.state === "validation_failed"
         ? "Model check failed"
-        : "Configure models";
+        : "Add a model";
 
   return (
     <header className="h-14 shrink-0 border-b border-border bg-surface px-3 sm:px-5 flex items-center justify-between gap-3 z-20">

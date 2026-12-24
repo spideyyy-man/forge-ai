@@ -21,14 +21,13 @@ test("a task from home to an audited change, through the real stack", async ({ p
   await page.getByLabel("Password").fill(process.env.LIVE_PASSWORD!);
   await page.getByRole("button", { name: "Sign in" }).click();
 
-  await page.getByLabel(/What should change in/).fill("Create hello.py that prints 1 to 10, then run it.");
+  await page.getByLabel(/What should we build in/).fill("Create hello.py that prints 1 to 10, then run it.");
   await page.getByRole("button", { name: "Continue in Studio" }).click();
   await expect(page.getByLabel("Describe a coding task")).toHaveValue(/hello\.py/, { timeout: 60_000 });
   await page.getByRole("button", { name: "Review", exact: true }).click();
   await page.getByRole("button", { name: "Send task to the agent" }).click();
 
-  // Review mode also asks before reading.
-  await page.getByRole("button", { name: "Allow reading" }).click({ timeout: 90_000 });
+  // Reading does not ask; the first question is the change itself.
   await page.getByRole("button", { name: "Approve & apply" }).click({ timeout: 90_000 });
   await shot("command-approval");
   await page.getByRole("button", { name: "Approve & run" }).click({ timeout: 60_000 });
@@ -41,6 +40,17 @@ test("a task from home to an audited change, through the real stack", async ({ p
   await page.reload();
   await expect(page.getByText("Audit passed")).toBeVisible({ timeout: 60_000 });
   await shot("reloaded");
+
+  await page.goto("/");
+  await page.getByLabel(/What should we build in/).fill("Build a web page");
+  await page.getByRole("button", { name: "Continue in Studio" }).click();
+  await page.getByRole("button", { name: "Send task to the agent" }).click();
+  await page.getByRole("button", { name: "Approve & apply" }).click({ timeout: 90_000 });
+  await page.getByRole("button", { name: "Open preview" }).click({ timeout: 90_000 });
+  const built = page.frameLocator('iframe[title="Preview of index.html"]');
+  await built.getByRole("button", { name: "Click me" }).click({ timeout: 60_000 });
+  await expect(built.getByRole("button", { name: "Clicked 1" })).toBeVisible();
+  await shot("preview");
 
   await page.goto("/usage");
   await expect(page.getByText("CUSTOM").first()).toBeVisible({ timeout: 60_000 });

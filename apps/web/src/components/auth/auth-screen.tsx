@@ -139,8 +139,8 @@ export function AuthScreen() {
               By default, nothing touches your disk or shell until you approve it
             </h1>
             <p className="max-w-xl text-base leading-7 text-muted-foreground">
-              FORGE AI is a self-hosted coding agent for your own projects. Use your own model keys or a local Ollama
-              model, review each diff and command, then decide what runs.
+              Describe what you want to build and FORGE AI writes it on your own computer, one approved change at a time.
+              It is self-hosted: use a free model key, your own paid one, or a local Ollama model.
             </p>
           </div>
 
@@ -167,7 +167,7 @@ export function AuthScreen() {
               {mode === "register" && (
                 <label className="block space-y-1.5">
                   <span className="text-sm font-medium">Username</span>
-                  <input type="text" name="username" autoComplete="username" required minLength={2} value={username}
+                  <input type="text" name="username" autoComplete="username" required minLength={3} maxLength={50} value={username}
                     onChange={(event) => setUsername(event.target.value)} className={inputClass} placeholder="Your display name" />
                 </label>
               )}

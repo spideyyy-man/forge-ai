@@ -8,14 +8,23 @@ import { AUDIT_INTENT, useUIStore, type StudioIntent } from "@/stores/ui-store";
 import { Button } from "@/components/ui/button";
 import type { Conversation } from "@/types";
 
+// Label on the chip, then the full request. Starters stay in one plain page so the preview can show them.
 const IDEAS = [
-  "Explain how this project is put together",
-  "Find and fix one bug, then show me the diff",
-  "Add tests for the riskiest code",
+  ["Landing page", "Build a landing page for a small business in index.html, with a menu, three services and a contact form. Plain HTML, CSS and JavaScript, no external libraries. Make it work well on phones."],
+  ["Quiz game", "Build a 10-question quiz game in index.html with a score and a play-again button. Plain HTML, CSS and JavaScript, no external libraries."],
+  ["To-do app", "Build a to-do app in index.html where I can add, tick off and delete tasks, and they are still there after a reload. Plain HTML, CSS and JavaScript, no external libraries."],
+  ["Explain this project", "Explain how this project is put together, in plain words. Change nothing."],
+  ["Find and fix a bug", "Find and fix one bug, then show me the diff."],
 ];
 
-/** Home for a ready setup: say what you want, or pick up a recent task. Nothing is sent from here. */
-export function HomeStart({ projectName }: { projectName: string }) {
+const CHAT_IDEAS = [
+  ["Plan a first project", "Help me choose a small first coding project. Ask me what I like, then suggest three ideas."],
+  ["Explain a concept", "Explain what an API is with an everyday example."],
+  ["Understand an error", "I got this error message. Explain what it means and how to fix it:\n\n"],
+];
+
+/** Say what you want, or pick up a recent task. Without a project it starts a chat. Nothing is sent from here. */
+export function HomeStart({ projectName }: { projectName: string | null }) {
   const router = useRouter();
   const [text, setText] = useState("");
   const [recent, setRecent] = useState<Conversation[]>([]);
@@ -34,12 +43,12 @@ export function HomeStart({ projectName }: { projectName: string }) {
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          if (text.trim()) open({ draft: text.trim() });
+          if (text.trim()) open({ draft: text.trim(), chat: !projectName });
         }}
         className="forge-plate space-y-3 rounded-xl p-4"
       >
         <label htmlFor="home-task" className="block text-base font-semibold text-white">
-          What should change in {projectName}?
+          {projectName ? `What should we build in ${projectName}?` : "Ask Forge anything"}
         </label>
         <textarea
           id="home-task"
@@ -50,18 +59,18 @@ export function HomeStart({ projectName }: { projectName: string }) {
         />
         <div className="flex flex-wrap items-center justify-between gap-3">
           <ul className="flex flex-wrap gap-2" aria-label="Example tasks">
-            {IDEAS.map((idea) => (
-              <li key={idea}>
+            {(projectName ? IDEAS : CHAT_IDEAS).map(([label, request]) => (
+              <li key={label}>
                 <button
                   type="button"
-                  onClick={() => setText(idea)}
+                  onClick={() => setText(request)}
                   className="cursor-pointer rounded-full border border-border px-3 py-1 text-xs text-slate-300 hover:border-ember/50 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60"
                 >
-                  {idea}
+                  {label}
                 </button>
               </li>
             ))}
-            <li>
+            {projectName && <li>
               <button
                 type="button"
                 onClick={() => open(AUDIT_INTENT)}
@@ -69,13 +78,13 @@ export function HomeStart({ projectName }: { projectName: string }) {
               >
                 <ShieldCheck aria-hidden className="h-3 w-3" /> Audit my uncommitted changes
               </button>
-            </li>
+            </li>}
           </ul>
           <Button type="submit" size="sm" disabled={!text.trim()}>
             Continue in Studio <ArrowRight aria-hidden className="h-3.5 w-3.5" />
           </Button>
         </div>
-        <p className="text-xs text-muted-foreground">You can pick the model and mode there before sending.</p>
+        <p className="text-xs text-muted-foreground">{projectName ? "You can pick the model and mode there before sending." : "Chat answers questions. To let the agent work on files, finish the setup below."}</p>
       </form>
 
       {recent.length > 0 && (

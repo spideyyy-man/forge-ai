@@ -102,17 +102,31 @@ export function OverviewScreen() {
   const steps = [
     {
       num: 1 as const,
+      title: readiness.model.ready ? "Model" : "Add a free model",
+      icon: Cpu,
+      status: readiness.model.stepStatus,
+      badge: readiness.model.label,
+      detail: readiness.model.detail,
+      isCurrent: readiness.activeStep === 1,
+      action: (
+        <Link href="/models" className={linkClass(readiness.activeStep === 1)}>
+          {readiness.model.ready ? "Manage models" : "Get a free model"}
+        </Link>
+      ),
+    },
+    {
+      num: 2 as const,
       title: "Connect your device",
       icon: Laptop,
       status: readiness.device.stepStatus,
       badge: readiness.device.label,
       detail: readiness.device.detail,
-      isCurrent: readiness.activeStep === 1,
+      isCurrent: readiness.activeStep === 2,
       action: (
         <Button
           type="button"
           size="sm"
-          variant={readiness.activeStep === 1 ? "primary" : "outline"}
+          variant={readiness.activeStep === 2 ? "primary" : "outline"}
           onClick={() => setIsPairingDialogOpen(true)}
         >
           {readiness.device.ready
@@ -121,20 +135,6 @@ export function OverviewScreen() {
               ? "Reconnect agent"
               : "Connect device"}
         </Button>
-      ),
-    },
-    {
-      num: 2 as const,
-      title: "Configure models",
-      icon: Cpu,
-      status: readiness.model.stepStatus,
-      badge: readiness.model.label,
-      detail: readiness.model.detail,
-      isCurrent: readiness.activeStep === 2,
-      action: (
-        <Link href="/models" className={linkClass(readiness.activeStep === 2)}>
-          {readiness.model.ready ? "Manage models" : "Configure models"}
-        </Link>
       ),
     },
     {
@@ -163,7 +163,7 @@ export function OverviewScreen() {
           <p className="max-w-xl text-sm leading-6 text-muted-foreground" aria-live="polite">
             {readiness.allReady
               ? `Connected to ${activeDevice?.name}, working in ${activeProject?.name || activeWorkspace?.name}. Describe your next task in Agent Studio.`
-              : `${completedCount} of 3 steps complete. Connect your machine, add a model and pick a project folder.`}
+              : `${completedCount} of 3 steps complete. ${readiness.model.ready ? "You can chat now. Finish the rest to let the agent build." : "Start with a model and you can chat right away."}`}
           </p>
         </div>
         <Link href="/agent-studio" className={`${linkClass(readiness.allReady)} shrink-0 self-start sm:self-auto`}>
@@ -188,7 +188,11 @@ export function OverviewScreen() {
         </div>
       )}
 
-      {readiness.allReady && activeProject && <HomeStart projectName={activeProject.name} />}
+      {readiness.allReady && activeProject ? (
+        <HomeStart projectName={activeProject.name} />
+      ) : (
+        readiness.model.ready && !readiness.allReady && <HomeStart projectName={null} />
+      )}
 
       <ol aria-label="Setup steps" className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface">
         {steps.map((step) => {

@@ -53,8 +53,17 @@ const PROVIDERS: Catalog[] = [
   { id: "custom", type: "CUSTOM", name: "Custom / OpenAI-compatible", desc: "Any OpenAI-compatible endpoint — freellmapi router, LM Studio, vLLM, or a proxy.", keyUrl: null, custom: true, free: "Depends on endpoint" },
 ];
 
+const hasFreeUse = (p: Catalog) => Boolean(p.free) && !p.custom && p.id !== "dahl";
+
+// Where a newcomer without a key should start.
+const STARTERS = ["groq", "gemini", "openrouter"].map((id) => PROVIDERS.find((p) => p.id === id)!);
+
+// One OpenRouter key reaches free and paid models, so a new key starts on free ones only.
+const newKeySettings = (type: string) => (type === "OPENROUTER" ? { settings: { free_only: true } } : {});
+
 export default function ModelsPage() {
   const [query, setQuery] = useState("");
+  const [freeOnly, setFreeOnly] = useState(false);
   const [accounts, setAccounts] = useState<ProviderAccount[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -116,9 +125,10 @@ export default function ModelsPage() {
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return PROVIDERS;
-    return PROVIDERS.filter((p) => `${p.name} ${p.id} ${p.desc}`.toLowerCase().includes(q));
-  }, [query]);
+    return PROVIDERS.filter(
+      (p) => (!freeOnly || hasFreeUse(p)) && `${p.name} ${p.id} ${p.desc}`.toLowerCase().includes(q)
+    );
+  }, [query, freeOnly]);
 
   const openConfigure = (p: Catalog) => {
     setConfiguring(p);
@@ -147,6 +157,23 @@ export default function ModelsPage() {
     }
   };
 
+  const handleFreeOnly = async (list: ProviderAccount[], free_only: boolean) => {
+    setFeedback(null);
+    try {
+      await Promise.all(list.map((a) => api.updateProvider(a.id, { settings: { ...a.settings, free_only } })));
+      setFeedback({
+        type: "ok",
+        msg: free_only
+          ? "OpenRouter will use free models only."
+          : "OpenRouter may now use paid models, billed to your OpenRouter account.",
+      });
+    } catch (err: any) {
+      setFeedback({ type: "err", msg: err.message || "Could not change this setting." });
+    } finally {
+      await refresh();
+    }
+  };
+
   const handleSave = async () => {
     if (!configuring) return;
     if (!configuring.local && !apiKey.trim()) {
@@ -170,6 +197,7 @@ export default function ModelsPage() {
       const created = await api.createProvider({
         provider_type: configuring.type,
         display_name: configuring.name,
+        ...newKeySettings(configuring.type),
         ...(configuring.local ? {} : { api_key: apiKey.trim() }),
         ...(configuring.custom || configuring.local ? { base_url: baseUrl.trim() || "http://localhost:11434" } : {}),
       });
@@ -193,6 +221,7 @@ export default function ModelsPage() {
         provider_type: quickMatch.type,
         display_name: quickMatch.name,
         api_key: quickKey.trim(),
+        ...newKeySettings(quickMatch.type),
       });
       setQuickKey("");
       await handleTest(created);
@@ -238,14 +267,48 @@ export default function ModelsPage() {
                 {enabledCount > 0 ? `${enabledCount} enabled` : `${configuredCount} configured`}
               </Badge>
               {enabledCount > 0 && (
-                <Link href={hasProjectSelected ? "/agent-studio" : "/projects"} className={primaryLink}>
-                  {hasProjectSelected ? "Start building →" : "Next: choose a project →"}
+                <Link href={hasProjectSelected ? "/agent-studio" : "/"} className={primaryLink}>
+                  {hasProjectSelected ? "Start building →" : "Next: chat or finish setup →"}
                 </Link>
               )}
             </>
           )
         }
       />
+
+      {!loading && !loadError && accounts.length === 0 && (
+        <section aria-labelledby="start-free" className="space-y-4 rounded-xl border border-border bg-surface p-4 sm:p-6">
+          <div>
+            <h2 id="start-free" className="text-base font-semibold text-white">Start free</h2>
+            <p className="mt-1 max-w-prose text-sm leading-6 text-muted-foreground">
+              Open one of these, sign in there, create a key and copy it. Then paste it in the box below.
+            </p>
+          </div>
+          <ul className="grid gap-2 sm:grid-cols-3">
+            {STARTERS.map((p) => (
+              <li key={p.id}>
+                <a
+                  href={p.keyUrl!}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex h-full items-center justify-between gap-3 rounded-lg border border-border-strong px-3.5 py-3 hover:border-ember/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60"
+                >
+                  <span>
+                    <span className="block text-sm font-semibold text-white">{p.name}</span>
+                    <span className="block text-xs text-muted-foreground">{p.free}</span>
+                  </span>
+                  <ExternalLink aria-hidden className="h-4 w-4 shrink-0 text-muted" />
+                  <span className="sr-only">(opens in a new tab)</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+          <p className="max-w-prose text-xs leading-5 text-muted-foreground">
+            Free limits change, and some free tiers may use what you send to improve their models. Check the
+            provider&apos;s terms before sharing private code. To keep everything on your computer, set up Ollama below.
+          </p>
+        </section>
+      )}
 
       <form
         onSubmit={(e) => {
@@ -293,6 +356,10 @@ export default function ModelsPage() {
             className="w-full text-sm bg-surface border border-border rounded-lg pl-9 pr-3 py-2 text-slate-200 placeholder:text-muted-foreground focus:outline-none focus:border-ember/60 transition"
           />
         </div>
+        <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-300">
+          <input type="checkbox" checked={freeOnly} onChange={(e) => setFreeOnly(e.target.checked)} className="accent-ember" />
+          Show only providers with free use
+        </label>
         {loading && (
           <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading saved providers…
@@ -372,6 +439,17 @@ export default function ModelsPage() {
                     <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
                     {prov.free}
                   </div>
+                )}
+                {prov.type === "OPENROUTER" && connected && (
+                  <label className="mt-2 flex cursor-pointer items-center gap-2 text-xs text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={accts.some((a) => Boolean(a.settings?.free_only))}
+                      onChange={(e) => void handleFreeOnly(accts, e.target.checked)}
+                      className="accent-ember"
+                    />
+                    Use free models only
+                  </label>
                 )}
               </CardHeader>
               <CardContent className="pt-2 flex gap-2">

@@ -15,6 +15,7 @@ export default defineConfig({
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
     ...devices["Desktop Chrome"],
+    channel: process.env.E2E_CHANNEL, // "chrome" uses the installed browser instead of Playwright's own
   },
   webServer: {
     command: `npm run dev -- --hostname 127.0.0.1 --port ${port}`,

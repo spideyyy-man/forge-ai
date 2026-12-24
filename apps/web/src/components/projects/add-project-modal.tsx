@@ -562,7 +562,9 @@ export function AddProjectModal({ open, onClose, onCreated }: AddProjectModalPro
                           onChange={(e) => setConfirmCreate(e.target.checked)}
                           className="mt-0.5 accent-ember"
                         />
-                        <span>Confirm creating this folder on {connectedDevice.name}.</span>
+                        <span>
+                          Create this folder on {connectedDevice.name} and start Git history in it, so changes can be undone.
+                        </span>
                       </label>
                     </div>
                   )}

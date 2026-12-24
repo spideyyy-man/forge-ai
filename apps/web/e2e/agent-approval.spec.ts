@@ -260,12 +260,12 @@ test("starts a task from home without sending it, and finds tasks with Ctrl+K", 
 
   await page.getByRole("link", { name: "Overview" }).first().click();
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/home.png`, fullPage: true });
-  await page.getByLabel(/What should change in/).fill("add a health check");
+  await page.getByLabel(/What should we build in/).fill("add a health check");
   await page.getByRole("button", { name: "Continue in Studio" }).click();
   await expect(page.getByLabel("Describe a coding task")).toHaveValue("add a health check");
 
   await page.getByRole("link", { name: "Overview" }).first().click();
-  await expect(page.getByLabel(/What should change in/)).toBeVisible();
+  await expect(page.getByLabel(/What should we build in/)).toBeVisible();
   await page.keyboard.press("Control+k");
   await page.getByLabel("Search pages and actions").fill("acceptance task");
   await expect(page.getByRole("button", { name: `Task: ${conversation.title}` })).toBeVisible();
@@ -302,4 +302,104 @@ test("offers to build a finished plan, in review mode", async ({ page }) => {
   await expect.poll(() => bodies.length).toBe(1);
   expect(bodies[0]).toMatchObject({ content: "Implement the plan above.", agent_mode: "review", audit: true });
   await expect(page.getByRole("button", { name: "Review", exact: true })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("a newcomer adds a free model first and can chat before anything else", async ({ page }) => {
+  await mockApi(page);
+  let providers: unknown[] = [];
+  const added: Record<string, unknown>[] = [];
+  await page.route(/\/api\/(devices|workspaces|projects|conversations)\/?$/, (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: "[]" }));
+  await page.route(/\/api\/providers\/?$/, (route) => {
+    if (route.request().method() === "POST") {
+      added.push(route.request().postDataJSON());
+      providers = [{ id: "or", provider_type: "OPENROUTER", display_name: "OpenRouter", is_enabled: true, status: "ACTIVE", settings: { free_only: true } }];
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(providers[0]) });
+    }
+    return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(providers) });
+  });
+  const shot = async (name: string) => {
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}.png`, fullPage: true });
+  };
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await page.getByLabel("Email").fill("e2e@forge.local");
+  await page.getByLabel("Password").fill("e2e-password");
+  await page.getByRole("button", { name: "Sign in" }).click();
+
+  const steps = page.getByRole("list", { name: "Setup steps" }).getByRole("listitem");
+  await expect(steps.first()).toContainText("Add a free model");
+  await shot("new-home");
+  await steps.first().getByRole("link", { name: "Get a free model" }).click();
+  await expect(page.getByRole("heading", { name: "Start free" })).toBeVisible();
+  await shot("new-models");
+  await page.getByLabel(/Paste any API key/).fill("sk-or-v1-" + "0".repeat(40));
+  await page.getByRole("button", { name: /^Add/ }).first().click();
+  await expect.poll(() => added.length).toBe(1);
+  expect(added[0]).toMatchObject({ provider_type: "OPENROUTER", settings: { free_only: true } });
+  await expect(page.getByLabel("Use free models only")).toBeChecked();
+  await expect(page.getByRole("heading", { name: "Start free" })).toHaveCount(0);
+
+  await page.getByRole("link", { name: "Overview" }).first().click();
+  await page.getByLabel("Ask Forge anything").fill("What is an API?");
+  await shot("new-home-chat");
+  await page.getByRole("button", { name: "Continue in Studio" }).click();
+  await expect(page.getByLabel("Write a message")).toHaveValue("What is an API?");
+  await expect(page.getByRole("button", { name: "Chat", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "Send task to the agent" })).toBeEnabled();
+  await shot("new-chat");
+  await page.getByRole("button", { name: "Agent", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Finish setup to let the agent build" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send task to the agent" })).toBeDisabled();
+  await shot("new-agent");
+  if (process.env.SHOTS) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await shot("new-agent-mobile");
+    for (const path of ["models", ""]) {
+      await page.goto(`/${path}`);
+      await page.waitForTimeout(1500);
+      await shot(`new-${path || "home"}-mobile`);
+    }
+  }
+});
+
+test("previews a project page, sealed off from Forge", async ({ page }) => {
+  await mockApi(page);
+  const files: Record<string, string> = {
+    "index.html": `<html><head><link rel="stylesheet" href="./css/site.css"></head><body><h1>My page</h1>
+      <p id="reach"></p><a href="about.html">About</a><img src="photo.png"><img src="photo.svg"><script src="https://cdn.example/x.js"></script>
+      <script src="app.js" defer></script></body></html>`,
+    "css/site.css": "h1 { color: rgb(1, 2, 3); }",
+    "app.js": `localStorage.setItem("n", "1");
+      let reach = "sealed"; try { reach = parent.document.title; } catch {}
+      document.getElementById("reach").textContent = reach + " " + localStorage.getItem("n") + " <\/script>";
+      fetch("/api/auth/me").then(() => { document.title = "escaped"; }).catch(() => {});
+      setTimeout(() => { missingFunction(); }, 0);`,
+    "about.html": "<h1>About me</h1>",
+  };
+  const asked: string[] = [];
+  await page.route(/\/api\/workspaces\/[^/]+\/file\?/, (route) => {
+    const path = new URL(route.request().url()).searchParams.get("path")!.replace(/\\/g, "/").replace(/^C:\/forge-e2e\//i, "");
+    asked.push(path);
+    if (path === "photo.svg") return route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ detail: "Protected file" }) });
+    const content = files[path];
+    return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(content === undefined ? { success: false, error: "not found" } : { success: true, content }) });
+  });
+  await signInAndOpenConversation(page);
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  const frame = page.frameLocator('iframe[title="Preview of index.html"]');
+  await expect(frame.getByRole("heading", { name: "My page" })).toHaveCSS("color", "rgb(1, 2, 3)");
+  await expect(frame.locator("#reach")).toHaveText("sealed 1 </script>");
+  await expect(page.locator("iframe")).toHaveAttribute("sandbox", "allow-scripts allow-forms allow-modals");
+  await expect(page.getByText(/Not shown here: .*photo\.png/)).toContainText("cdn.example");
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/preview.png` });
+
+  await frame.getByRole("link", { name: "About" }).click();
+  await expect(page.frameLocator('iframe[title="Preview of about.html"]').getByRole("heading", { name: "About me" })).toBeVisible();
+  await page.getByRole("button", { name: "Close preview" }).click();
+
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  await page.getByRole("button", { name: "Ask the agent to fix it" }).click();
+  await expect(page.getByLabel("Describe a coding task")).toHaveValue(/missingFunction/);
+  expect(asked.every((path) => !path.includes(".."))).toBe(true);
 });

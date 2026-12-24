@@ -52,6 +52,11 @@ This document describes FORGE AI's implemented security controls, known limitati
 - Rollback inspects post-checkpoint paths lexically via `os.lstat` before deletion so newly added symlinks or Windows directory junctions unlink only the link itself and never delete target directories.
 - Rollback to raw non-checkpoint refs refuses when uncommitted or untracked changes exist.
 - Rolling back to a checkpoint also removes work done after it, so the agent snapshots the folder first and refuses to proceed if it cannot (`undo_checkpoint_id`).
+- Rollback never enters or deletes a folder that has its own `.git`, so a separate project nested in the workspace survives.
+- A folder without Git history cannot be edited until the user approves `git init`. It creates an empty first commit and refuses when an outer repository already tracks files in that folder. Folders created by Forge are initialised after the user confirms creating them.
+- Review mode forces approval for edits, commands and Git writes. File reads follow the user's own approval setting; path containment and protected-file rules always apply.
+- Live preview renders project files in an iframe with `sandbox="allow-scripts allow-forms allow-modals"` (no same-origin) and a policy that blocks all network requests. Its messages are accepted only from that frame and used as plain text; an error report fills the draft but never sends it.
+- `free_only` on an OpenRouter account limits routing to `:free` models and fails when none is available instead of using a paid one. Other providers' free tiers are enforced by the provider, not by Forge.
 
 ## Auditor
 

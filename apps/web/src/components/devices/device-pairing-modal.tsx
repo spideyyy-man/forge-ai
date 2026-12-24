@@ -253,7 +253,7 @@ export const DevicePairingModal = () => {
                       Device connected. Next, add a model.
                     </span>
                     <Link href="/models" onClick={handleClose} className="font-semibold text-white underline underline-offset-4">
-                      Configure models
+                      Add a model
                     </Link>
                   </div>
                 ) : (
