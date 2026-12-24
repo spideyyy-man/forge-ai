@@ -407,8 +407,8 @@ async def coding_node(state: AgentExecutionState) -> Dict[str, Any]:
     async def create_pre_write_checkpoint():
         if not device_id or state.get("forge_checkpoint_id"):
             return state.get("forge_checkpoint_id")
-        try:
-            cp = await execute_remote_tool(
+        async def snapshot():
+            return await execute_remote_tool(
                 device_id,
                 "git_create_checkpoint",
                 {
@@ -418,6 +418,18 @@ async def coding_node(state: AgentExecutionState) -> Dict[str, Any]:
                 user_id=user_id,
                 timeout_seconds=60,  # a loaded machine can take well over 20s; giving up blocks the write
             )
+
+        try:
+            cp = await snapshot()
+            if isinstance(cp, dict) and "Not a git repository" in str(cp.get("error") or ""):
+                # Undo needs Git. Offer to turn it on instead of ending in a refused edit.
+                if await connection_manager.request_user_approval(user_id, conv_id, {
+                    "kind": "command", "command": "git init", "cwd": project_root, "purpose": "git_init",
+                }):
+                    started = await execute_remote_tool(
+                        device_id, "git_init", {"repo_path": project_root}, user_id=user_id)
+                    if started.get("success"):
+                        cp = await snapshot()
             if isinstance(cp, dict) and cp.get("success") and cp.get("checkpoint_id"):
                 return str(cp["checkpoint_id"])
         except Exception as exc:

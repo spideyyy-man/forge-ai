@@ -150,3 +150,78 @@ async def test_rollback_removes_only_new_symlink_or_junction_and_preserves_targe
     assert important_dir.exists() and important_dir.is_dir()
     assert keep_file.exists()
     assert keep_file.read_text(encoding="utf-8") == "do not delete me\n"
+
+
+@pytest.mark.asyncio
+async def test_a_new_folder_can_be_snapshotted_without_any_git_identity(tmp_path: Path, monkeypatch):
+    empty = tmp_path / "no-config"
+    empty.write_text("[user]\n\tuseConfigOnly = true\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(empty))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    project = tmp_path / "new-app"
+    project.mkdir()
+    ops = GitOperations(PathValidator([str(project)]), AuditLogger(log_path=tmp_path / "audit.jsonl"))
+
+    assert not (await ops.create_checkpoint(str(project)))["success"]
+    assert (await ops.init(str(project)))["created"] is True
+    assert (await ops.init(str(project)))["created"] is False
+    checkpoint = await ops.create_checkpoint(str(project))
+    assert checkpoint["success"], checkpoint
+    (project / "index.html").write_text("hi", encoding="utf-8")
+    assert (await ops.rollback(str(project), checkpoint["checkpoint_id"]))["success"]
+    assert not (project / "index.html").exists()
+
+
+@pytest.mark.asyncio
+async def test_undo_never_deletes_another_project_nested_inside(tmp_path: Path):
+    _, ops, _ = _init_throwaway_repo(tmp_path)
+    before = await ops.create_checkpoint(str(tmp_path))
+    inner = tmp_path / "inner-app"
+    inner.mkdir()
+    assert (await ops.init(str(inner)))["success"]
+    (inner / "work.py").write_text("mine = 1\n", encoding="utf-8")
+    with_inner = await ops.create_checkpoint(str(tmp_path))
+    assert with_inner["success"], with_inner
+
+    for checkpoint in (with_inner, before):
+        assert (await ops.rollback(str(tmp_path), checkpoint["checkpoint_id"]))["success"]
+        assert (inner / "work.py").read_text(encoding="utf-8") == "mine = 1\n"
+        assert (inner / ".git").exists()
+
+
+@pytest.mark.asyncio
+async def test_init_refuses_a_folder_another_repository_tracks(tmp_path: Path):
+    repo, ops, _ = _init_throwaway_repo(tmp_path)
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "a.py").write_text("a = 1\n", encoding="utf-8")
+    repo.index.add(["pkg/a.py"])
+    result = await ops.init(str(tmp_path / "pkg"))
+    assert not result["success"] and "already belongs" in result["error"]
+    assert not (tmp_path / "pkg" / ".git").exists()
+
+
+@pytest.mark.asyncio
+async def test_slow_git_call_keeps_the_agent_responsive():
+    import asyncio
+    import time
+    from app.tools.registry import ToolRegistry
+
+    running, overlapped = [], []
+
+    async def slow(**_):
+        overlapped.append(bool(running))
+        running.append(1)
+        time.sleep(0.4)
+        running.pop()
+        return {"success": True}
+
+    registry = ToolRegistry()
+    registry.register("git_rollback", slow)
+    calls = asyncio.gather(registry.execute("git_rollback", {}), registry.execute("git_rollback", {}))
+    beats = 0
+    while not calls.done():
+        await asyncio.sleep(0.02)
+        beats += 1
+    assert beats >= 5  # the heartbeat kept running
+    assert overlapped == [False, False]
+    assert (await calls)[0] == {"success": True}

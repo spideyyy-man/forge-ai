@@ -577,8 +577,16 @@ async def create_device_folder(
         if isinstance(child_res, dict) and child_res.get("success", True):
             created_children.append(child_path)
 
+    # Every edit starts with a Git snapshot, so a folder without Git could never be edited.
+    try:
+        git = await execute_remote_tool(
+            dev_id, "git_init", {"repo_path": target_path}, user_id=str(current_user.id), timeout_seconds=30)
+    except Exception:
+        git = {}  # the first edit offers it again
+
     return {
         "success": True,
         "path": target_path,
         "children_created": created_children,
+        "git_ready": bool(git.get("success")),
     }

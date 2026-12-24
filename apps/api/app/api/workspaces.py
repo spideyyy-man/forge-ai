@@ -537,4 +537,6 @@ async def workspace_git_rollback(
         "git_rollback",
         {"repo_path": workspace.root_path, "ref": data.ref},
         user_id=str(current_user.id),
+        # It snapshots first, then restores; giving up early would report a failure that then succeeds.
+        timeout_seconds=180,
     )

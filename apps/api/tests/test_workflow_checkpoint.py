@@ -3,6 +3,7 @@
 import pytest
 
 from app.agents import engineering_loop, workflow
+from app.websocket.manager import connection_manager
 
 
 @pytest.mark.asyncio
@@ -48,3 +49,34 @@ async def test_coding_node_uses_registered_git_checkpoint_tool(monkeypatch):
     assert kwargs["timeout_seconds"] == 60
     assert captured["before_first_write"] is not None
     assert result["forge_checkpoint_id"] == "checkpoint-123"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("agrees", [True, False])
+async def test_a_folder_without_git_offers_git_init(monkeypatch, agrees):
+    tools, asked = [], []
+
+    async def tool(device_id, name, arguments, **kwargs):
+        tools.append(name)
+        if name == "git_init":
+            return {"success": True}
+        return ({"success": True, "checkpoint_id": "cp"} if "git_init" in tools
+                else {"success": False, "error": "Not a git repository: D:/new - D:/new"})
+
+    async def ask(user_id, conversation_id, proposal, **kwargs):
+        asked.append(proposal["command"])
+        return agrees
+
+    async def loop(**kwargs):
+        return {"text": "done", "checkpoint_id": await kwargs["before_first_write"]()}
+
+    monkeypatch.setattr(workflow, "execute_remote_tool", tool)
+    monkeypatch.setattr(connection_manager, "request_user_approval", ask)
+    monkeypatch.setattr(engineering_loop, "run_engineering_loop", loop)
+    result = await workflow.coding_node({
+        "task_id": "conversation-git", "user_id": "u", "device_id": "d", "workspace_path": "D:/new",
+        "description": "Create a page", "execution_id": "e",
+    })
+    assert asked == ["git init"]
+    assert result["forge_checkpoint_id"] == ("cp" if agrees else None)
+    assert ("git_init" in tools) is agrees

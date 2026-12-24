@@ -1,4 +1,5 @@
 """Central tool registry."""
+import asyncio
 import inspect
 import logging
 import time
@@ -13,6 +14,7 @@ class ToolRegistry:
 
     def __init__(self):
         self._tools: Dict[str, Callable] = {}
+        self._git_lock = asyncio.Lock()
         self._metrics: Dict[str, Dict[str, Any]] = defaultdict(lambda: {"calls": 0, "errors": 0, "total_ms": 0})
 
     def register(self, name: str, handler: Callable):
@@ -30,7 +32,12 @@ class ToolRegistry:
         start = time.time()
 
         try:
-            if inspect.iscoroutinefunction(handler):
+            if name.startswith("git_"):
+                # Git calls block. On the event loop a slow one starves the heartbeat and drops the
+                # connection, so each runs in a thread; the lock keeps them one at a time.
+                async with self._git_lock:
+                    result = await asyncio.to_thread(lambda: asyncio.run(handler(**arguments)))
+            elif inspect.iscoroutinefunction(handler):
                 result = await handler(**arguments)
             else:
                 result = handler(**arguments)

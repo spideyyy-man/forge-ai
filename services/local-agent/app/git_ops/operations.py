@@ -54,7 +54,7 @@ class GitOperations:
             from git import Repo
             return Repo(repo_path)
         except ImportError:
-            raise RuntimeError("GitPython not installed")
+            raise RuntimeError("Git was not found. Install it from https://git-scm.com, then restart the local agent.")
         except Exception as e:
             raise ValueError(f"Not a git repository: {repo_path} - {e}")
 
@@ -226,6 +226,32 @@ class GitOperations:
         except Exception as e:
             return {"success": False, "error": str(e)}
 
+    async def init(self, repo_path: str, **kwargs) -> Dict[str, Any]:
+        """Start Git history in a folder that has none, so edits can be checkpointed and undone."""
+        root = self.validator.resolve_and_validate(repo_path, allow_nonexistent=False)
+        if (root / ".git").exists():
+            return {"success": True, "created": False}
+        try:
+            from git import Actor, InvalidGitRepositoryError, Repo
+            try:
+                outer = Repo(root, search_parent_directories=True)
+            except InvalidGitRepositoryError:
+                outer = None
+            if outer is not None and outer.git.ls_files("--", str(root)):
+                return {"success": False, "error": (
+                    f"This folder already belongs to the Git repository at {outer.working_tree_dir}. "
+                    "Use that folder as the project instead.")}
+            repo = Repo.init(root)
+            # An outer repository cannot snapshot an inner one that has no commit.
+            forge = Actor("Forge", "forge@localhost")
+            repo.index.commit("Start project history", author=forge, committer=forge)
+            self.audit.log("git_init", str(root), True)
+            return {"success": True, "created": True}
+        except ImportError:
+            return {"success": False, "error": "Git was not found. Install it from https://git-scm.com, then restart the local agent."}
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+
     async def create_checkpoint(self, repo_path: str, message: Optional[str] = None, **kwargs) -> Dict[str, Any]:
         """Create a non-destructive checkpoint snapshot capturing HEAD, index, and worktree.
 
@@ -261,7 +287,12 @@ class GitOperations:
             commit_args = [worktree_tree, "-m", msg]
             if head_sha:
                 commit_args = [worktree_tree, "-p", head_sha, "-m", msg]
-            snapshot_commit = repo.git.commit_tree(*commit_args).strip()
+            # Forge's own identity: a fresh Git install has none, and commit-tree would refuse.
+            with repo.git.custom_environment(
+                GIT_AUTHOR_NAME="Forge", GIT_AUTHOR_EMAIL="forge@localhost",
+                GIT_COMMITTER_NAME="Forge", GIT_COMMITTER_EMAIL="forge@localhost",
+            ):
+                snapshot_commit = repo.git.commit_tree(*commit_args).strip()
             repo.git.update_ref(f"refs/forge/checkpoints/{checkpoint_id}", snapshot_commit)
 
             meta = {
@@ -367,6 +398,10 @@ class GitOperations:
                         continue
 
                     if stat.S_ISDIR(st.st_mode):
+                        # Git lists a directory only when it is another repository. The snapshot
+                        # holds just a pointer to it, so deleting it could never be undone.
+                        if (lexical_target / ".git").exists():
+                            continue
                         shutil.rmtree(lexical_target)
                     else:
                         lexical_target.unlink()
