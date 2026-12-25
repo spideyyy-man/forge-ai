@@ -317,7 +317,7 @@ export default function ProjectDetailsClient() {
   if (loadError || !project) {
     return (
       <div className="mx-auto w-full max-w-3xl space-y-4">
-        <Link href="/projects" className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-white">
+        <Link href="/projects" className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-foreground">
           <ArrowLeft className="h-3.5 w-3.5" /> Back to Projects
         </Link>
         <div role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-5 text-sm text-rose-200 space-y-3">
@@ -351,14 +351,14 @@ export default function ProjectDetailsClient() {
   return (
     <div className="mx-auto w-full max-w-5xl space-y-6 pb-8">
       <div className="space-y-3 border-b border-border pb-4">
-        <Link href="/projects" className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-white">
+        <Link href="/projects" className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-foreground">
           <ArrowLeft className="h-3.5 w-3.5" /> Back to Projects
         </Link>
 
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="break-words text-2xl font-semibold text-white">{project.name}</h1>
+              <h1 className="break-words text-2xl font-semibold text-foreground">{project.name}</h1>
               <Badge variant={mapBadgeVariant(indexingState)} className="text-xs capitalize">
                 {indexingState}
               </Badge>
@@ -378,7 +378,7 @@ export default function ProjectDetailsClient() {
               </Button>
             )}
             <Link href="/agent-studio" className={primaryLink} onClick={() => void selectProject(project)}>
-              Open in Agent Studio
+              Open in Studio
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </div>
@@ -396,7 +396,7 @@ export default function ProjectDetailsClient() {
       <section className="rounded-lg border border-border bg-surface/80 p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold text-white">Repository map</h2>
+            <h2 className="text-base font-semibold text-foreground">Repository map</h2>
             <p className="text-xs text-slate-400 mt-0.5">
               Real folders, languages, frameworks, entry points, and test locations discovered on your local machine.
             </p>
@@ -500,7 +500,7 @@ export default function ProjectDetailsClient() {
       <section className="rounded-lg border border-border bg-surface/80 p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-base font-semibold text-white">Version history</h2>
+            <h2 className="text-base font-semibold text-foreground">Version history</h2>
             <p className="text-xs text-slate-400 mt-0.5">
               Git commits and Forge checkpoints are tracked separately and never mixed.
             </p>
@@ -554,7 +554,7 @@ export default function ProjectDetailsClient() {
               </p>
               {history.forge_checkpoints.length === 0 ? (
                 <p className="text-xs text-muted-foreground">
-                  No Forge checkpoints created yet. Create checkpoints from the Git panel inside Agent Studio.
+                  No Forge checkpoints created yet. Create checkpoints from the Git panel inside Studio.
                 </p>
               ) : (
                 <ul className="space-y-2 max-h-56 overflow-y-auto">
@@ -578,7 +578,7 @@ export default function ProjectDetailsClient() {
       <section className="rounded-lg border border-border bg-surface/80 p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold text-white flex items-center gap-2">
+            <h2 className="text-base font-semibold text-foreground flex items-center gap-2">
               <Layers className="h-4 w-4 text-ember-hot" /> Full Stack configuration
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
@@ -607,7 +607,7 @@ export default function ProjectDetailsClient() {
               return (
                 <div key={role} className="rounded-xl border border-border bg-background/50 p-4 space-y-3">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-sm font-semibold text-white capitalize">{role} workstream</h3>
+                    <h3 className="text-sm font-semibold text-foreground capitalize">{role} workstream</h3>
                     <Badge variant="outline" className="text-xs capitalize">
                       {ws.status || "configured"}
                     </Badge>
@@ -710,7 +710,7 @@ export default function ProjectDetailsClient() {
           <div className="flex items-start gap-2.5">
             <Sparkles className="h-4 w-4 text-ember-hot mt-0.5" />
             <div>
-              <h2 className="text-base font-semibold text-white">Project skills</h2>
+              <h2 className="text-base font-semibold text-foreground">Project skills</h2>
               <p className="text-xs text-slate-400 mt-0.5">
                 Enable skills for this project. Forge loads at most four only when their activation guidance matches the task.
               </p>
@@ -823,7 +823,7 @@ export default function ProjectDetailsClient() {
           <div className="flex items-center gap-2.5">
             <BookOpen className="h-4 w-4 text-ember-hot shrink-0" />
             <div>
-              <h2 className="text-base font-semibold text-white">Project instructions and memory</h2>
+              <h2 className="text-base font-semibold text-foreground">Project instructions and memory</h2>
               <p className="text-xs text-slate-400 mt-0.5">
                 Shared architecture decisions, API contracts, data models, conventions, constraints, and project-wide instructions.
               </p>

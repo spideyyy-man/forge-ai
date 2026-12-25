@@ -72,7 +72,7 @@ export default function SettingsPage() {
             )}
           </div>
           <CardDescription>
-            Enforced by FORGE AI itself, not the model. “Ask first” pauses the run for your decision; “Auto” lets it proceed.
+            Enforced by Forge itself, not the model. “Ask first” pauses the run for your decision; “Auto” lets it proceed.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3 text-xs">

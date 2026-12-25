@@ -22,7 +22,7 @@ export function AuditToggle() {
         window.localStorage.setItem(KEY, on ? "off" : "on");
         window.dispatchEvent(new Event(KEY));
       }}
-      className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60 ${
+      className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition  ${
         on ? "border-iris/40 bg-iris/10 text-iris-bright" : "border-border bg-surface-elevated text-slate-400"
       }`}
     >

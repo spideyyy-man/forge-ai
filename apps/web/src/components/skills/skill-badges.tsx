@@ -38,8 +38,8 @@ const OUTCOME_STYLES: Record<SkillRecommendationOutcome, string> = {
   already_installed: "bg-iris/15 text-iris-bright border-iris/30",
   duplicate: "bg-orange-500/15 text-orange-300 border-orange-500/30",
   incompatible: "bg-rose-500/15 text-rose-300 border-rose-500/30",
-  not_relevant: "bg-slate-700/35 text-slate-400 border-slate-600/40",
-  insufficient_evidence: "bg-slate-700/35 text-slate-300 border-slate-600/40",
+  not_relevant: "bg-surface-elevated text-slate-400 border-border-strong",
+  insufficient_evidence: "bg-surface-elevated text-slate-300 border-border-strong",
 };
 
 export function TrustBadge({ status, className }: { status: SkillTrustStatus; className?: string }) {

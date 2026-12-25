@@ -1,4 +1,5 @@
-"""Usage totals, provider status and switch history for the signed-in user."""
+"""Usage totals, free requests left, provider status and switch history for the signed-in user."""
+import asyncio
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Query
@@ -7,9 +8,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.deps import get_current_user
+from app.core.security import decrypt_api_key
 from app.models.conversation import Conversation
+from app.models.provider import ProviderAccount
 from app.models.usage import ModelUsage
 from app.models.user import User
+from app.providers import limits
+from app.providers.discovery import DB_TO_REGISTRY
 
 router = APIRouter()
 
@@ -95,4 +100,50 @@ async def get_usage(
         "switches": [{"at": _utc(r.created_at).isoformat(), "provider": r.provider, "model": r.model,
                       "reason": r.error_category}
                      for r in rows if not r.ok][-20:][::-1],
+    }
+
+
+@router.get("/limits")
+async def get_limits(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Free requests left today, per key. Only counts the providers report; the rest say how often Forge called them."""
+    accounts = (await db.execute(
+        select(ProviderAccount)
+        .where(ProviderAccount.user_id == current_user.id, ProviderAccount.is_enabled == True)  # noqa: E712
+        .order_by(ProviderAccount.created_at)
+    )).scalars().all()
+    now = datetime.now(timezone.utc)
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    recent = (await db.execute(
+        select(ModelUsage.provider, ModelUsage.conversation_id, ModelUsage.created_at)
+        .where(ModelUsage.user_id == current_user.id, ModelUsage.created_at >= now - timedelta(days=14))
+    )).all()
+    per_task: dict = {}
+    for row in recent:
+        if row.conversation_id:
+            per_task[row.conversation_id] = per_task.get(row.conversation_id, 0) + 1
+
+    keys: dict = {}
+    for account in accounts:
+        if account.encrypted_api_key:
+            try:
+                keys[account.id] = decrypt_api_key(account.encrypted_api_key)
+            except Exception:
+                continue  # an unreadable key is already reported in Models
+    kind = {a.id: str(getattr(a.provider_type, "value", a.provider_type)).upper() for a in accounts}
+    await asyncio.gather(*(limits.refresh_openrouter(key) for owner, key in keys.items() if kind[owner] == "OPENROUTER"))
+
+    return {
+        "providers": [{
+            "id": str(a.id),
+            "provider": kind[a.id],
+            "name": a.display_name,
+            "calls_today": sum(1 for r in recent if _utc(r.created_at) >= midnight
+                               and r.provider == DB_TO_REGISTRY.get(kind[a.id], kind[a.id])),
+            "free_requests": limits.readings(keys[a.id]) if a.id in keys else [],
+        } for a in accounts],
+        # What a conversation has typically cost, so "38 left" means something.
+        "requests_per_task": round(sum(per_task.values()) / len(per_task)) if per_task else None,
     }

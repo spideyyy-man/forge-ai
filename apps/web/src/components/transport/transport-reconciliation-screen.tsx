@@ -95,7 +95,7 @@ export function TransportReconciliationScreen() {
         </div>
         <div className="flex min-w-36 flex-col justify-center rounded-lg border border-border bg-surface px-5 py-4">
           <span className="text-xs text-muted-foreground">Needs review</span>
-          <span className="mt-1 text-3xl font-semibold tabular-nums text-white">{loading || unknown ? "—" : items.length}</span>
+          <span className="mt-1 text-3xl font-semibold tabular-nums text-foreground">{loading || unknown ? "—" : items.length}</span>
         </div>
       </section>
 
@@ -103,13 +103,13 @@ export function TransportReconciliationScreen() {
       {notice && <div role="status" className="rounded-lg border border-emerald-400/20 bg-emerald-400/[0.06] px-4 py-3 text-sm text-emerald-200">{notice}</div>}
 
       {loading ? (
-        <div className="flex items-center justify-center gap-3 rounded-xl border border-white/10 py-16 text-sm text-slate-400">
+        <div className="flex items-center justify-center gap-3 rounded-xl border border-border py-16 text-sm text-slate-400">
           <Loader2 className="h-5 w-5 animate-spin" /> Loading transport receipts…
         </div>
       ) : unknown ? null : items.length === 0 ? (
         <div className="rounded-lg border border-border bg-surface px-6 py-12 text-center">
           <CheckCircle2 className="mx-auto h-9 w-9 text-emerald-400" />
-          <h2 className="mt-4 text-lg font-semibold text-white">Nothing needs reconciliation</h2>
+          <h2 className="mt-4 text-lg font-semibold text-foreground">Nothing needs reconciliation</h2>
           <p className="mt-1 text-sm text-slate-400">There are no unresolved uncertain transport messages.</p>
         </div>
       ) : (
@@ -123,7 +123,7 @@ export function TransportReconciliationScreen() {
                     <span className="text-xs text-muted-foreground">{item.direction.toLowerCase()} message</span>
                     {item.replay_safe && <Badge variant="info">Replay-safe class</Badge>}
                   </div>
-                  <h2 className="mt-3 break-all text-base font-semibold text-white">{item.message_type}</h2>
+                  <h2 className="mt-3 break-all text-base font-semibold text-foreground">{item.message_type}</h2>
                   <p className="mt-1 text-sm text-slate-400">{item.device_name}</p>
                   <dl className="mt-4 grid gap-x-8 gap-y-3 text-sm sm:grid-cols-2 xl:grid-cols-3">
                     <div><dt className="text-xs text-muted-foreground">Message ID</dt><dd className="mt-1 break-all font-mono text-xs text-slate-300">{item.message_id}</dd></div>

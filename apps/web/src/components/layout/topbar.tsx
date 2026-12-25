@@ -8,22 +8,23 @@ import { useDeviceStore } from "@/stores/device-store";
 import { useSystemStore } from "@/stores/system-store";
 import { useUIStore } from "@/stores/ui-store";
 import { computeReadiness } from "@/lib/setup-status";
+import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { Laptop, Cpu, LogOut, Menu, FolderOpen } from "lucide-react";
 
 function getPageTitle(pathname: string): string {
-  if (pathname === "/" || pathname === "/dashboard") return "Overview";
+  if (pathname === "/" || pathname === "/dashboard") return "Home";
   if (pathname === "/projects") return "Projects";
-  if (pathname.startsWith("/projects/")) return "Project Details";
-  if (pathname === "/agent-studio") return "Agent Studio";
+  if (pathname.startsWith("/projects/")) return "Project details";
+  if (pathname === "/agent-studio") return "Studio";
   if (pathname === "/models") return "Models";
   if (pathname === "/settings") return "Settings";
   if (pathname === "/workspace") return "Workspace";
   if (pathname === "/intelligence") return "Code Index";
   if (pathname === "/transport") return "Transport";
   if (pathname === "/skills") return "Skills";
-  if (pathname === "/usage") return "Usage";
-  if (pathname === "/full-stack") return "Full Stack";
-  return "FORGE AI";
+  if (pathname === "/usage") return "Usage and limits";
+  if (pathname === "/full-stack") return "Full stack";
+  return "Forge";
 }
 
 export const Topbar = () => {
@@ -85,28 +86,28 @@ export const Topbar = () => {
         : "Add a model";
 
   return (
-    <header className="h-14 shrink-0 border-b border-border bg-surface px-3 sm:px-5 flex items-center justify-between gap-3 z-20">
+    <header className="z-20 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border bg-surface px-3 sm:px-6">
       {/* Left: Mobile menu + route context */}
       <div className="flex items-center gap-2.5 min-w-0">
         <button
           type="button"
           onClick={toggleMobileNav}
           aria-label="Open navigation menu"
-          className="md:hidden inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-surface-elevated text-slate-300 hover:text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60"
+          className="md:hidden inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-surface-elevated text-slate-300 hover:text-foreground transition "
         >
           <Menu className="h-4 w-4" />
         </button>
 
-        <span className="font-display text-sm font-semibold text-white truncate">{pageTitle}</span>
+        <span className="truncate text-[15px] font-semibold">{pageTitle}</span>
 
         {activeProjectName && pathname !== "/agent-studio" && (
           <Link
             href={activeProject ? `/projects/${activeProject.id}` : "/projects"}
-            className="hidden sm:inline-flex items-center gap-1.5 rounded-md border border-border bg-surface-elevated/80 px-2.5 py-1 text-xs text-slate-300 hover:border-border-strong hover:text-white transition max-w-[200px]"
+            className="hidden sm:inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 py-1 text-xs text-slate-300 hover:border-border-strong hover:text-foreground transition max-w-[200px]"
             title={activeProject?.root_path || activeWorkspace?.root_path}
           >
-            <FolderOpen className="h-3.5 w-3.5 text-ember-hot shrink-0" />
-            <span className="truncate font-mono">{activeProjectName}</span>
+            <FolderOpen className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{activeProjectName}</span>
           </Link>
         )}
       </div>
@@ -116,16 +117,16 @@ export const Topbar = () => {
         <button
           type="button"
           onClick={() => window.dispatchEvent(new Event("forge:command-menu"))}
-          className="hidden sm:inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface-elevated/80 px-2.5 text-xs text-slate-300 hover:border-border-strong hover:text-white cursor-pointer"
+          className="hidden sm:inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 text-xs text-slate-300 hover:border-border-strong hover:text-foreground cursor-pointer"
         >
           Jump to <kbd className="font-mono text-muted">Ctrl K</kbd>
         </button>
 
         <Link
           href="/models"
-          className={`inline-flex items-center gap-1.5 h-8 rounded-lg border px-2.5 text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60 ${
+          className={`inline-flex items-center gap-1.5 h-8 rounded-lg border px-2.5 text-xs font-medium transition  ${
             readiness.model.ready
-              ? "border-border bg-surface-elevated/80 text-slate-200 hover:border-border-strong"
+              ? "border-border bg-surface text-slate-200 hover:border-border-strong"
               : readiness.model.state === "validation_failed"
                 ? "border-rose-500/35 bg-rose-500/10 text-rose-200 hover:bg-rose-500/15"
                 : "border-amber-500/30 bg-amber-500/10 text-amber-200 hover:bg-amber-500/15"
@@ -147,10 +148,10 @@ export const Topbar = () => {
         <button
           type="button"
           onClick={() => setIsPairingDialogOpen(true)}
-          className={`inline-flex items-center gap-1.5 h-8 rounded-lg border px-2.5 text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60 ${
+          className={`inline-flex items-center gap-1.5 h-8 rounded-lg border px-2.5 text-xs font-medium transition cursor-pointer  ${
             agentConnected
               ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/15"
-              : "border-border bg-surface-elevated/80 text-slate-200 hover:border-border-strong"
+              : "border-border bg-surface text-slate-200 hover:border-border-strong"
           }`}
           title={readiness.device.detail}
         >
@@ -167,10 +168,12 @@ export const Topbar = () => {
           <span className="hidden md:inline max-w-[140px] truncate">{agentLabel}</span>
         </button>
 
-        {isAuthenticated && user ? (
+        <ThemeToggle className="text-muted-foreground hover:bg-surface-elevated hover:text-foreground" />
+
+    {isAuthenticated && user ? (
           <div className="flex items-center gap-1.5 pl-2 ml-0.5 border-l border-border">
             <div
-              className="h-7 w-7 rounded-full bg-ember flex items-center justify-center text-on-ember font-semibold text-xs shrink-0"
+              className="h-7 w-7 rounded-full flex items-center justify-center bg-primary text-on-primary font-semibold text-xs shrink-0"
               title={`${user.username} (${user.email})`}
             >
               {user.username.charAt(0).toUpperCase()}
@@ -182,7 +185,7 @@ export const Topbar = () => {
               type="button"
               onClick={logout}
               aria-label="Sign out"
-              className="text-slate-400 hover:text-rose-300 p-1.5 rounded-md hover:bg-surface-elevated transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60"
+              className="text-slate-400 hover:text-rose-300 p-1.5 rounded-md hover:bg-surface-elevated transition cursor-pointer "
               title="Sign out"
             >
               <LogOut className="h-3.5 w-3.5" />

@@ -50,9 +50,9 @@ function indexingBadge(project: Project, agentConnected: boolean): {
 }
 
 const linkClass =
-  "inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border-strong px-2.5 text-xs font-medium text-slate-200 hover:bg-surface-elevated hover:text-white";
+  "inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-border-strong px-2.5 text-xs font-medium text-slate-200 hover:bg-surface-elevated hover:text-foreground";
 const primaryLinkClass =
-  "inline-flex h-8 items-center justify-center gap-1.5 rounded-md bg-ember px-2.5 text-xs font-semibold text-on-ember hover:bg-ember-hot";
+  "inline-flex h-8 items-center justify-center gap-1.5 rounded-md bg-primary px-2.5 text-xs font-semibold text-on-primary hover:bg-primary-hover";
 
 export default function ProjectsPage() {
   const {
@@ -114,7 +114,7 @@ export default function ProjectsPage() {
     <div className="mx-auto w-full max-w-4xl space-y-6 animate-in">
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-white">Projects</h1>
+          <h1 className="text-2xl font-bold text-foreground">Projects</h1>
           <p className="mt-1 max-w-xl text-sm leading-6 text-muted-foreground">
             Pick the folder the agent works in. Open a project for its repository map, memory and Full Stack settings.
           </p>
@@ -122,7 +122,7 @@ export default function ProjectsPage() {
         <div className="flex items-center gap-2">
           {readiness.allReady && (
             <Link href="/agent-studio" className={linkClass}>
-              Open Agent Studio
+              Open Studio
             </Link>
           )}
           <Button type="button" size="sm" onClick={() => setAddOpen(true)}>
@@ -153,7 +153,7 @@ export default function ProjectsPage() {
         !error && (
           <section className="rounded-lg border border-dashed border-border-strong px-6 py-14 text-center">
             <FolderOpen className="mx-auto h-7 w-7 text-muted" aria-hidden="true" />
-            <h2 className="mt-4 text-lg font-semibold text-white">No projects yet</h2>
+            <h2 className="mt-4 text-lg font-semibold text-foreground">No projects yet</h2>
             <p className="mx-auto mt-1.5 max-w-md text-sm leading-6 text-muted-foreground">
               Choose a folder your local agent can access, or create one inside an approved parent folder.
             </p>
@@ -174,7 +174,7 @@ export default function ProjectsPage() {
                 <div className="min-w-0 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="min-w-0 text-base font-semibold" style={{ fontFamily: "var(--font-sans)" }}>
-                      <Link href={`/projects/${project.id}`} className="break-words text-white hover:text-ember-hot">
+                      <Link href={`/projects/${project.id}`} className="break-words text-foreground hover:text-primary">
                         {project.name}
                       </Link>
                     </h2>

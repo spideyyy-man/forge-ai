@@ -8,8 +8,8 @@ import time
 import importlib
 from app.providers.registry import MODEL_REGISTRY, ModelCapability
 from app.privacy.engine import PrivacyEngine
-from app.providers import usage
-from app.providers.reliability import classify_provider_error, provider_health, retry_delay
+from app.providers import limits, usage
+from app.providers.reliability import MAX_RETRY_DELAY, classify_provider_error, provider_health, retry_delay
 
 logger = logging.getLogger(__name__)
 
@@ -213,6 +213,10 @@ class RouterPolicy:
     FALLBACK = "fallback"  # sequential failover across active providers
 
 
+# Per-minute limits clear within a minute; longer ones are reported instead of waited for.
+MAX_LIMIT_WAITS = 2
+MAX_LIMIT_WAIT_SECONDS = 60
+
 # Round-robin cursor per provider so load spreads across a user's multiple keys.
 _key_cursor: Dict[str, int] = {}
 
@@ -231,6 +235,34 @@ def _rotated_keys(provider: str, configured_keys: dict) -> List[str]:
     return keys[i:] + keys[:i]
 
 
+def _keys_to_try(model, configured_keys: dict, rejected: set, preferred: Optional[str],
+                 errors: List[str], chain: List[Dict[str, Any]]) -> List[Optional[str]]:
+    """This model's keys, minus rejected ones and any whose free requests are used up for now."""
+    keys = [k for k in (_rotated_keys(model.provider, configured_keys) or [None]) if (model.provider, k) not in rejected]
+    back_at = [limits.exhausted(model.provider, model.litellm_id, k) for k in keys]
+    if keys and all(back_at):
+        wait = max(1, round((min(back_at) - time.time()) / 60))
+        when = f"{wait // 60} h {wait % 60} min" if wait >= 60 else f"{wait} min"
+        errors.append(f"{model.litellm_id} skipped: its free requests are used up; more in {when}")
+        # Say so when the user chose this model; for automatic picks it is just the next best one.
+        if preferred and preferred.strip().lower() in (model.litellm_id.lower(), str(getattr(model, "model_id", "")).lower()):
+            chain.append({"model": model.litellm_id, "provider": model.provider, "error": errors[-1], "category": usage.SKIPPED})
+        return []
+    return [k for k, back in zip(keys, back_at) if not back]
+
+
+async def _note_failure(exc: Exception, model, api_key: Optional[str], waits: List[float]) -> None:
+    """Learn from a rate limit: how long it lasts, and whether today's free requests are gone."""
+    failure = classify_provider_error(exc)
+    if failure.category != "rate_limited":
+        return
+    if failure.retry_after_seconds is not None:
+        waits.append(failure.retry_after_seconds)
+    limits.note_headers(model.provider, model.litellm_id, api_key, exc)
+    if model.provider.upper() == "OPENROUTER" and api_key:
+        await limits.refresh_openrouter(api_key, force=True)
+
+
 def _is_rate_limit(exc) -> bool:
     return classify_provider_error(exc).category == "rate_limited"
 
@@ -247,6 +279,8 @@ async def _provider_request_with_retry(kwargs, *, provider: str, model: str, api
             provider_health.record_failure(provider, model, failure)
             if not failure.retryable or attempt >= max_attempts or (spare_key and failure.category == "rate_limited"):
                 raise
+            if (failure.retry_after_seconds or 0) > MAX_RETRY_DELAY:
+                raise  # asking again sooner would only fail; let another model answer
             delay = retry_delay(failure, attempt)
             logger.warning("[ModelRouter] transient %s from %s; retry %s/%s in %.2fs",
                            failure.category, model, attempt, max_attempts - 1, delay)
@@ -452,14 +486,23 @@ class ModelRouter:
 
     async def execute_completion(self, messages: List[Dict[str, Any]], *args, **kwargs) -> Dict[str, Any]:
         """Run a completion (see `_execute`) and record its usage."""
-        result = await self._execute(messages, *args, **kwargs)
-        await usage.record(result, messages)
-        return result
+        return await self._patiently(self._execute, messages, *args, **kwargs)
 
     async def stream_completion(self, messages: List[Dict[str, Any]], *args, **kwargs) -> Dict[str, Any]:
         """Stream a completion (see `_stream`) and record its usage."""
-        result = await self._stream(messages, *args, **kwargs)
-        await usage.record(result, messages)
+        return await self._patiently(self._stream, messages, *args, **kwargs)
+
+    async def _patiently(self, call, messages, *args, **kwargs) -> Dict[str, Any]:
+        """Free tiers limit requests per minute. If every model says "try again shortly", wait instead of
+        failing the task. Nothing was shown yet in that case, so asking again cannot repeat output."""
+        for attempt in range(MAX_LIMIT_WAITS + 1):
+            result = await call(messages, *args, **kwargs)
+            await usage.record(result, messages)
+            wait = result.get("retry_in")
+            if result["success"] or wait is None or wait > MAX_LIMIT_WAIT_SECONDS or attempt == MAX_LIMIT_WAITS:
+                break
+            await usage.announce_wait(round(wait) + 1)
+            await asyncio.sleep(wait + 1)
         return result
 
     async def _execute(
@@ -520,9 +563,9 @@ class ModelRouter:
         want_stream = bool(stream or on_delta is not None)
 
         rejected_keys: set = set()
+        waits: List[float] = []
         for model in candidates:
-            keys = _rotated_keys(model.provider, configured_keys) or [None]
-            keys = [k for k in keys if (model.provider, k) not in rejected_keys]
+            keys = _keys_to_try(model, configured_keys, rejected_keys, preferred_model, errors, fallback_chain)
             msgs = _apply_prompt_cache(bounded_messages, model.provider)
             for ki, api_key in enumerate(keys):
                 kwargs: Dict[str, Any] = {"model": model.litellm_id, "messages": msgs, "stream": want_stream}
@@ -540,12 +583,14 @@ class ModelRouter:
                     start_time = time.time()
                     logger.info(f"[ModelRouter] Attempting {model.litellm_id} (key {ki + 1}/{len(keys)}, stream={want_stream})")
                     raw_response = await _provider_request_with_retry(kwargs, provider=model.provider, model=model.litellm_id, api_key=api_key, spare_key=ki + 1 < len(keys))
+                    limits.note_headers(model.provider, model.litellm_id, api_key, raw_response)
                     if want_stream and on_delta is not None and hasattr(raw_response, "__aiter__"):
                         stream_consumption_started = True
                         response = await self._collect_streamed_completion(raw_response, on_delta=on_delta)
                     else:
                         response = raw_response
                     provider_health.record_success(model.provider, model.litellm_id, (time.time() - start_time) * 1000)
+                    limits.spend(model.provider, model.litellm_id, api_key)
                     return {
                         "success": True,
                         "response": response,
@@ -583,6 +628,7 @@ class ModelRouter:
                                 api_key=api_key,
                             )
                             provider_health.record_success(model.provider, model.litellm_id, (time.time() - start_time) * 1000)
+                            limits.spend(model.provider, model.litellm_id, api_key)
                             return {
                                 "success": True,
                                 "response": response,
@@ -601,6 +647,7 @@ class ModelRouter:
                     fallback_chain.append({"model": model.litellm_id, "provider": model.provider, "error": safe_err,
                                                "category": classify_provider_error(exc).category})
                     self.fallback_history.append({"timestamp": time.time(), "model": model.litellm_id, "error": safe_err})
+                    await _note_failure(exc, model, api_key, waits)
                     if _is_rate_limit(exc) and ki + 1 < len(keys):
                         logger.warning(f"[ModelRouter] {model.litellm_id} rate-limited; rotating to next key")
                         continue
@@ -609,6 +656,7 @@ class ModelRouter:
         return {
             "success": False,
             "error": f"All candidate models failed in fallback chain: {'; '.join(errors)}",
+            "retry_in": min(waits, default=None),
             "fallback_attempts": len(errors),
             "fallback_chain": fallback_chain,
         }
@@ -667,9 +715,9 @@ class ModelRouter:
         errors: List[str] = []
         fallback_chain: List[Dict[str, Any]] = []
         rejected_keys: set = set()
+        waits: List[float] = []
         for model in candidates:
-            keys = _rotated_keys(model.provider, configured_keys) or [None]
-            keys = [k for k in keys if (model.provider, k) not in rejected_keys]
+            keys = _keys_to_try(model, configured_keys, rejected_keys, preferred_model, errors, fallback_chain)
             msgs = _apply_prompt_cache(bounded_messages, model.provider)
             for ki, api_key in enumerate(keys):
                 kwargs: Dict[str, Any] = {"model": model.litellm_id, "messages": msgs, "stream": True}
@@ -684,6 +732,7 @@ class ModelRouter:
                     start_time = time.time()
                     logger.info(f"[ModelRouter] Streaming {model.litellm_id} (key {ki + 1}/{len(keys)})")
                     response = await _provider_request_with_retry(kwargs, provider=model.provider, model=model.litellm_id, api_key=api_key, spare_key=ki + 1 < len(keys))
+                    limits.note_headers(model.provider, model.litellm_id, api_key, response)
                     full = ""
                     stream_usage = None
                     stream_consumption_started = True
@@ -698,6 +747,7 @@ class ModelRouter:
                             if on_delta is not None:
                                 await on_delta(delta)
                     provider_health.record_success(model.provider, model.litellm_id, (time.time() - start_time) * 1000)
+                    limits.spend(model.provider, model.litellm_id, api_key)
                     return {
                         "success": True,
                         "text": full,
@@ -724,6 +774,7 @@ class ModelRouter:
                             "fallback_attempts": len(errors),
                             "fallback_chain": fallback_chain,
                         }
+                    await _note_failure(exc, model, api_key, waits)
                     if _is_rate_limit(exc) and ki + 1 < len(keys):
                         logger.warning(f"[ModelRouter] {model.litellm_id} rate-limited; rotating key")
                         continue
@@ -732,6 +783,7 @@ class ModelRouter:
         return {
             "success": False,
             "error": f"All candidate models failed in fallback chain: {'; '.join(errors)}",
+            "retry_in": min(waits, default=None),
             "fallback_attempts": len(errors),
             "fallback_chain": fallback_chain,
         }

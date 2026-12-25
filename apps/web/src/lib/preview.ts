@@ -1,6 +1,8 @@
 export interface PreviewPage {
   path: string;
   html: string;
+  /** The same page as one ordinary file to keep: styles and scripts inside, none of the preview's own code. */
+  file: string;
   /** Things the page asked for that the preview does not load. */
   skipped: string[];
   /** The page is source code that only a dev server or a build can turn into something viewable. */
@@ -28,6 +30,18 @@ const BRIDGE = `(() => {
   const tell = (forgePreview) => parent.postMessage({ forgePreview }, "*");
   addEventListener("error", (e) => { if (e.message) tell({ error: e.message }); });
   addEventListener("unhandledrejection", (e) => tell({ error: String(e.reason) }));
+  // Pointing: the next click names an element instead of pressing it.
+  let picking = false, marked = null;
+  const mark = (el) => { if (marked) marked.style.outline = marked.dataset.forgeOutline || ""; if (marked) delete marked.dataset.forgeOutline;
+    marked = el; if (el) { el.dataset.forgeOutline = el.style.outline; el.style.outline = "3px solid #ffc83d"; } };
+  addEventListener("message", (e) => { if (e.source !== parent) return; picking = Boolean(e.data && e.data.forgePick); mark(null); });
+  addEventListener("mouseover", (e) => { if (picking && e.target.style) mark(e.target); }, true);
+  addEventListener("click", (e) => {
+    if (!picking) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    const el = e.target; mark(null); picking = false;
+    tell({ pick: { tag: el.tagName.toLowerCase(), id: el.id, text: (el.innerText || el.getAttribute("aria-label") || el.getAttribute("alt") || "").trim().slice(0, 80) } });
+  }, true);
   addEventListener("click", (e) => {
     const link = !e.defaultPrevented && e.target.closest && e.target.closest("a[href]");
     if (!link) return;
@@ -96,13 +110,14 @@ async function loadPage(path: string, source: string, read: ReadFile): Promise<P
     else image.setAttribute("src", `data:image/svg+xml,${encodeURIComponent(svg)}`);
   }
 
+  const file = `<!doctype html>\n${doc.documentElement.outerHTML}`;
   const bridge = doc.createElement("script");
   bridge.textContent = BRIDGE;
   const policy = doc.createElement("meta");
   policy.httpEquiv = "Content-Security-Policy";
   policy.content = POLICY;
   doc.head.prepend(policy, bridge);
-  return { path, html: `<!doctype html>${doc.documentElement.outerHTML}`, skipped: [...skipped], needsBuild };
+  return { path, html: `<!doctype html>${doc.documentElement.outerHTML}`, file, skipped: [...skipped], needsBuild };
 }
 
 /** Build a self-contained page from project files, or null when there is no web page yet. */
@@ -116,4 +131,16 @@ export async function buildPreview(read: ReadFile, wanted?: string): Promise<Pre
     unbuilt ??= page;
   }
   return unbuilt;
+}
+
+const NAMES: Record<string, string> = { a: "link", button: "button", img: "picture", svg: "picture", input: "field", textarea: "field", select: "menu", p: "text", li: "list item", nav: "menu bar", body: "page" };
+
+/** Turn what the page said was clicked into words. The page is untrusted, so this is only ever text in a draft. */
+export function describePick(pick: { tag?: unknown; id?: unknown; text?: unknown }): string {
+  const clean = (value: unknown, max: number) => String(value ?? "").replace(/[`"\s]+/g, " ").trim().slice(0, max);
+  const tag = clean(pick.tag, 20);
+  const text = clean(pick.text, 80);
+  const id = clean(pick.id, 40);
+  const name = /^h[1-6]$/.test(tag) ? "heading" : NAMES[tag] ?? "part";
+  return `the ${name}${text ? ` "${text}"` : ""} (<${tag || "element"}${id ? ` id=${id}` : ""}>)`;
 }

@@ -33,7 +33,8 @@ def _status_code(exc: Exception) -> Optional[int]:
 
 def _retry_after(exc: Exception) -> Optional[float]:
     response = getattr(exc, "response", None) or getattr(exc, "last_response", None)
-    headers = getattr(response, "headers", None) or getattr(exc, "headers", None) or {}
+    headers = (getattr(response, "headers", None) or getattr(exc, "headers", None)
+               or getattr(exc, "litellm_response_headers", None) or {})
     value = headers.get("Retry-After") or headers.get("retry-after")
     if value is None:
         return None
@@ -81,7 +82,10 @@ def classify_provider_error(exc: Exception) -> ProviderFailure:
     return ProviderFailure("unknown", status, False)
 
 
-def retry_delay(failure: ProviderFailure, attempt: int, *, base: float = 0.5, cap: float = 8.0, jitter=None) -> float:
+MAX_RETRY_DELAY = 8.0
+
+
+def retry_delay(failure: ProviderFailure, attempt: int, *, base: float = 0.5, cap: float = MAX_RETRY_DELAY, jitter=None) -> float:
     """Bounded exponential backoff; Retry-After is respected but capped."""
     if failure.retry_after_seconds is not None:
         return min(cap, max(0.0, failure.retry_after_seconds))

@@ -140,17 +140,17 @@ export const DevicePairingModal = () => {
       ref={showAsModal}
       aria-labelledby="pair-agent-title"
       onCancel={(e) => e.preventDefault()}
-      className="m-auto w-[calc(100%-2rem)] max-w-lg rounded-lg border border-border-strong bg-surface p-0 text-foreground shadow-2xl backdrop:bg-black/75"
+      className="m-auto w-[calc(100%-2rem)] max-w-lg rounded-lg border border-border-strong bg-surface p-0 text-foreground shadow-2xl backdrop:bg-[#06281f]/60"
     >
       <div className="flex max-h-[90vh] flex-col overflow-hidden">
         <div className="flex items-start justify-between gap-3 border-b border-border px-5 py-4">
           <div>
-            <h2 id="pair-agent-title" className="text-lg font-semibold text-white">Connect your local agent</h2>
+            <h2 id="pair-agent-title" className="text-lg font-semibold text-foreground">Connect your local agent</h2>
             <p className="mt-1 text-sm leading-6 text-muted-foreground">
               Pair this machine so Forge can work in the folders you approve.
             </p>
           </div>
-          <button type="button" onClick={handleClose} aria-label="Close device pairing" className="cursor-pointer rounded-md p-1.5 text-slate-400 hover:bg-surface-elevated hover:text-white">
+          <button type="button" onClick={handleClose} aria-label="Close device pairing" className="cursor-pointer rounded-md p-1.5 text-slate-400 hover:bg-surface-elevated hover:text-foreground">
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
@@ -191,7 +191,7 @@ export const DevicePairingModal = () => {
 
               {paired.length > 0 && (
                 <div>
-                  <h3 className="text-sm font-semibold text-white">Paired devices</h3>
+                  <h3 className="text-sm font-semibold text-foreground">Paired devices</h3>
                   <ul className="mt-2 divide-y divide-border border-y border-border">
                     {paired.map((d) => (
                       <li key={d.id} className="flex items-center justify-between gap-3 py-2.5">
@@ -215,7 +215,7 @@ export const DevicePairingModal = () => {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <p className="text-sm text-muted-foreground">Pairing code</p>
-                  <p className="font-mono text-3xl font-semibold tracking-widest text-white">{generatedPairingCode}</p>
+                  <p className="font-mono text-3xl font-semibold tracking-widest text-foreground">{generatedPairingCode}</p>
                 </div>
                 <Button type="button" variant="outline" size="sm" onClick={handleCopy}>
                   {copied ? <CheckCircle className="h-3.5 w-3.5 text-success" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
@@ -225,7 +225,7 @@ export const DevicePairingModal = () => {
 
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-semibold text-white">Run this in PowerShell</h3>
+                  <h3 className="text-sm font-semibold text-foreground">Run this in PowerShell</h3>
                   <Button type="button" variant="secondary" size="sm" onClick={handleCopyCommand}>
                     {copiedCmd ? <CheckCircle className="h-3.5 w-3.5 text-success" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
                     {copiedCmd ? "Copied" : "Copy command"}
@@ -235,10 +235,10 @@ export const DevicePairingModal = () => {
                   {runCommand}
                 </code>
                 <p className="text-xs leading-5 text-muted">
-                  {!process.env.NEXT_PUBLIC_AGENT_SCRIPT && "Run it from the Forge AI folder. "}Keep the window open while you work. The first launch can take around 40 seconds.
+                  {!process.env.NEXT_PUBLIC_AGENT_SCRIPT && "Run it from the Forge folder. "}Keep the window open while you work. The first launch can take around 40 seconds.
                 </p>
                 <details className="text-xs text-muted-foreground">
-                  <summary className="cursor-pointer py-1 hover:text-white">Run it manually instead</summary>
+                  <summary className="cursor-pointer py-1 hover:text-foreground">Run it manually instead</summary>
                   <code className="mt-1.5 block select-all overflow-x-auto whitespace-pre rounded-md border border-border bg-background p-3 font-mono">
                     {`cd "${agentDir}"\n.\\venv\\Scripts\\python.exe run.py --pair ${generatedPairingCode} --device-id ${deviceId} --api ${apiUrl} --server ${server}`}
                   </code>
@@ -252,7 +252,7 @@ export const DevicePairingModal = () => {
                       <CheckCircle className="h-4 w-4 shrink-0 text-success" aria-hidden="true" />
                       Device connected. Next, add a model.
                     </span>
-                    <Link href="/models" onClick={handleClose} className="font-semibold text-white underline underline-offset-4">
+                    <Link href="/models" onClick={handleClose} className="font-semibold text-foreground underline underline-offset-4">
                       Add a model
                     </Link>
                   </div>

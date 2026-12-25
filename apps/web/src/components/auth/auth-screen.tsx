@@ -1,7 +1,10 @@
 "use client";
 
 import React, { FormEvent, useState } from "react";
-import { Flame, Loader2, AlertCircle } from "lucide-react";
+import { Loader2, AlertCircle } from "lucide-react";
+import { ApprovalDemo } from "@/components/auth/approval-demo";
+import { ForgeMark } from "@/components/layout/forge-mark";
+import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { useAuthStore } from "@/stores/auth-store";
 import { useSystemStore } from "@/stores/system-store";
@@ -10,7 +13,7 @@ function formatAuthError(err: unknown, mode: "login" | "register"): string {
   const raw = err instanceof Error ? err.message : "";
   const lower = raw.toLowerCase();
   if (lower.includes("failed to fetch") || lower.includes("networkerror")) {
-    return "Could not reach the FORGE AI backend. Verify the API server is running and try again.";
+    return "Could not reach the Forge backend. Verify the API server is running and try again.";
   }
   if (lower.includes("invalid credentials")) {
     return "Email or password did not match an existing account. Check your credentials or create a new account.";
@@ -28,11 +31,11 @@ function formatAuthError(err: unknown, mode: "login" | "register"): string {
 }
 
 const inputClass =
-  "h-11 w-full rounded-md border border-border-strong bg-background px-3.5 text-sm text-foreground placeholder:text-muted focus:border-iris";
+  "h-11 w-full rounded-md border border-border-strong bg-background px-3.5 text-base text-foreground placeholder:text-muted focus:border-iris";
 
 const NAV = [
   ["How it works", "#how-it-works"],
-  ["Models", "#models"],
+  ["Free models", "#models"],
   ["Safety", "#safety"],
   ["Self-host", "#self-host"],
 ];
@@ -45,6 +48,14 @@ const LOOP = [
   ["Edit", "Forge takes a Git checkpoint, then applies the change. If the file moved since you saw the diff, it stops."],
   ["Test", "It runs your project's tests or build through the same command approval."],
   ["Report", "You get a summary of what changed and what the checks said. You can roll back to the checkpoint."],
+];
+
+// Checked against each provider's own documentation on 25 December 2026.
+const FREE = [
+  ["OpenRouter", "One key for many free models: 50 free requests a day, or 1,000 once you have ever bought $10 of credit. Forge shows the exact number left and can refuse paid models."],
+  ["Groq", "Very fast replies. Each model has its own daily count, and Forge reads it from every reply."],
+  ["Google Gemini", "A free quota for each Google project. Google does not share what is left, so Forge counts what it sent."],
+  ["Ollama", "Models that run on your own computer. No key, no daily limit, and Local-Only mode never falls back to the cloud."],
 ];
 
 const SAFEGUARDS = [
@@ -116,45 +127,44 @@ export function AuthScreen() {
 
   return (
     <div className="min-h-screen w-full bg-background text-foreground">
-      <header className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-6 gap-y-2 px-5 py-5 sm:px-8">
-        <div className="flex items-center gap-2.5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-md bg-ember">
-            <Flame className="h-4 w-4 text-on-ember" aria-hidden="true" />
-          </span>
-          <span className="font-display text-base font-bold text-white">FORGE AI</span>
-        </div>
-        <nav aria-label="On this page" className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-muted-foreground">
-          {NAV.map(([label, href]) => (
-            <a key={href} href={href} className="py-1 hover:text-white">
-              {label}
-            </a>
-          ))}
-        </nav>
-      </header>
-
       <main>
-        <div className="mx-auto grid max-w-6xl gap-x-16 gap-y-10 px-5 pb-20 pt-6 sm:px-8 lg:grid-cols-[minmax(0,1fr)_24rem] lg:pt-12">
-          <div className="space-y-5">
-            <h1 className="max-w-2xl text-4xl font-bold leading-[1.08] text-white sm:text-5xl">
-              By default, nothing touches your disk or shell until you approve it
-            </h1>
-            <p className="max-w-xl text-base leading-7 text-muted-foreground">
-              Describe what you want to build and FORGE AI writes it on your own computer, one approved change at a time.
-              It is self-hosted: use a free model key, your own paid one, or a local Ollama model.
-            </p>
-          </div>
+        <div className="mat">
+          <header className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-5 sm:px-8">
+            <ForgeMark className="text-on-mat" />
+            <div className="flex items-center gap-1 sm:gap-5">
+              <nav aria-label="On this page" className="hidden gap-5 text-[15px] sm:flex">
+                {NAV.map(([label, href]) => (
+                  <a key={href} href={href} className="rounded py-1 underline-offset-4 hover:underline">
+                    {label}
+                  </a>
+                ))}
+              </nav>
+              <ThemeToggle className="text-on-mat hover:bg-on-mat/10" />
+            </div>
+          </header>
 
-          <section
+          <div className="mx-auto grid max-w-6xl gap-x-14 gap-y-10 px-5 pb-20 pt-6 sm:px-8 lg:grid-cols-[minmax(0,1fr)_23rem] lg:pt-10">
+            <div className="space-y-5">
+              <h1 className="max-w-2xl text-[2.6rem] font-extrabold leading-[1.02] sm:text-6xl">
+                Make something today, with AI that costs nothing
+              </h1>
+              <p className="max-w-xl text-lg leading-7">
+                Describe a website, a game or a tool. Forge builds it in a folder on your computer using free model keys,
+                shows you every change first, and tells you how many free requests are left.
+              </p>
+            </div>
+
+            <section
             aria-labelledby="auth-title"
-            className="h-fit w-full max-w-md rounded-lg border border-border-strong bg-surface p-6 lg:col-start-2 lg:row-span-2 lg:row-start-1"
+            className="sheet h-fit w-full max-w-md rounded-lg p-6 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:mt-3"
           >
-            <h2 id="auth-title" className="text-xl font-semibold text-white">
-              {mode === "login" ? "Sign in to FORGE AI" : "Create your account"}
+            <h2 id="auth-title" className="text-xl font-semibold text-foreground">
+              {mode === "login" ? "Sign in to Forge" : "Create your account"}
             </h2>
             <p className="mt-1.5 text-sm leading-6 text-muted-foreground">
               {mode === "login"
-                ? "Your workspaces and provider keys are tied to your account on this server."
-                : "An account on this server lets you pair your local agent and add models."}
+                ? "Your projects and model keys belong to your account on this server."
+                : "The account lives on this server. No card needed."}
             </p>
 
             <form className="mt-6 space-y-4" onSubmit={submit}>
@@ -202,118 +212,96 @@ export function AuthScreen() {
             </form>
 
             <p className="mt-5 text-sm text-muted-foreground">
-              {mode === "login" ? "New to FORGE AI?" : "Already have an account?"}{" "}
+              {mode === "login" ? "New to Forge?" : "Already have an account?"}{" "}
               <button
                 type="button"
                 onClick={() => {
                   setMode(mode === "login" ? "register" : "login");
                   setError(null);
                 }}
-                className="cursor-pointer rounded font-medium text-ember-hot underline underline-offset-4"
+                className="cursor-pointer rounded font-medium text-primary underline underline-offset-4"
               >
                 {mode === "login" ? "Create account" : "Sign in"}
               </button>
             </p>
           </section>
 
-          <figure className="min-w-0 self-start">
-            <div className="overflow-hidden rounded-lg border border-ember/50 bg-surface">
-              <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border px-4 py-3">
-                <p className="text-sm font-semibold text-white">
-                  Approval required: edit <code className="font-mono font-medium">src/cart/total.ts</code>
-                </p>
-                <p className="text-sm text-ember-hot">Waiting for you</p>
-              </div>
-              <pre className="overflow-x-auto bg-background py-3 font-mono text-[13px] leading-6">
-                <code className="block min-w-fit">
-                  <span className="block px-4 text-muted">@@ -1,4 +1,4 @@</span>
-                  <span className="block px-4 text-muted-foreground">{"  export function total(items: Item[]) {"}</span>
-                  <span className="block bg-danger/15 px-4 text-rose-200">{"-   return items.reduce((sum, i) => sum + i.price, 0);"}</span>
-                  <span className="block bg-success/15 px-4 text-emerald-200">{"+   return items.reduce((sum, i) => sum + i.price * i.quantity, 0);"}</span>
-                  <span className="block px-4 text-muted-foreground">{"  }"}</span>
-                </code>
-              </pre>
-              <p className="border-t border-border px-4 py-3 text-sm text-muted-foreground">
-                In the app you choose <strong className="font-semibold text-ember-hot">Approve &amp; apply</strong> or{" "}
-                <strong className="font-semibold text-foreground">Reject</strong>. The file is unchanged until then.
-              </p>
-            </div>
-            <figcaption className="mt-2 text-xs text-muted">An example of an approval request, not a live session.</figcaption>
-          </figure>
+            <ApprovalDemo />
+          </div>
         </div>
 
-        <section id="how-it-works" aria-labelledby="how-title" className="border-t border-border bg-surface">
-          <div className="mx-auto max-w-6xl px-5 py-16 sm:px-8">
-            <h2 id="how-title" className="text-2xl font-bold text-white sm:text-3xl">How a task runs</h2>
-            <ol className="mt-8 max-w-3xl divide-y divide-border">
-              {LOOP.map(([title, detail], index) => (
-                <li key={title} className="grid grid-cols-[2rem_minmax(0,1fr)] gap-x-3 py-4 sm:grid-cols-[2rem_8rem_minmax(0,1fr)]">
-                  <span aria-hidden="true" className="font-mono text-sm leading-6 text-muted">{index + 1}</span>
-                  <h3 className={title === "Approve" ? "font-semibold text-ember-hot" : "font-semibold text-white"}>{title}</h3>
-                  <p className="col-start-2 text-sm leading-6 text-muted-foreground sm:col-start-3">{detail}</p>
-                </li>
-              ))}
-            </ol>
-          </div>
+        <section id="how-it-works" aria-labelledby="how-title" className="mx-auto max-w-6xl px-5 py-16 sm:px-8 sm:py-20">
+          <h2 id="how-title" className="text-3xl font-bold sm:text-4xl">What happens after you ask</h2>
+          <ol className="mt-8 grid gap-x-10 gap-y-8 sm:grid-cols-2 lg:grid-cols-3">
+            {LOOP.map(([title, detail], index) => (
+              <li key={title} className="flex gap-4">
+                <span aria-hidden className={`font-display text-4xl font-bold leading-none ${title === "Approve" ? "text-ember" : "text-primary"}`}>{index + 1}</span>
+                <div>
+                  <h3 className="text-lg font-semibold">{title}</h3>
+                  <p className="mt-1 text-[15px] leading-6 text-muted-foreground">{detail}</p>
+                </div>
+              </li>
+            ))}
+          </ol>
         </section>
 
-        <section id="models" aria-labelledby="models-title" className="mx-auto max-w-6xl px-5 py-16 sm:px-8">
-          <h2 id="models-title" className="text-2xl font-bold text-white sm:text-3xl">Local models or cloud models</h2>
-          <p className="mt-3 max-w-prose text-base leading-7 text-muted-foreground">
-            You choose where your code is sent. There is no shared FORGE AI model service.
-          </p>
-          <div className="mt-8 grid gap-8 md:grid-cols-2 md:gap-0 md:divide-x md:divide-border">
-            <div className="md:pr-10">
-              <h3 className="text-lg font-semibold text-white">Local, with Ollama</h3>
-              <p className="mt-2 text-sm leading-6 text-muted-foreground">
-                No API key. In Local-Only mode, model requests go to your Ollama instance and do not fall back to a
-                cloud provider. Speed and quality depend on your machine and the models you install.
+        <section id="models" aria-labelledby="models-title" className="bg-surface">
+          <div className="mx-auto grid max-w-6xl gap-x-14 gap-y-8 px-5 py-16 sm:px-8 sm:py-20 lg:grid-cols-[20rem_minmax(0,1fr)]">
+            <div>
+              <h2 id="models-title" className="text-3xl font-bold sm:text-4xl">Four ways to pay nothing</h2>
+              <p className="mt-3 text-base leading-7 text-muted-foreground">
+                Add more than one. When a limit runs out, Forge moves to the next model and tells you. If a limit clears
+                within a minute, it waits instead of failing your task.
+              </p>
+              <p className="mt-3 text-sm leading-6 text-muted-foreground">
+                Paid keys work too: Anthropic, OpenAI, DeepSeek, Mistral, Cerebras and any OpenAI-compatible address.
+                Your prompts and the relevant code go to the provider you choose, and paid ones will bill you.
               </p>
             </div>
-            <div className="md:pl-10">
-              <h3 className="text-lg font-semibold text-white">Cloud, with your own key</h3>
-              <p className="mt-2 text-sm leading-6 text-muted-foreground">
-                Gemini, Groq, NVIDIA NIM, Cerebras, DeepSeek, OpenRouter, Mistral, Anthropic, OpenAI, GitHub Models,
-                SambaNova, or an OpenAI-compatible endpoint. Paste a key and it is checked on the spot; add a second one for
-                rate-limit rotation. Relevant code is sent to the provider you allow, and that provider may bill you.
-              </p>
-            </div>
-          </div>
-        </section>
-
-        <section id="safety" aria-labelledby="safety-title" className="border-t border-border bg-surface">
-          <div className="mx-auto max-w-6xl px-5 py-16 sm:px-8">
-            <h2 id="safety-title" className="text-2xl font-bold text-white sm:text-3xl">What the safeguards do</h2>
-            <dl className="mt-8 grid gap-x-12 gap-y-7 md:grid-cols-2">
-              {SAFEGUARDS.map(([term, detail]) => (
-                <div key={term}>
-                  <dt className="font-semibold text-white">{term}</dt>
-                  <dd className="mt-1 max-w-prose text-sm leading-6 text-muted-foreground">{detail}</dd>
+            <dl className="divide-y divide-border">
+              {FREE.map(([name, detail]) => (
+                <div key={name} className="grid gap-x-6 gap-y-1 py-5 first:pt-0 sm:grid-cols-[9rem_minmax(0,1fr)]">
+                  <dt className="font-display text-xl font-bold">{name}</dt>
+                  <dd className="text-[15px] leading-6 text-muted-foreground">{detail}</dd>
                 </div>
               ))}
             </dl>
-            <div className="mt-12 max-w-3xl border-t border-border-strong pt-8">
-              <h3 className="text-lg font-semibold text-white">What they do not do</h3>
-              <ul className="mt-4 list-disc space-y-2 pl-5 text-sm leading-6 text-muted-foreground">
-                {LIMITS.map((limit) => (
-                  <li key={limit}>{limit}</li>
-                ))}
-              </ul>
-            </div>
           </div>
         </section>
 
-        <section id="self-host" aria-labelledby="host-title" className="mx-auto grid max-w-6xl gap-8 px-5 py-16 sm:px-8 lg:grid-cols-[18rem_minmax(0,1fr)]">
-          <div>
-            <h2 id="host-title" className="text-2xl font-bold text-white sm:text-3xl">Run it yourself</h2>
-            <p className="mt-3 text-sm leading-6 text-muted-foreground">
-              You need Windows 10 or 11, Node.js 20 or later, Python 3.11 or later and Git 2.30 or later. SQLite is the
-              local default; PostgreSQL 15 or later also works. See docs/configuration.md before exposing a server.
-            </p>
+        <section id="safety" aria-labelledby="safety-title" className="mx-auto max-w-6xl px-5 py-16 sm:px-8 sm:py-20">
+          <h2 id="safety-title" className="text-3xl font-bold sm:text-4xl">What protects your files</h2>
+          <dl className="mt-8 grid gap-x-12 gap-y-7 md:grid-cols-2">
+            {SAFEGUARDS.map(([term, detail]) => (
+              <div key={term}>
+                <dt className="text-lg font-semibold">{term}</dt>
+                <dd className="mt-1 max-w-prose text-[15px] leading-6 text-muted-foreground">{detail}</dd>
+              </div>
+            ))}
+          </dl>
+          <div className="mt-12 rounded-lg border-2 border-ember-deep/70 p-6">
+            <h3 className="text-lg font-semibold">What it does not protect you from</h3>
+            <ul className="mt-3 list-disc space-y-2 pl-5 text-[15px] leading-6 text-muted-foreground">
+              {LIMITS.map((limit) => (
+                <li key={limit}>{limit}</li>
+              ))}
+            </ul>
           </div>
-          <pre tabIndex={0} aria-label="Quick start commands for PowerShell" className="overflow-x-auto rounded-lg border border-border bg-surface p-5 font-mono text-[13px] leading-6">
-            <code>{QUICK_START}</code>
-          </pre>
+        </section>
+
+        <section id="self-host" aria-labelledby="host-title" className="mat">
+          <div className="mx-auto grid max-w-6xl gap-8 px-5 py-16 sm:px-8 sm:py-20 lg:grid-cols-[20rem_minmax(0,1fr)]">
+            <div>
+              <h2 id="host-title" className="text-3xl font-bold sm:text-4xl">Run it yourself</h2>
+              <p className="mt-3 text-[15px] leading-6">
+                You need Windows 10 or 11, Node.js 20 or later, Python 3.11 or later and Git 2.30 or later. SQLite is the
+                default; PostgreSQL 15 or later also works. Read docs/configuration.md before exposing a server.
+              </p>
+            </div>
+            <pre tabIndex={0} aria-label="Quick start commands for PowerShell" className="sheet overflow-x-auto rounded-lg p-5 font-mono text-[13px] leading-6">
+              <code>{QUICK_START}</code>
+            </pre>
+          </div>
         </section>
       </main>
     </div>

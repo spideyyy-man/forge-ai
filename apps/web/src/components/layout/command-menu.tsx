@@ -9,8 +9,8 @@ import { api } from "@/lib/api";
 import type { Conversation } from "@/types";
 
 const PAGES: [string, string][] = [
-  ["Overview", "/"], ["Projects", "/projects"], ["Agent Studio", "/agent-studio"], ["Models and keys", "/models"],
-  ["Usage", "/usage"], ["Skills", "/skills"], ["Transport", "/transport"], ["Settings", "/settings"],
+  ["Home", "/"], ["Projects", "/projects"], ["Studio", "/agent-studio"], ["Models and keys", "/models"],
+  ["Usage and free limits", "/usage"], ["Skills", "/skills"], ["Transport", "/transport"], ["Settings", "/settings"],
 ];
 
 /** Ctrl+K / Cmd+K: type where you want to go. The native dialog supplies focus trapping and Escape. */
@@ -75,7 +75,7 @@ export function CommandMenu() {
       ref={dialog}
       aria-label="Command menu"
       onClick={(e) => e.target === e.currentTarget && e.currentTarget.close()}
-      className="forge-plate m-auto mt-[15vh] w-[min(32rem,92vw)] rounded-xl p-0 text-foreground backdrop:bg-black/60 backdrop:backdrop-blur-sm"
+      className="forge-plate m-auto mt-[15vh] w-[min(32rem,92vw)] rounded-xl p-0 text-foreground backdrop:bg-[#06281f]/60 backdrop:backdrop-blur-sm"
     >
       <div className="flex items-center gap-2 border-b border-border px-3">
         <Search aria-hidden className="h-4 w-4 text-muted" />
@@ -105,7 +105,7 @@ export function CommandMenu() {
               type="button"
               onClick={() => run(i)}
               onMouseMove={() => setIndex(i)}
-              className={`w-full rounded-md px-3 py-2 text-left text-sm ${i === index ? "bg-ember text-on-ember" : "text-slate-200"}`}
+              className={`w-full rounded-md px-3 py-2 text-left text-sm ${i === index ? "bg-primary text-on-primary" : "text-slate-200"}`}
             >
               {c.label}
             </button>

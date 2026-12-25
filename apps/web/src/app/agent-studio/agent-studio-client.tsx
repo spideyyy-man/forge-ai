@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
@@ -17,7 +17,9 @@ import { LivePreview } from "@/components/studio/live-preview";
 import { StudioTabStrip } from "@/components/studio/studio-tab-strip";
 import { AuditToggle } from "@/components/studio/audit-toggle";
 import { AuditCard } from "@/components/studio/audit-card";
+import { toolStage } from "@/lib/forge-stages";
 import { ForgeRail } from "@/components/studio/forge-rail";
+import { FreeLeft } from "@/components/usage/free-left";
 import { ModelSwitchNotice } from "@/components/studio/model-switch-notice";
 import {
   applyStudioIntent,
@@ -75,6 +77,14 @@ import {
   Undo2,
 } from "lucide-react";
 
+// Room for the conversation and the preview side by side.
+const WIDE = "(min-width: 1200px)";
+const watchWide = (notify: () => void) => {
+  const query = window.matchMedia(WIDE);
+  query.addEventListener("change", notify);
+  return () => query.removeEventListener("change", notify);
+};
+
 const MODES: readonly { id: StudioAgentMode; label: string; hint: string }[] = [
   { id: "autonomous", label: "Autonomous", hint: "Plan, edit, and verify with your approval policy" },
   { id: "review", label: "Review", hint: "Pause for approval before edits and commands" },
@@ -121,7 +131,7 @@ function renderInline(text: string): React.ReactNode[] {
     const tok = m[0];
     if (tok.startsWith("**")) {
       out.push(
-        <strong key={k++} className="font-semibold text-white">
+        <strong key={k++} className="font-semibold text-foreground">
           {tok.slice(2, -2)}
         </strong>
       );
@@ -129,7 +139,7 @@ function renderInline(text: string): React.ReactNode[] {
       out.push(
         <code
           key={k++}
-          className="font-mono text-[0.9em] bg-black/45 border border-white/10 px-1.5 py-0.5 rounded text-ember-hot"
+          className="font-mono text-[0.9em] bg-background border border-border px-1.5 py-0.5 rounded text-ember-hot"
         >
           {tok.slice(1, -1)}
         </code>
@@ -141,19 +151,47 @@ function renderInline(text: string): React.ReactNode[] {
   return out;
 }
 
+function CodeBlock({ code }: { code: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="my-3 overflow-hidden rounded-md border border-border bg-background">
+      <div className="flex justify-end border-b border-border px-2 py-1">
+        <button
+          type="button"
+          onClick={() =>
+            void navigator.clipboard?.writeText(code).then(() => {
+              setCopied(true);
+              setTimeout(() => setCopied(false), 1500);
+            })
+          }
+          className="cursor-pointer rounded px-2 py-0.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+        >
+          {copied ? "Copied" : "Copy"}
+        </button>
+      </div>
+      <pre className="overflow-x-auto p-3 font-mono text-[13px] leading-6">
+        <code>{code}</code>
+      </pre>
+    </div>
+  );
+}
+
 function MarkdownLite({ text }: { text: string }) {
   const blocks: React.ReactNode[] = [];
   const lines = text.split("\n");
   let list: React.ReactNode[] = [];
+  let listStart = 0; // the first number of a numbered list; 0 for bullets
   let inCode = false;
   let codeLines: string[] = [];
 
   const flushList = () => {
     if (list.length) {
       blocks.push(
-        <ul key={`l-${blocks.length}`} className="list-disc pl-5 space-y-1 my-2 text-slate-200">
-          {list}
-        </ul>
+        listStart ? (
+          <ol key={`l-${blocks.length}`} start={listStart} className="my-2 list-decimal space-y-1 pl-6">{list}</ol>
+        ) : (
+          <ul key={`l-${blocks.length}`} className="my-2 list-disc space-y-1 pl-5">{list}</ul>
+        )
       );
       list = [];
     }
@@ -164,12 +202,7 @@ function MarkdownLite({ text }: { text: string }) {
       flushList();
       if (inCode) {
         blocks.push(
-          <pre
-            key={`code-${i}`}
-            className="my-2.5 overflow-x-auto rounded-lg border border-border bg-black/50 p-3 font-mono text-xs leading-5 text-slate-200"
-          >
-            <code>{codeLines.join("\n")}</code>
-          </pre>
+          <CodeBlock key={`code-${i}`} code={codeLines.join("\n")} />
         );
         codeLines = [];
         inCode = false;
@@ -185,19 +218,22 @@ function MarkdownLite({ text }: { text: string }) {
     }
 
     const h = line.match(/^(#{1,4})\s+(.*)/);
-    const li = line.match(/^\s*(?:[-*]|\d+\.)\s+(.*)/);
+    const li = line.match(/^\s*(?:[-*]|(\d+)\.)\s+(.*)/);
     if (h) {
       flushList();
       blocks.push(
         <div
           key={i}
-          className={`font-semibold text-white ${h[1].length <= 2 ? "text-sm mt-3.5" : "text-sm mt-2.5"}`}
+          className={`font-semibold text-foreground ${h[1].length <= 2 ? "text-sm mt-3.5" : "text-sm mt-2.5"}`}
         >
           {renderInline(h[2])}
         </div>
       );
     } else if (li) {
-      list.push(<li key={i}>{renderInline(li[1])}</li>);
+      const number = Number(li[1] ?? 0);
+      if (list.length && Boolean(number) !== Boolean(listStart)) flushList();
+      if (!list.length) listStart = number;
+      list.push(<li key={i}>{renderInline(li[2])}</li>);
     } else if (line.trim() === "") {
       flushList();
     } else {
@@ -212,17 +248,12 @@ function MarkdownLite({ text }: { text: string }) {
 
   if (inCode && codeLines.length > 0) {
     blocks.push(
-      <pre
-        key="code-unclosed"
-        className="my-2.5 overflow-x-auto rounded-lg border border-border bg-black/50 p-3 font-mono text-xs leading-5 text-slate-200"
-      >
-        <code>{codeLines.join("\n")}</code>
-      </pre>
+      <CodeBlock key="code-unclosed" code={codeLines.join("\n")} />
     );
   }
   flushList();
 
-  return <div className="space-y-0.5 text-sm">{blocks}</div>;
+  return <div className="space-y-0.5 text-[15px]">{blocks}</div>;
 }
 
 function DiffView({ diff }: { diff: string }) {
@@ -318,8 +349,8 @@ function ApprovalCard({
                   onClick={() => setSelectedBatchIdx(idx)}
                   className={`inline-flex min-h-9 max-w-full cursor-pointer items-center gap-2 rounded-md border px-2.5 py-1.5 font-mono text-xs transition-colors ${
                     idx === selectedBatchIdx
-                      ? "border-ember bg-background text-white"
-                      : "border-border-strong text-slate-300 hover:text-white"
+                      ? "border-ember bg-background text-foreground"
+                      : "border-border-strong text-slate-300 hover:text-foreground"
                   }`}
                 >
                   <span className="max-w-[180px] truncate">{ed.path || `File ${idx + 1}`}</span>
@@ -334,18 +365,18 @@ function ApprovalCard({
 
         {p.kind === "edit" && p.diff && <DiffView diff={p.diff} />}
         {p.kind === "command" && (
-          <pre className="whitespace-pre-wrap break-all rounded-md border border-border bg-background p-3 font-mono text-sm leading-6 text-white">
+          <pre className="whitespace-pre-wrap break-all rounded-md border border-border bg-background p-3 font-mono text-sm leading-6 text-foreground">
             $ {p.command}
             {p.cwd ? `\n(in ${p.cwd})` : ""}
           </pre>
         )}
         {p.kind === "read" && (
-          <pre className="whitespace-pre-wrap break-all rounded-md border border-border bg-background p-3 font-mono text-sm leading-6 text-white">
+          <pre className="whitespace-pre-wrap break-all rounded-md border border-border bg-background p-3 font-mono text-sm leading-6 text-foreground">
             {p.tool} {Object.values(p.args ?? {}).join(" ")}
           </pre>
         )}
         {p.kind === "commit" && (
-          <pre className="whitespace-pre-wrap break-all rounded-md border border-border bg-background p-3 font-mono text-sm leading-6 text-white">
+          <pre className="whitespace-pre-wrap break-all rounded-md border border-border bg-background p-3 font-mono text-sm leading-6 text-foreground">
             {p.message}
           </pre>
         )}
@@ -360,7 +391,7 @@ function ApprovalCard({
             if (event.key === "Enter" && note.trim()) onDecide(false, note.trim());
           }}
           maxLength={1000}
-          className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60"
+          className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-slate-100 "
         />
       </label>}
 
@@ -460,6 +491,7 @@ export default function AgentStudioPage() {
   const [mobileSessionsOpen, setMobileSessionsOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const wide = useSyncExternalStore(watchWide, () => window.matchMedia(WIDE).matches, () => false);
   const [availableModels, setAvailableModels] = useState<AvailableModelOption[]>([]);
   const [confirmRevertTabId, setConfirmRevertTabId] = useState<string | null>(null);
   const [revertingTabId, setRevertingTabId] = useState<string | null>(null);
@@ -543,6 +575,14 @@ export default function AgentStudioPage() {
   // Chat needs only a model; the agent also needs a device and a project.
   const isChat = activeTab.executionMode === "CHAT";
   const missingItems = isChat ? readiness.missingItems.filter((item) => item.id === "model") : readiness.missingItems;
+  const previewDocked = previewOpen && wide;
+  const openPreview = () => {
+    setToolsOpen(false);
+    setPreviewOpen(true);
+  };
+  const fileChanges =
+    activeTab.activityLog.filter((item) => item.tool && item.status === "done" && toolStage(item.tool) === "Edit").length * 2 +
+    (activeTab.runStatus === "running" ? 0 : 1);
   const changedPage = activeTab.runRecord?.modified_files?.find((path) => /\.html?$/i.test(path));
 
   const canSubmitTask =
@@ -1194,7 +1234,7 @@ export default function AgentStudioPage() {
     try {
       let convId = targetTab.conversationId;
       if (!convId) {
-        const shortTitle = text.slice(0, 64) || "Agent Studio task";
+        const shortTitle = text.slice(0, 64) || "Studio task";
         const conv = await api.createConversation({
           project_id: boundProjectId,
           title: shortTitle,
@@ -1315,7 +1355,7 @@ export default function AgentStudioPage() {
           onClick={handleNewTab}
           className="flex-1 justify-start"
         >
-          <Plus className="h-3.5 w-3.5 text-ember-hot" />
+          <Plus className="h-3.5 w-3.5" />
           New task
         </Button>
         {mobileSessionsOpen && (
@@ -1323,7 +1363,7 @@ export default function AgentStudioPage() {
             type="button"
             onClick={() => setMobileSessionsOpen(false)}
             aria-label="Close sessions list"
-            className="lg:hidden p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-surface-elevated"
+            className="lg:hidden p-1.5 rounded-md text-slate-400 hover:text-foreground hover:bg-surface-elevated"
           >
             <X className="h-4 w-4" />
           </button>
@@ -1362,9 +1402,9 @@ export default function AgentStudioPage() {
                 key={c.id}
                 type="button"
                 onClick={() => handleOpenHistoryConversation(c)}
-                className={`w-full text-left rounded-lg px-2.5 py-2 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60 ${
+                className={`w-full text-left rounded-lg px-2.5 py-2 transition cursor-pointer  ${
                   isActiveConv
-                    ? "bg-surface-elevated text-white border border-border-strong"
+                    ? "bg-surface-elevated text-foreground border border-border-strong"
                     : "text-slate-400 hover:text-slate-200 hover:bg-surface-elevated/60 border border-transparent"
                 }`}
               >
@@ -1397,7 +1437,7 @@ export default function AgentStudioPage() {
       {/* Desktop Sessions Rail */}
       <aside
         aria-label="Task sessions"
-        className="hidden lg:flex w-60 shrink-0 flex-col border-r border-border bg-[var(--color-background)]/75"
+        className={`${previewDocked ? "hidden" : "hidden lg:flex"} w-60 shrink-0 flex-col border-r border-border bg-background`}
       >
         {renderSessionsList()}
       </aside>
@@ -1408,7 +1448,7 @@ export default function AgentStudioPage() {
           <div
             aria-hidden="true"
             data-testid="mobile-sessions-backdrop"
-            className="fixed inset-0 bg-black/70 backdrop-blur-xs"
+            className="fixed inset-0 bg-[#06281f]/60 backdrop-blur-xs"
             onClick={() => setMobileSessionsOpen(false)}
           />
           <div className="relative z-10 h-full w-72 max-w-[85vw] border-r border-border bg-[var(--color-background)]">
@@ -1475,7 +1515,7 @@ export default function AgentStudioPage() {
                           }))
                         );
                       }}
-                      className="h-8 rounded-lg border border-border-strong bg-surface-elevated pl-8 pr-7 text-xs font-medium text-slate-100 hover:border-ember/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60 max-w-[220px] sm:max-w-[260px] truncate cursor-pointer"
+                      className="h-8 rounded-lg border border-border-strong bg-surface-elevated pl-8 pr-7 text-xs font-medium text-slate-100 hover:border-ember/40  max-w-[220px] sm:max-w-[260px] truncate cursor-pointer"
                     >
                       {activeProjects.map((p) => (
                         <option key={p.id} value={p.id} className="bg-[var(--color-background)] text-slate-100">
@@ -1487,13 +1527,13 @@ export default function AgentStudioPage() {
                 ) : (
                   <Link
                     href="/projects"
-                    className={`inline-flex items-center gap-2 h-8 rounded-lg border px-2.5 text-xs font-medium transition max-w-[220px] sm:max-w-[280px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60 ${
+                    className={`inline-flex items-center gap-2 h-8 rounded-lg border px-2.5 text-xs font-medium transition max-w-[220px] sm:max-w-[280px]  ${
                       tabProjectMissing
                         ? "border-rose-500/35 bg-rose-500/10 text-rose-200"
                         : tabProjectName
                           ? "border-border-strong bg-surface-elevated text-slate-100 hover:border-ember/40"
                           : isChat
-                            ? "border-border text-slate-400 hover:text-white"
+                            ? "border-border text-slate-400 hover:text-foreground"
                             : "border-amber-500/35 bg-amber-500/10 text-amber-200 hover:bg-amber-500/15"
                     }`}
                     title={tabRootPath || "Choose a project"}
@@ -1518,7 +1558,7 @@ export default function AgentStudioPage() {
                 {tabProject && (
                   <Link
                     href={`/projects/${tabProject.id}`}
-                    className="hidden sm:inline-flex items-center h-8 rounded-lg border border-border px-2 text-xs text-slate-400 hover:text-white hover:border-border-strong transition"
+                    className="hidden sm:inline-flex items-center h-8 rounded-lg border border-border px-2 text-xs text-slate-400 hover:text-foreground hover:border-border-strong transition"
                     title="Open project details, repository map, memory, and Full Stack settings"
                   >
                     Details
@@ -1537,7 +1577,7 @@ export default function AgentStudioPage() {
                       updateTab(prev, activeTab.tabId, (tab) => ({ ...tab, executionMode: mode }))
                     )}
                     className={"min-h-8 px-3 py-1 rounded-md text-xs font-semibold transition cursor-pointer " +
-                      (activeTab.executionMode === mode ? "bg-surface-elevated text-white" : "text-slate-400 hover:text-slate-200")}
+                      (activeTab.executionMode === mode ? "bg-surface-elevated text-foreground" : "text-slate-400 hover:text-slate-200")}
                     title={mode === "CHAT" ? "Normal assistant conversation; no repository tools or file changes" : "Engineering agent with planning, tools, approvals and verification"}
                   >
                     {mode === "CHAT" ? "Chat" : "Agent"}
@@ -1570,7 +1610,7 @@ export default function AgentStudioPage() {
                       }
                       className={`min-h-8 px-2 py-1 rounded-md text-xs font-medium transition cursor-pointer ${
                         activeTab.workMode === id
-                          ? "bg-surface-elevated text-white"
+                          ? "bg-surface-elevated text-foreground"
                           : "text-slate-400 hover:text-slate-200"
                       }`}
                     >
@@ -1582,77 +1622,16 @@ export default function AgentStudioPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {/* Per-tab Model Selector */}
-              {availableModels.length > 0 && (
-                <div className="relative inline-flex items-center">
-                  <Cpu
-                    className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-slate-400"
-                    aria-hidden="true"
-                  />
-                  <select
-                    aria-label="Model for this tab"
-                    value={activeTab.modelId || ""}
-                    onChange={(e) => {
-                      const val = e.target.value || null;
-                      setTabsState((prev) =>
-                        updateTab(prev, activeTab.tabId, (tab) => ({ ...tab, modelId: val }))
-                      );
-                    }}
-                    className="h-8 rounded-lg border border-border bg-background/70 pl-8 pr-6 text-xs font-medium text-slate-200 hover:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60 max-w-[180px] sm:max-w-[210px] truncate cursor-pointer"
-                    title="Select a preferred model for this tab (Auto uses the router default)"
-                  >
-                    <option value="" className="bg-[var(--color-background)] text-slate-100">
-                      Auto model
-                    </option>
-                    {availableModels.map((m) => (
-                      <option key={m.litellm_id} value={m.litellm_id} className="bg-[var(--color-background)] text-slate-100">
-                        {m.model_id} · {m.provider_label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              {/* Per-tab Agent Mode Segmented Control */}
-              {activeTab.executionMode === "AGENT" && <div
-                role="group"
-                aria-label="Agent execution mode"
-                className="inline-flex items-center rounded-lg border border-border bg-background/70 p-0.5"
-              >
-                {MODES.map((m) => {
-                  const selected = activeTab.agentMode === m.id;
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      aria-pressed={selected}
-                      onClick={() =>
-                        setTabsState((prev) =>
-                          updateTab(prev, activeTab.tabId, (tab) => ({ ...tab, agentMode: m.id }))
-                        )
-                      }
-                      title={m.hint}
-                      className={`min-h-8 px-2.5 py-1 rounded-md text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60 ${
-                        selected
-                          ? "bg-surface-elevated text-white shadow-xs"
-                          : "text-slate-400 hover:text-slate-200"
-                      }`}
-                    >
-                      {m.label}
-                    </button>
-                  );
-                })}
-              </div>}
-
-              {activeTab.executionMode === "AGENT" && <AuditToggle />}
-
               {/* Integrated Files / Git / Terminal Tools Panel Toggle */}
               {activeTab.executionMode === "AGENT" && <button
                 type="button"
-                onClick={() => setToolsOpen((v) => !v)}
+                onClick={() => {
+                  setPreviewOpen(false);
+                  setToolsOpen((v) => !v);
+                }}
                 aria-pressed={toolsOpen}
                 aria-label="Toggle files, Git, and terminal panel"
-                className={`inline-flex items-center gap-1.5 h-8 rounded-lg border px-2.5 text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60 ${
+                className={`inline-flex items-center gap-1.5 h-8 rounded-lg border px-2.5 text-xs font-medium transition cursor-pointer  ${
                   toolsOpen
                     ? "border-ember/40 bg-ember/15 text-ember-hot"
                     : "border-border bg-surface-elevated text-slate-200 hover:border-border-strong"
@@ -1665,8 +1644,8 @@ export default function AgentStudioPage() {
               {activeTab.executionMode === "AGENT" && agentConnected && tabWorkspaceId && (
                 <button
                   type="button"
-                  onClick={() => setPreviewOpen(true)}
-                  className="inline-flex items-center gap-1.5 h-8 rounded-lg border border-border bg-surface-elevated px-2.5 text-xs font-medium text-slate-200 hover:border-border-strong transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60"
+                  onClick={openPreview}
+                  className="inline-flex items-center gap-1.5 h-8 rounded-lg border border-border bg-surface-elevated px-2.5 text-xs font-medium text-slate-200 hover:border-border-strong transition cursor-pointer "
                 >
                   <Eye aria-hidden className="h-3.5 w-3.5" /> Preview
                 </button>
@@ -1718,7 +1697,7 @@ export default function AgentStudioPage() {
                 </div>
               )}
 
-              {activeTab.executionMode === "AGENT" && <ForgeRail key={activeTab.tabId} tab={activeTab} />}
+              {activeTab.executionMode === "AGENT" && (activeTab.messages.length > 0 || sending) && <ForgeRail key={activeTab.tabId} tab={activeTab} />}
               <ModelSwitchNotice conversationId={activeTab.conversationId} />
 
               {/* Contextual Prerequisite Setup Card */}
@@ -1728,7 +1707,7 @@ export default function AgentStudioPage() {
                   className="rounded-lg border border-border-strong bg-surface p-4 sm:p-5 space-y-4"
                 >
                   <div className="space-y-1">
-                    <h2 className="text-base font-semibold text-white">
+                    <h2 className="text-base font-semibold text-foreground">
                       {isChat ? "Add a model to start chatting" : "Finish setup to let the agent build"}
                     </h2>
                     <p className="text-sm text-slate-400">
@@ -1787,7 +1766,7 @@ export default function AgentStudioPage() {
                         onClick={() =>
                           setTabsState((prev) => updateTab(prev, activeTab.tabId, (tab) => ({ ...tab, executionMode: "CHAT" })))
                         }
-                        className="cursor-pointer font-medium text-ember-hot underline underline-offset-4"
+                        className="cursor-pointer font-medium text-primary underline underline-offset-4"
                       >
                         Chat now
                       </button>
@@ -1807,12 +1786,12 @@ export default function AgentStudioPage() {
 
               {/* Empty State when ready and no messages yet */}
               {!activeTab.hydrating && activeTab.messages.length === 0 && storesLoaded && missingItems.length === 0 && !tabProjectMissing && (
-                <div className="py-10 text-center space-y-6">
+                <div className="space-y-6 py-10">
                   <div className="space-y-2">
-                    <h1 className="font-display text-2xl font-semibold text-white">
+                    <h1 className="text-3xl font-bold">
                       {isChat ? "Ask me anything" : `What should we build in ${tabProjectName}?`}
                     </h1>
-                    <p className="text-sm text-slate-400 max-w-lg mx-auto">
+                    <p className="max-w-lg text-base text-muted-foreground">
                       {isChat
                         ? "Chat answers questions. It cannot see or change your files."
                         : "Describe what you want in your own words. You see every change and command before it happens, and you can undo a run."}
@@ -1855,7 +1834,7 @@ export default function AgentStudioPage() {
                         <div
                           className={
                             m.role === "user"
-                              ? "max-w-[85%] rounded-lg bg-surface-elevated px-4 py-2.5 text-sm leading-6 text-slate-100"
+                              ? "max-w-[85%] rounded-lg rounded-br-none bg-primary px-4 py-2.5 text-[15px] leading-6 text-on-primary"
                               : "w-full min-w-0 max-w-[70ch] text-slate-200"
                           }
                         >
@@ -2091,7 +2070,7 @@ export default function AgentStudioPage() {
               {changedPage && activeTab.runStatus === "completed" && tabWorkspaceId && agentConnected && (
                 <div className="forge-plate flex flex-wrap items-center justify-between gap-3 rounded-xl p-4">
                   <p className="text-sm text-slate-300">This run changed a web page. See how it looks and try it out.</p>
-                  <Button type="button" size="sm" onClick={() => setPreviewOpen(true)}>
+                  <Button type="button" size="sm" onClick={openPreview}>
                     <Eye aria-hidden className="h-3.5 w-3.5" /> Open preview
                   </Button>
                 </div>
@@ -2153,7 +2132,7 @@ export default function AgentStudioPage() {
                       )
                     }
                     aria-label="Dismiss error"
-                    className="text-rose-300 hover:text-white shrink-0"
+                    className="text-rose-300 hover:text-foreground shrink-0"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -2192,9 +2171,9 @@ export default function AgentStudioPage() {
               )}
 
               <div
-                className={`flex items-end gap-2 rounded-xl border bg-background/80 p-2 transition ${
+                className={`flex items-end gap-2 rounded-lg border bg-surface p-2 transition ${
                   canSubmitTask
-                    ? "border-border-strong focus-within:border-ember/60 focus-within:ring-2 focus-within:ring-ember/15"
+                    ? "border-border-strong focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20"
                     : "border-border opacity-75"
                 }`}
               >
@@ -2254,6 +2233,74 @@ export default function AgentStudioPage() {
                 )}
               </div>
 
+              {/* What applies to the next message sits beside it. */}
+              <div className="flex flex-wrap items-center gap-2">
+              {/* Per-tab Model Selector */}
+              {availableModels.length > 0 && (
+                <div className="relative inline-flex items-center">
+                  <Cpu
+                    className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-slate-400"
+                    aria-hidden="true"
+                  />
+                  <select
+                    aria-label="Model for this tab"
+                    value={activeTab.modelId || ""}
+                    onChange={(e) => {
+                      const val = e.target.value || null;
+                      setTabsState((prev) =>
+                        updateTab(prev, activeTab.tabId, (tab) => ({ ...tab, modelId: val }))
+                      );
+                    }}
+                    className="h-8 rounded-lg border border-border bg-background/70 pl-8 pr-6 text-xs font-medium text-slate-200 hover:border-border-strong  max-w-[180px] sm:max-w-[210px] truncate cursor-pointer"
+                    title="Select a preferred model for this tab (Auto uses the router default)"
+                  >
+                    <option value="" className="bg-[var(--color-background)] text-slate-100">
+                      Auto model
+                    </option>
+                    {availableModels.map((m) => (
+                      <option key={m.litellm_id} value={m.litellm_id} className="bg-[var(--color-background)] text-slate-100">
+                        {m.model_id} · {m.provider_label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {/* Per-tab Agent Mode Segmented Control */}
+              {activeTab.executionMode === "AGENT" && <div
+                role="group"
+                aria-label="Agent execution mode"
+                className="inline-flex items-center rounded-lg border border-border bg-background/70 p-0.5"
+              >
+                {MODES.map((m) => {
+                  const selected = activeTab.agentMode === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() =>
+                        setTabsState((prev) =>
+                          updateTab(prev, activeTab.tabId, (tab) => ({ ...tab, agentMode: m.id }))
+                        )
+                      }
+                      title={m.hint}
+                      className={`min-h-8 px-2.5 py-1 rounded-md text-xs font-medium transition cursor-pointer  ${
+                        selected
+                          ? "bg-surface-elevated text-foreground shadow-xs"
+                          : "text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  );
+                })}
+              </div>}
+
+              {activeTab.executionMode === "AGENT" && <AuditToggle />}
+                <FreeLeft className="ml-auto text-xs text-muted-foreground" />
+              </div>
+
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 px-1">
                 <span className="hidden sm:inline-flex items-center gap-1.5">
                   <CornerDownLeft className="h-3 w-3" />
@@ -2277,14 +2324,17 @@ export default function AgentStudioPage() {
           rootPath={tabRootPath}
           startAt={changedPage && !/^([A-Za-z]:|[\\/])/.test(changedPage) ? changedPage.replace(/\\/g, "/") : undefined}
           onClose={() => setPreviewOpen(false)}
-          onFix={(error) => {
-            setPreviewOpen(false);
+          docked={wide}
+          changes={fileChanges}
+          onAsk={(request) => {
+            if (!wide) setPreviewOpen(false);
             setTabsState((prev) =>
               updateTab(prev, activeTab.tabId, (tab) => ({
                 ...tab,
-                draftText: `${tab.draftText.trim() ? `${tab.draftText.trim()}\n\n` : ""}The page shows this error in the preview:\n${error}\nFind the cause and fix it.`,
+                draftText: `${tab.draftText.trim() ? `${tab.draftText.trim()}\n\n` : ""}${request}`,
               }))
             );
+            textareaRef.current?.focus();
           }}
         />
       )}
@@ -2308,7 +2358,7 @@ export default function AgentStudioPage() {
         <div className="fixed inset-0 z-40 flex justify-end xl:hidden" role="dialog" aria-modal="true" aria-label="Project tools">
           <div
             aria-hidden="true"
-            className="fixed inset-0 bg-black/70 backdrop-blur-xs"
+            className="fixed inset-0 bg-[#06281f]/60 backdrop-blur-xs"
             onClick={() => setToolsOpen(false)}
           />
           <div className="relative z-10 h-full w-full max-w-md">

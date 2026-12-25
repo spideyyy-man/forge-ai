@@ -81,7 +81,7 @@ export function StudioTabStrip({
         {/* Horizontally scrollable tab list — prevents mobile viewport overflow */}
         <div
           role="tablist"
-          aria-label="Agent Studio task tabs"
+          aria-label="Studio task tabs"
           className="flex flex-1 min-w-0 items-center gap-1 overflow-x-auto no-scrollbar py-0.5"
         >
           {tabs.map((tab, index) => {
@@ -99,7 +99,7 @@ export function StudioTabStrip({
                 key={tab.tabId}
                 className={`group relative flex items-center shrink-0 max-w-[230px] sm:max-w-[260px] rounded-lg border transition ${
                   selected
-                    ? "border-border-strong bg-surface-elevated text-white"
+                    ? "border-border-strong bg-surface-elevated text-foreground"
                     : "border-transparent text-slate-400 hover:bg-surface/80 hover:text-slate-200 hover:border-border"
                 }`}
               >
@@ -115,7 +115,7 @@ export function StudioTabStrip({
                   tabIndex={selected ? 0 : -1}
                   onClick={() => onSelectTab(tab.tabId)}
                   onKeyDown={(e) => handleTabKeyDown(e, index, tab.tabId)}
-                  className="flex items-center gap-1.5 min-w-0 min-h-9 pl-2.5 pr-1.5 py-1.5 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60 rounded-l-lg"
+                  className="flex items-center gap-1.5 min-w-0 min-h-9 pl-2.5 pr-1.5 py-1.5 text-left cursor-pointer  rounded-l-lg"
                   title={`${displayTitle}${projName ? ` · ${projName}` : ""}${isFullStack ? ` · ${badge.label}` : ""}`}
                 >
                   {/* Status indicators with screen-reader text (never color-only) */}
@@ -141,7 +141,7 @@ export function StudioTabStrip({
                   </span>
 
                   {projName && (
-                    <span className="hidden md:inline-flex items-center gap-1 shrink-0 rounded bg-black/35 border border-white/10 px-1.5 py-0.5 text-[10px] text-slate-400 max-w-[82px] truncate">
+                    <span className="hidden md:inline-flex items-center gap-1 shrink-0 rounded bg-background border border-border px-1.5 py-0.5 text-[10px] text-slate-400 max-w-[82px] truncate">
                       <FolderOpen className="h-2.5 w-2.5 shrink-0 text-slate-500" aria-hidden="true" />
                       <span className="truncate">{projName}</span>
                     </span>
@@ -152,7 +152,7 @@ export function StudioTabStrip({
                       className={`shrink-0 rounded px-1 py-0.5 text-[10px] font-semibold tracking-wide ${
                         selected
                           ? "bg-background text-slate-200"
-                          : "bg-white/5 text-slate-400"
+                          : "bg-foreground/5 text-slate-400"
                       }`}
                       aria-label={badge.label}
                     >
@@ -169,10 +169,10 @@ export function StudioTabStrip({
                   }}
                   aria-label={`Close ${displayTitle} tab`}
                   title={`Close ${displayTitle} tab (keeps saved conversation)`}
-                  className={`mr-1 p-2 rounded-md transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60 ${
+                  className={`mr-1 p-2 rounded-md transition cursor-pointer  ${
                     selected
-                      ? "text-slate-400 hover:text-white hover:bg-white/10"
-                      : "text-slate-500 hover:text-slate-200 hover:bg-white/10"
+                      ? "text-slate-400 hover:text-foreground hover:bg-foreground/10"
+                      : "text-slate-500 hover:text-slate-200 hover:bg-foreground/10"
                   }`}
                 >
                   <X className="h-3.5 w-3.5" aria-hidden="true" />
@@ -188,10 +188,10 @@ export function StudioTabStrip({
           onClick={onNewTab}
           aria-label="New tab"
           title={`New tab (Alt+T) · ${tabs.length}/${MAX_STUDIO_TABS}`}
-          className={`inline-flex items-center gap-1 shrink-0 h-9 rounded-lg border px-2.5 text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60 ${
+          className={`inline-flex items-center gap-1 shrink-0 h-9 rounded-lg border px-2.5 text-xs font-medium transition cursor-pointer  ${
             atLimit
               ? "border-amber-500/35 bg-amber-500/10 text-amber-200 hover:bg-amber-500/15"
-              : "border-border bg-surface-elevated text-slate-200 hover:border-border-strong hover:text-white"
+              : "border-border bg-surface-elevated text-slate-200 hover:border-border-strong hover:text-foreground"
           }`}
         >
           <Plus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -212,7 +212,7 @@ export function StudioTabStrip({
               <button
                 type="button"
                 onClick={() => onCloseTab(inactiveClosableTab.tabId)}
-                className="font-semibold text-amber-100 underline underline-offset-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60 rounded"
+                className="font-semibold text-amber-100 underline underline-offset-2 cursor-pointer  rounded"
               >
                 Close “{inactiveClosableTab.title || "New task"}”
               </button>
@@ -221,7 +221,7 @@ export function StudioTabStrip({
               type="button"
               onClick={onDismissLimitWarning}
               aria-label="Dismiss tab limit message"
-              className="text-amber-300 hover:text-white p-0.5 cursor-pointer"
+              className="text-amber-300 hover:text-foreground p-0.5 cursor-pointer"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>

@@ -41,6 +41,7 @@ import {
   SkillIntelSearchResult,
   SkillIntelDivergenceSummary,
   SkillTrustStatus,
+  UsageLimits,
   UsageSummary,
 } from "@/types";
 
@@ -113,6 +114,10 @@ class ApiClient {
 
   async getUsage(days = 30): Promise<UsageSummary> {
     return this.request(`/usage?days=${days}`);
+  }
+
+  async getUsageLimits(): Promise<UsageLimits> {
+    return this.request("/usage/limits");
   }
 
   // Devices

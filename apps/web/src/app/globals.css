@@ -1,57 +1,124 @@
 @import "tailwindcss";
 
 /*
-  FORGE AI: blue steel surfaces; accent colours are steel temper colours and carry state.
-  straw ("ember" tokens) = needs you / primary action, blue ("iris") = working / info,
-  green = done, red = failed. Text on a straw fill uses text-on-ember, never white.
+  Forge: a maker's cutting mat. The green mat holds navigation and the idea being made; work sits on
+  bright paper. "ember" is yellow tape and only marks what is waiting for the user; "primary" is the
+  mat's green for ordinary actions; "iris" is work in progress.
+
+  Fills and text need different shades of the same colour to stay readable on paper, so status
+  colours have a --text-color-* partner. Dark values override the same names further down.
 */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
 @theme {
-  --color-background: #141a22;
-  --color-foreground: #e8edf3;
+  --color-background: #edf2ef;
+  --color-foreground: #10211b;
+  --color-surface: #ffffff;
+  --color-surface-elevated: #e3ebe7;
+  --color-border: #cfdad4;
+  --color-border-strong: #9db0a7;
+  --color-muted: #556860;
+  --color-muted-foreground: #40524a;
 
-  --color-surface: #1b222c;
-  --color-surface-elevated: #232c38;
-  --color-border: #2e3948;
-  --color-border-strong: #425066;
+  --color-mat: #0c4f40;
+  --color-mat-line: #ffffff;
+  --color-on-mat: #eaf6f1;
+  --color-on-mat-muted: #b4d6ca;
 
-  --color-muted: #8392a6;
-  --color-muted-foreground: #a7b4c5;
+  --color-primary: #0b6b54;
+  --color-primary-hover: #095744;
+  --color-on-primary: #ffffff;
 
-  --color-ember: #e3b04b;
-  --color-ember-hot: #efc673;
-  --color-ember-deep: #c28f2c;
-  --color-on-ember: #1d1503;
+  --color-ember: #ffc83d;
+  --color-ember-hot: #ffd566;
+  --color-ember-deep: #e8ae1e;
+  --color-on-ember: #2b1e00;
+  --text-color-ember: #7a5200;
+  --text-color-ember-hot: #7a5200;
 
-  --color-iris: #4f8fcc;
-  --color-iris-bright: #86bbe9;
+  --color-iris: #2f62d9;
+  --color-iris-bright: #2450bc;
+  --color-success: #17834f;
+  --text-color-success: #126b40;
+  --color-danger: #cc3b32;
+  --text-color-danger: #ae2a22;
+  --color-warning: #e8ae1e;
+  --text-color-warning: #7a5200;
 
-  --color-success: #4cb389;
-  --color-danger: #e66a62;
-  --color-warning: #e3b04b;
+  /* Pages also use Tailwind's own ramps for text; they follow the theme from here. */
+  --text-color-slate-100: var(--color-foreground);
+  --text-color-slate-200: var(--color-foreground);
+  --text-color-slate-300: var(--color-muted-foreground);
+  --text-color-slate-400: var(--color-muted-foreground);
+  --text-color-slate-500: var(--color-muted);
+  --text-color-rose-100: var(--text-color-danger);
+  --text-color-rose-200: var(--text-color-danger);
+  --text-color-rose-300: var(--text-color-danger);
+  --text-color-rose-400: var(--text-color-danger);
+  --text-color-amber-100: var(--text-color-warning);
+  --text-color-amber-200: var(--text-color-warning);
+  --text-color-amber-300: var(--text-color-warning);
+  --text-color-amber-400: var(--text-color-warning);
+  --text-color-orange-300: var(--text-color-warning);
+  --text-color-emerald-200: var(--text-color-success);
+  --text-color-emerald-300: var(--text-color-success);
+  --text-color-emerald-400: var(--text-color-success);
+  --text-color-indigo-200: var(--color-iris-bright);
+  --text-color-indigo-300: var(--color-iris-bright);
+  --text-color-indigo-400: var(--color-iris-bright);
+  --text-color-sky-300: var(--color-iris-bright);
+  --text-color-cyan-300: var(--color-iris-bright);
 
-  /* Older pages use Tailwind's orange/indigo ramps; point them at the temper colours. */
-  --color-orange-200: #f7dda6;
-  --color-orange-300: #f3d28b;
-  --color-orange-400: #efc673;
-  --color-orange-500: #e3b04b;
-  --color-orange-700: #8f6a1f;
-  --color-orange-950: #2a1f07;
-  --color-indigo-200: #c3ddf5;
-  --color-indigo-300: #a6ccef;
-  --color-indigo-400: #86bbe9;
-  --color-indigo-500: #4f8fcc;
+  --font-sans: var(--font-atkinson), "Segoe UI", sans-serif;
+  --font-display: var(--font-gabarito), var(--font-atkinson), sans-serif;
+  --font-mono: var(--font-atkinson-mono), Consolas, monospace;
 
-  --font-sans: var(--font-plex-sans), "Segoe UI", sans-serif;
-  --font-display: var(--font-archivo), var(--font-plex-sans), sans-serif;
-  --font-mono: var(--font-plex-mono), Consolas, monospace;
+  --shadow-sheet: 0 1px 1px rgb(6 40 31 / 0.18), 0 14px 28px -14px rgb(6 40 31 / 0.45);
 
   --animate-ember-pulse: ember-pulse 2.4s ease-in-out infinite;
 }
 
 @layer base {
+  [data-theme="dark"] {
+    --color-background: #0e1714;
+    --color-foreground: #e6f0eb;
+    --color-surface: #15211d;
+    --color-surface-elevated: #1f2e29;
+    --color-border: #2b3d36;
+    --color-border-strong: #486058;
+    --color-muted: #8fa59b;
+    --color-muted-foreground: #afc2b9;
+
+    --color-mat: #0a3a2f;
+
+    --color-primary: #3cc29c;
+    --color-primary-hover: #5bd3b1;
+    --color-on-primary: #04231b;
+
+    --text-color-ember: #ffd874;
+    --text-color-ember-hot: #ffd874;
+    --color-iris: #6e9bff;
+    --color-iris-bright: #9dbbff;
+    --color-success: #3fbf82;
+    --text-color-success: #79ddaa;
+    --color-danger: #f0776e;
+    --text-color-danger: #ffa9a2;
+    --text-color-warning: #ffd874;
+
+    --shadow-sheet: 0 1px 1px rgb(0 0 0 / 0.4), 0 14px 28px -14px rgb(0 0 0 / 0.8);
+    color-scheme: dark;
+  }
+
+  html {
+    color-scheme: light;
+  }
+
   :where(a, button, input, select, textarea, [tabindex]):focus-visible {
-    outline: 2px solid var(--color-iris-bright);
+    outline: 2px solid var(--color-iris);
     outline-offset: 2px;
+  }
+  .mat :where(a, button):focus-visible {
+    outline-color: var(--color-ember);
   }
 
   body {
@@ -61,123 +128,88 @@
     overflow-x: hidden;
   }
 
-  .app-ambient {
-    background-color: var(--color-background);
-  }
-
-  /* Reserve the geometric display face for large headings only. Small UI titles
-     (h3/h4, card headers) read more naturally in Inter, so they inherit the body font. */
   h1, h2 {
     font-family: var(--font-display);
-    letter-spacing: -0.02em;
-    font-stretch: 112%;
-  }
-  h3, h4 {
-    font-family: var(--font-sans);
-    letter-spacing: -0.006em;
+    letter-spacing: -0.01em;
+    text-wrap: balance;
   }
 
   ::selection {
-    background: rgba(227, 176, 75, 0.3);
-    color: #fff;
+    background: var(--color-ember);
+    color: var(--color-on-ember);
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-border-strong) transparent;
   }
 }
 
-/* Thin, quiet scrollbars that warm on hover. */
-::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+/* The mat: a 24px grid with a heavier line every fifth square, like the real thing. */
+.mat {
+  --minor: color-mix(in srgb, var(--color-mat-line) 6%, transparent);
+  --major: color-mix(in srgb, var(--color-mat-line) 15%, transparent);
+  background-color: var(--color-mat);
+  background-image:
+    linear-gradient(var(--major) 1px, transparent 1px),
+    linear-gradient(90deg, var(--major) 1px, transparent 1px),
+    linear-gradient(var(--minor) 1px, transparent 1px),
+    linear-gradient(90deg, var(--minor) 1px, transparent 1px);
+  background-size: 120px 120px, 120px 120px, 24px 24px, 24px 24px;
+  color: var(--color-on-mat);
 }
-::-webkit-scrollbar-track {
-  background: transparent;
+
+/* A sheet of paper on the mat. */
+.sheet {
+  background: var(--color-surface);
+  color: var(--color-foreground);
+  box-shadow: var(--shadow-sheet);
 }
-::-webkit-scrollbar-thumb {
-  background: #35445a;
-  border-radius: 9999px;
+
+/* The strip of tape that holds a sheet down. Decoration only, so it never carries meaning. */
+.taped {
+  position: relative;
 }
-::-webkit-scrollbar-thumb:hover {
-  background: #4a5d79;
+.taped::before {
+  content: "";
+  position: absolute;
+  top: -11px;
+  left: 50%;
+  width: 92px;
+  height: 22px;
+  translate: -50% 0;
+  rotate: -1.5deg;
+  background: color-mix(in srgb, var(--color-ember) 88%, transparent);
+  clip-path: polygon(0 0, 100% 0, 98% 25%, 100% 50%, 98% 75%, 100% 100%, 0 100%, 2% 75%, 0 50%, 2% 25%);
+}
+
+.forge-plate {
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
 }
 
 /* --- Motion --------------------------------------------------------------- */
-@keyframes forge-rise {
+@keyframes ember-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgb(232 174 30 / 0.55); }
+  50% { box-shadow: 0 0 0 6px rgb(232 174 30 / 0); }
+}
+
+/* A sheet being set down on the mat; also used when an approval arrives. */
+@keyframes sheet-down {
   from {
     opacity: 0;
-    transform: translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
+    transform: translateY(-14px) rotate(-1.2deg) scale(1.015);
   }
 }
-
-@keyframes ember-pulse {
-  0%, 100% {
-    opacity: 1;
-    box-shadow: 0 0 0 0 rgba(227, 176, 75, 0.55);
-  }
-  50% {
-    opacity: 0.85;
-    box-shadow: 0 0 0 5px rgba(227, 176, 75, 0);
-  }
-}
-
-/* One orchestrated page-load reveal — opt-in per element via style delay. */
 .animate-in {
-  animation: forge-rise 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: sheet-down 0.38s cubic-bezier(0.2, 0.9, 0.3, 1.15) both;
 }
 
-.ember-dot {
-  animation: var(--animate-ember-pulse);
+@keyframes forge-page-in {
+  from { opacity: 0; }
 }
-
-@keyframes forge-f-rise {
-  0% {
-    opacity: 0;
-    transform: translateY(56px) scale(0.68);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-@keyframes forge-orge-reveal {
-  0% {
-    opacity: 0;
-    transform: translateX(-18px);
-  }
-  100% {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-
-@keyframes forge-sub-reveal {
-  0% {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.forge-intro-f {
-  animation: forge-f-rise 0.72s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.forge-intro-orge {
-  animation: forge-orge-reveal 0.56s cubic-bezier(0.22, 1, 0.36, 1) 0.48s both;
-}
-
-.forge-intro-sub {
-  animation: forge-sub-reveal 0.45s cubic-bezier(0.22, 1, 0.36, 1) 0.85s both;
-}
-
-.forge-intro-glow {
-  animation: forge-sub-reveal 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.15s both;
+.forge-page {
+  animation: forge-page-in 0.18s ease-out both;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -185,32 +217,6 @@
     animation-duration: 0.001ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
   }
-}
-
-/* --- Utility surfaces ----------------------------------------------------- */
-.glass-panel {
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-}
-
-/* Forge depth: a lit steel plate, and furnace glow behind the app. */
-.forge-plate {
-  border: 1px solid var(--color-border);
-  background: linear-gradient(180deg, var(--color-surface-elevated), var(--color-surface) 70%);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 10px 30px -18px rgb(0 0 0 / 0.8);
-}
-
-body.app-ambient {
-  background-image:
-    radial-gradient(60rem 30rem at 85% -10%, rgb(227 176 75 / 0.09), transparent 70%),
-    radial-gradient(50rem 30rem at -10% 110%, rgb(79 143 204 / 0.1), transparent 70%);
-  background-attachment: fixed;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .forge-page { animation: forge-page-in 0.28s ease-out both; }
-}
-@keyframes forge-page-in {
-  from { opacity: 0; translate: 0 8px; }
 }

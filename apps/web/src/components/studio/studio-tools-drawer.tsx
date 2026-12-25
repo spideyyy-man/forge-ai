@@ -349,7 +349,7 @@ export function StudioToolsDrawer({
               onClick={() => setTab(id)}
               className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition cursor-pointer ${
                 tab === id
-                  ? "bg-surface-elevated text-white border border-border-strong"
+                  ? "bg-surface-elevated text-foreground border border-border-strong"
                   : "text-slate-400 hover:text-slate-200 border border-transparent"
               }`}
             >
@@ -362,7 +362,7 @@ export function StudioToolsDrawer({
           type="button"
           onClick={onClose}
           aria-label="Close tools panel"
-          className="p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-surface-elevated transition cursor-pointer"
+          className="p-1.5 rounded-md text-slate-400 hover:text-foreground hover:bg-surface-elevated transition cursor-pointer"
         >
           <X className="h-4 w-4" />
         </button>
@@ -385,7 +385,7 @@ export function StudioToolsDrawer({
                   type="button"
                   onClick={() => void loadFiles(parentDir(currentDir, rootPath))}
                   aria-label="Up one folder"
-                  className="p-1 rounded text-slate-400 hover:text-white hover:bg-surface-elevated"
+                  className="p-1 rounded text-slate-400 hover:text-foreground hover:bg-surface-elevated"
                 >
                   <ArrowUp className="h-3.5 w-3.5" />
                 </button>
@@ -393,7 +393,7 @@ export function StudioToolsDrawer({
                   type="button"
                   onClick={() => void loadFiles(currentDir)}
                   aria-label="Refresh files"
-                  className="p-1 rounded text-slate-400 hover:text-white hover:bg-surface-elevated"
+                  className="p-1 rounded text-slate-400 hover:text-foreground hover:bg-surface-elevated"
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
                 </button>
@@ -423,7 +423,7 @@ export function StudioToolsDrawer({
                       type="button"
                       onClick={() => (isDir ? void loadFiles(full) : void openFile(full))}
                       className={`w-full flex items-center gap-2 px-2.5 py-1.5 text-left text-xs transition cursor-pointer ${
-                        openPath === full ? "bg-ember/15 text-white" : "text-slate-300 hover:bg-surface-elevated"
+                        openPath === full ? "bg-ember/15 text-foreground" : "text-slate-300 hover:bg-surface-elevated"
                       }`}
                     >
                       {isDir ? (
@@ -460,7 +460,7 @@ export function StudioToolsDrawer({
                   }}
                   rows={10}
                   aria-label="File editor"
-                  className="w-full rounded-lg border border-border bg-black/50 p-2.5 font-mono text-xs text-slate-100 focus:outline-none focus:border-ember/60"
+                  className="w-full rounded-lg border border-border bg-background p-2.5 font-mono text-xs text-slate-100 focus:outline-none focus:border-ember/60"
                 />
                 {fileFeedback && (
                   <p className="text-xs text-emerald-400 flex items-center gap-1">
@@ -469,8 +469,8 @@ export function StudioToolsDrawer({
                 )}
                 {diffPreview && (
                   <div className="rounded-lg border-2 border-ember bg-surface-elevated p-3 space-y-2">
-                    <p className="text-xs font-semibold text-white">Review diff before saving</p>
-                    <pre className="max-h-40 overflow-auto rounded bg-black/60 p-2 text-[11px] font-mono text-slate-200 whitespace-pre-wrap">
+                    <p className="text-xs font-semibold text-foreground">Review diff before saving</p>
+                    <pre className="max-h-40 overflow-auto rounded bg-background p-2 text-[11px] font-mono text-slate-200 whitespace-pre-wrap">
                       {diffPreview.diff || "No changes."}
                     </pre>
                     <div className="flex justify-end gap-2">
@@ -550,7 +550,7 @@ export function StudioToolsDrawer({
                 {gitDiff && (
                   <div className="space-y-1">
                     <p className="text-xs font-medium text-slate-400">Current Git diff</p>
-                    <pre className="max-h-56 overflow-auto rounded-lg border border-border bg-black/50 p-2.5 text-[11px] font-mono text-slate-200 whitespace-pre-wrap">
+                    <pre className="max-h-56 overflow-auto rounded-lg border border-border bg-background p-2.5 text-[11px] font-mono text-slate-200 whitespace-pre-wrap">
                       {gitDiff}
                     </pre>
                   </div>
@@ -592,12 +592,12 @@ export function StudioToolsDrawer({
 
             {pendingCmdApproval && (
               <div className="rounded-lg border-2 border-ember bg-surface-elevated p-3 space-y-2">
-                <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
                   <ShieldAlert className="h-4 w-4 text-ember-hot shrink-0" />
                   <span>Command approval required</span>
                 </div>
                 <p className="text-xs text-slate-300">{pendingCmdApproval.message}</p>
-                <pre className="rounded bg-background p-2 text-sm font-mono text-white whitespace-pre-wrap break-all">
+                <pre className="rounded bg-background p-2 text-sm font-mono text-foreground whitespace-pre-wrap break-all">
                   $ {pendingCmdApproval.command}
                 </pre>
                 <div className="flex justify-end gap-2">
@@ -623,7 +623,7 @@ export function StudioToolsDrawer({
                 </p>
               ) : (
                 terminalLogs.map((entry) => (
-                  <div key={entry.id} className="rounded-lg border border-border bg-black/50 p-2.5 text-xs font-mono space-y-1">
+                  <div key={entry.id} className="rounded-lg border border-border bg-background p-2.5 text-xs font-mono space-y-1">
                     <div className="flex items-center justify-between gap-2 text-slate-300">
                       <span className="truncate">$ {entry.command}</span>
                       <Badge variant={entry.res.success ? "success" : "error"} className="text-[10px]">

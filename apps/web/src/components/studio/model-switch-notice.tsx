@@ -15,6 +15,10 @@ export function ModelSwitchNotice({ conversationId }: { conversationId: string |
     let failure = "";
     return wsClient.subscribe((message) => {
       const msg = message as unknown as Record<string, unknown>;
+      if (msg.event_type === "model_wait" && msg.conversation_id === conversationId && conversationId) {
+        setNotice({ conversationId, text: `This model allows only so many requests a minute. Continuing in ${msg.seconds} seconds.` });
+        return;
+      }
       if (msg.event_type !== "model_call" || msg.conversation_id !== conversationId || !conversationId) return;
       if (!msg.ok) {
         failure = describeFailure(String(msg.provider), msg.reason as string | null);

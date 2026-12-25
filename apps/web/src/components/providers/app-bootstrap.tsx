@@ -31,7 +31,7 @@ export const AppBootstrap = () => {
       } catch {
         if (!cancelled) {
           setBackendStatus("offline");
-          setLastError(`Can't reach the FORGE AI backend on ${API_ORIGIN}. Start it, then retry.`);
+          setLastError(`Can't reach the Forge backend on ${API_ORIGIN}. Start it, then retry.`);
         }
         return;
       }

@@ -6,9 +6,9 @@ import { CheckCircle2, AlertCircle, Info, X } from "lucide-react";
 
 const ICONS = { success: CheckCircle2, error: AlertCircle, info: Info } as const;
 const STYLES: Record<ToastKind, string> = {
-  success: "border-emerald-500/30 bg-emerald-500/10 text-emerald-200",
-  error: "border-rose-500/30 bg-rose-500/10 text-rose-200",
-  info: "border-indigo-500/30 bg-indigo-500/10 text-indigo-200",
+  success: "border-success bg-surface text-emerald-200",
+  error: "border-danger bg-surface text-rose-200",
+  info: "border-iris bg-surface text-indigo-200",
 };
 
 function ToastItem({
@@ -30,7 +30,7 @@ function ToastItem({
   return (
     <div
       role="status"
-      className={`pointer-events-auto flex items-center gap-2 rounded-lg border px-3 py-2 text-xs shadow-lg backdrop-blur-md animate-in ${STYLES[kind]}`}
+      className={`pointer-events-auto flex items-center gap-2 rounded-lg border px-3.5 py-2.5 text-sm shadow-lg animate-in ${STYLES[kind]}`}
     >
       <Icon className="h-4 w-4 shrink-0" />
       <span className="max-w-xs">{message}</span>

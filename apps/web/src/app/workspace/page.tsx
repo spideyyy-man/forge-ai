@@ -508,7 +508,7 @@ export default function WorkspacePage() {
     try {
       const res = await api.createWorkspaceCheckpoint(
         activeWorkspace.id,
-        checkpointMsg.trim() || "[FORGE AI] Workspace Checkpoint"
+        checkpointMsg.trim() || "[Forge] Workspace Checkpoint"
       );
       if (!res.success || !res.checkpoint_id) {
         setGitFeedback({ type: "err", msg: res.error || "Checkpoint creation failed." });
@@ -790,13 +790,13 @@ export default function WorkspacePage() {
   return (
     <div className="mx-auto w-full max-w-7xl space-y-6 pb-8">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-ember/25 bg-ember/5 px-4 py-3 text-xs text-slate-200">
-        <span>File browsing, diffs, Git checkpoints, and terminal tools are now integrated inside Agent Studio, and project folders are managed in Projects.</span>
+        <span>File browsing, diffs, Git checkpoints, and terminal tools are now integrated inside Studio, and project folders are managed in Projects.</span>
         <div className="flex items-center gap-3 shrink-0">
-          <Link href="/projects" className="font-semibold text-slate-200 hover:text-white underline underline-offset-2">
+          <Link href="/projects" className="font-semibold text-slate-200 hover:text-foreground underline underline-offset-2">
             Projects
           </Link>
           <Link href="/agent-studio" className="font-semibold text-ember-hot hover:underline">
-            Open Agent Studio →
+            Open Studio →
           </Link>
         </div>
       </div>
@@ -1315,7 +1315,7 @@ export default function WorkspacePage() {
                     </button>
                   </div>
                   <Link href="/agent-studio" className="text-xs text-iris-bright hover:underline flex items-center gap-1">
-                    Agent Studio <ArrowRight className="h-3 w-3" />
+                    Studio <ArrowRight className="h-3 w-3" />
                   </Link>
                 </CardHeader>
 

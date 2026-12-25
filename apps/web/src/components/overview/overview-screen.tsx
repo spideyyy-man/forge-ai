@@ -7,13 +7,12 @@ import { useSystemStore } from "@/stores/system-store";
 import { useUIStore } from "@/stores/ui-store";
 import { computeReadiness, StepDisplayStatus } from "@/lib/setup-status";
 import { Button } from "@/components/ui/button";
-import { HomeStart } from "@/components/overview/home-start";
+import { HomeStart, RecentTasks } from "@/components/overview/home-start";
 import { Badge } from "@/components/ui/badge";
 import {
   Laptop,
   Cpu,
   FolderOpen,
-  ArrowRight,
   CheckCircle2,
   Loader2,
   AlertCircle,
@@ -25,8 +24,8 @@ import {
 const linkClass = (primary: boolean) =>
   `inline-flex h-9 items-center justify-center gap-2 rounded-md px-4 text-sm font-medium ${
     primary
-      ? "bg-ember font-semibold text-on-ember hover:bg-ember-hot"
-      : "border border-border-strong text-slate-200 hover:bg-surface-elevated hover:text-white"
+      ? "bg-primary font-semibold text-on-primary hover:bg-primary-hover"
+      : "border border-border-strong text-slate-200 hover:bg-surface-elevated hover:text-foreground"
   }`;
 
 function statusBadgeVariant(status: StepDisplayStatus) {
@@ -153,90 +152,89 @@ export function OverviewScreen() {
     },
   ];
 
+  const project = activeProject?.name ?? null;
+  const showStart = readiness.model.ready;
+
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-8 animate-in">
-      <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div className="space-y-2">
-          <h1 className="text-2xl font-bold text-white sm:text-3xl">
-            {readiness.allReady ? "Ready to build" : "Get Forge ready in 3 steps"}
-          </h1>
-          <p className="max-w-xl text-sm leading-6 text-muted-foreground" aria-live="polite">
-            {readiness.allReady
-              ? `Connected to ${activeDevice?.name}, working in ${activeProject?.name || activeWorkspace?.name}. Describe your next task in Agent Studio.`
-              : `${completedCount} of 3 steps complete. ${readiness.model.ready ? "You can chat now. Finish the rest to let the agent build." : "Start with a model and you can chat right away."}`}
-          </p>
-        </div>
-        <Link href="/agent-studio" className={`${linkClass(readiness.allReady)} shrink-0 self-start sm:self-auto`}>
-          Open Agent Studio
-          <ArrowRight className="h-4 w-4" aria-hidden="true" />
-        </Link>
-      </header>
-
-      {anyError && (
-        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-danger/40 bg-danger/10 px-4 py-3 text-sm text-rose-200">
-          <div className="flex items-start gap-2.5">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-danger" aria-hidden="true" />
-            <div>
-              <p className="font-medium text-rose-100">Some setup checks failed</p>
-              <p className="mt-0.5 text-rose-200/90">{anyError}</p>
-            </div>
-          </div>
-          <Button type="button" size="sm" variant="outline" onClick={() => void refreshAll()}>
-            <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
-            Retry
-          </Button>
-        </div>
-      )}
-
-      {readiness.allReady && activeProject ? (
-        <HomeStart projectName={activeProject.name} />
+    <div>
+      {showStart ? (
+        <HomeStart projectName={readiness.allReady ? project : null} />
       ) : (
-        readiness.model.ready && !readiness.allReady && <HomeStart projectName={null} />
-      )}
-
-      <ol aria-label="Setup steps" className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface">
-        {steps.map((step) => {
-          const Icon = step.icon;
-          return (
-            <li key={step.num} aria-current={step.isCurrent ? "step" : undefined} className={step.isCurrent ? "bg-ember/[0.07] p-5 sm:p-6" : "p-5 sm:p-6"}>
-              <div className="flex gap-4">
-                <span aria-hidden="true" className="relative mt-0.5 h-5 w-5 shrink-0">
-                  <StatusIcon status={step.status} />
-                </span>
-                <div className="flex min-w-0 flex-1 flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="min-w-0 space-y-1.5">
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                      <h2 className="flex items-center gap-2 text-base font-semibold text-white">
-                        <Icon className="h-4 w-4 text-muted" aria-hidden="true" />
-                        {step.title}
-                      </h2>
-                      <Badge variant={statusBadgeVariant(step.status)}>{step.badge}</Badge>
-                    </div>
-                    <p className="break-words text-sm leading-6 text-muted-foreground">{step.detail}</p>
-                  </div>
-                  <div className="shrink-0">{step.action}</div>
-                </div>
-              </div>
-            </li>
-          );
-        })}
-      </ol>
-
-      {readiness.allReady && (
-        <section aria-labelledby="active-folder" className="flex flex-wrap items-center justify-between gap-4">
-          <div className="min-w-0 space-y-1">
-            <h2 id="active-folder" className="text-sm font-semibold text-white">Active folder</h2>
-            <p className="break-all font-mono text-xs text-muted-foreground">
-              {activeProject?.root_path || activeWorkspace?.root_path}
+        <header className="mat -mx-4 -mt-6 px-4 pb-10 pt-10 sm:-mx-8 sm:-mt-8 sm:px-8 sm:pt-14">
+          <div className="mx-auto max-w-4xl">
+            <h1 className="text-3xl font-extrabold leading-tight sm:text-5xl">Start with a free model</h1>
+            <p className="mt-3 max-w-xl text-lg leading-7">
+              It takes about a minute and no card. Then you can chat, and two more steps let Forge build on your computer.
             </p>
           </div>
-          {activeProject && (
-            <Link href={`/projects/${activeProject.id}`} className={linkClass(false)}>
-              Project details
-            </Link>
-          )}
-        </section>
+        </header>
       )}
+
+      <div className="mx-auto w-full max-w-4xl space-y-10 pt-8">
+        {anyError && (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-danger/40 bg-danger/10 px-4 py-3 text-sm text-rose-200">
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-danger" aria-hidden="true" />
+              <div>
+                <p className="font-medium text-rose-100">Some setup checks failed</p>
+                <p className="mt-0.5 text-rose-200/90">{anyError}</p>
+              </div>
+            </div>
+            <Button type="button" size="sm" variant="outline" onClick={() => void refreshAll()}>
+              <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
+              Retry
+            </Button>
+          </div>
+        )}
+
+        {!readiness.allReady && (
+          <section aria-labelledby="setup-title" className="space-y-3">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 id="setup-title" className="text-xl font-bold">{showStart ? "Let Forge build, not just chat" : "Three steps to your first project"}</h2>
+              <p className="text-sm text-muted-foreground" aria-live="polite">{completedCount} of 3 done</p>
+            </div>
+            <ol aria-label="Setup steps" className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface">
+              {steps.map((step) => {
+                const Icon = step.icon;
+                return (
+                  <li key={step.num} aria-current={step.isCurrent ? "step" : undefined} className={step.isCurrent ? "bg-ember/15 p-5 sm:p-6" : "p-5 sm:p-6"}>
+                    <div className="flex gap-4">
+                      <span aria-hidden="true" className="relative mt-0.5 h-5 w-5 shrink-0">
+                        <StatusIcon status={step.status} />
+                      </span>
+                      <div className="flex min-w-0 flex-1 flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="min-w-0 space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                            <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
+                              <Icon className="h-4 w-4 text-muted" aria-hidden="true" />
+                              {step.title}
+                            </h2>
+                            <Badge variant={statusBadgeVariant(step.status)}>{step.badge}</Badge>
+                          </div>
+                          <p className="break-words text-sm leading-6 text-muted-foreground">{step.detail}</p>
+                        </div>
+                        <div className="shrink-0">{step.action}</div>
+                      </div>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          </section>
+        )}
+
+        <RecentTasks />
+
+        {readiness.allReady && activeProject && (
+          <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
+            <span className="min-w-0 break-all">
+              Working in {activeProject.root_path} on {activeDevice?.name}
+            </span>
+            <Link href={`/projects/${activeProject.id}`} className="font-medium text-primary underline underline-offset-4">Project details</Link>
+            <Link href="/projects" className="font-medium text-primary underline underline-offset-4">Switch project</Link>
+          </p>
+        )}
+      </div>
     </div>
   );
 }

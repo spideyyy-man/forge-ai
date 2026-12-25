@@ -40,13 +40,12 @@ const PROVIDERS: Catalog[] = [
   { id: "nvidia", type: "NVIDIA", name: "NVIDIA NIM", desc: "Llama 3, DeepSeek-R1 and more via NVIDIA inference.", keyUrl: "https://build.nvidia.com/settings/api-keys", free: "Free credits to start" },
   { id: "gemini", type: "GOOGLE", name: "Google Gemini", desc: "Long-context, multimodal models.", keyUrl: "https://aistudio.google.com/app/apikey", free: "Free tier (rate-limited)" },
   { id: "groq", type: "GROQ", name: "Groq", desc: "Very low-latency inference on LPUs.", keyUrl: "https://console.groq.com/keys", free: "Free tier (rate-limited)" },
-  { id: "cerebras", type: "CEREBRAS", name: "Cerebras", desc: "High-throughput token generation.", keyUrl: "https://cloud.cerebras.ai/platform/apikeys", free: "Free tier (daily limits)" },
+  { id: "cerebras", type: "CEREBRAS", name: "Cerebras", desc: "Very fast replies. A $5 trial needs a payment method.", keyUrl: "https://cloud.cerebras.ai/platform/apikeys" },
   { id: "deepseek", type: "DEEPSEEK", name: "DeepSeek", desc: "DeepSeek-Coder and V3 reasoning models.", keyUrl: "https://platform.deepseek.com/api_keys" },
   { id: "openrouter", type: "OPENROUTER", name: "OpenRouter", desc: "One key, many models — unified gateway.", keyUrl: "https://openrouter.ai/keys", free: "Free models available (:free)" },
-  { id: "mistral", type: "MISTRAL", name: "Mistral AI", desc: "Codestral and Mistral Large.", keyUrl: "https://console.mistral.ai/api-keys/", free: "Free experiment tier" },
+  { id: "mistral", type: "MISTRAL", name: "Mistral AI", desc: "Codestral and Mistral Large. API use needs prepaid credits or a paid plan.", keyUrl: "https://console.mistral.ai/api-keys/" },
   { id: "anthropic", type: "ANTHROPIC", name: "Anthropic", desc: "Claude models for coding and reasoning.", keyUrl: "https://console.anthropic.com/settings/keys" },
   { id: "openai", type: "OPENAI", name: "OpenAI", desc: "GPT models and tool use.", keyUrl: "https://platform.openai.com/api-keys" },
-  { id: "github", type: "GITHUB", name: "GitHub Models", desc: "Free models (GPT-4o, Llama, Phi, Mistral) using a GitHub token.", keyUrl: "https://github.com/settings/tokens", free: "Free with a GitHub account" },
   { id: "sambanova", type: "SAMBANOVA", name: "SambaNova", desc: "Very fast Llama inference on RDUs.", keyUrl: "https://cloud.sambanova.ai/apis", free: "Free tier (rate-limited)" },
   { id: "dahl", type: "DAHL", name: "Dahl Inference", desc: "OpenAI-compatible access to MiniMax, DeepSeek and GLM models.", keyUrl: "https://inference.dahl.global/", free: "Token allocation required" },
   { id: "ollama", type: "OLLAMA", name: "Ollama (Local)", desc: "Fully private, local inference — no key needed.", keyUrl: null, local: true, free: "Free — runs locally" },
@@ -279,7 +278,7 @@ export default function ModelsPage() {
       {!loading && !loadError && accounts.length === 0 && (
         <section aria-labelledby="start-free" className="space-y-4 rounded-xl border border-border bg-surface p-4 sm:p-6">
           <div>
-            <h2 id="start-free" className="text-base font-semibold text-white">Start free</h2>
+            <h2 id="start-free" className="text-base font-semibold text-foreground">Start free</h2>
             <p className="mt-1 max-w-prose text-sm leading-6 text-muted-foreground">
               Open one of these, sign in there, create a key and copy it. Then paste it in the box below.
             </p>
@@ -291,10 +290,10 @@ export default function ModelsPage() {
                   href={p.keyUrl!}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex h-full items-center justify-between gap-3 rounded-lg border border-border-strong px-3.5 py-3 hover:border-ember/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/60"
+                  className="flex h-full items-center justify-between gap-3 rounded-lg border border-border-strong px-3.5 py-3 hover:border-ember/50 "
                 >
                   <span>
-                    <span className="block text-sm font-semibold text-white">{p.name}</span>
+                    <span className="block text-sm font-semibold text-foreground">{p.name}</span>
                     <span className="block text-xs text-muted-foreground">{p.free}</span>
                   </span>
                   <ExternalLink aria-hidden className="h-4 w-4 shrink-0 text-muted" />
@@ -317,7 +316,7 @@ export default function ModelsPage() {
         }}
         className="rounded-xl border border-ember/30 bg-surface p-4 sm:p-6"
       >
-        <label htmlFor="quick-key" className="block text-sm font-semibold text-white">Paste any API key</label>
+        <label htmlFor="quick-key" className="block text-sm font-semibold text-foreground">Paste any API key</label>
         <p className="mt-1 max-w-prose text-xs text-muted-foreground">
           FORGE recognises the provider, encrypts the key on your server and checks it works. The browser never gets it back.
         </p>
@@ -493,7 +492,7 @@ export default function ModelsPage() {
       {/* Configure dialog — opens centered on click (two paths: get a key, or enter one) */}
       {configuring && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#06281f]/60 backdrop-blur-sm p-4"
           onClick={() => setConfiguring(null)}
         >
           <div className="max-h-full w-full max-w-lg overflow-y-auto" role="dialog" aria-modal="true" aria-label={`Configure ${configuring.name}`} onClick={(e) => e.stopPropagation()}>

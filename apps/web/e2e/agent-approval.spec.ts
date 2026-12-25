@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 
 const user = { id: "e2e-user", email: "e2e@forge.local", username: "E2E User", is_verified: true };
@@ -14,6 +15,15 @@ const usageFixture = {
   daily: [{ date: "2026-12-23", ...totals, prompt_tokens: 4000 }, { date: "2026-12-24", ...totals }],
   tasks: [{ conversation_id: conversation.id, title: conversation.title, ...totals }],
   switches: [{ at: "2026-12-24T05:00:00+00:00", provider: "GROQ", model: "groq/llama", reason: "rate_limited" }],
+};
+
+const limitsFixture = {
+  providers: [
+    { id: "p1", provider: "OPENROUTER", name: "OpenRouter", calls_today: 12, free_requests: [{ model: null, limit: 50, remaining: 38, resets_at: new Date(Date.now() + 5.5 * 3600_000).toISOString() }] },
+    { id: "p2", provider: "GROQ", name: "Groq", calls_today: 95, free_requests: [{ model: "groq/openai/gpt-oss-120b", limit: 100, remaining: 5, resets_at: new Date(Date.now() + 1200_000).toISOString() }] },
+    { id: "p3", provider: "GOOGLE", name: "Google Gemini", calls_today: 3, free_requests: [] },
+  ],
+  requests_per_task: 9,
 };
 
 type ReplayEvent = {
@@ -70,6 +80,7 @@ async function mockApi(
     else if (path === "/settings/approval-policy") body = { modes: { file_read: "auto", file_write: "approve", command_exec: "approve", git_write: "approve" } };
     else if (path === "/skills/preferences") body = { enabled_skill_ids: [] };
     else if (path === "/usage") body = usageFixture;
+    else if (path === "/usage/limits") body = limitsFixture;
     else if (path.startsWith("/health")) body = { status: "ok" };
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
   });
@@ -78,11 +89,11 @@ async function mockApi(
 async function signInAndOpenConversation(page: Page) {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/agent-studio");
-  await expect(page.getByRole("heading", { name: "Sign in to FORGE AI" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in to Forge" })).toBeVisible();
   await page.getByLabel("Email").fill("e2e@forge.local");
   await page.getByLabel("Password").fill("e2e-password");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByText("Agent Studio", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "Studio", exact: true }).first()).toBeVisible();
   await page.goto(`/agent-studio?c=${conversation.id}`);
   await expect(page.getByRole("tab", { name: conversation.title })).toBeVisible();
 }
@@ -225,6 +236,8 @@ test("shows run stages and model switches, and jumps to usage with Ctrl+K", asyn
   browserSocket!.send(JSON.stringify({ ...call, provider: "GROQ", model: "groq/llama", ok: false, reason: "rate_limited" }));
   browserSocket!.send(JSON.stringify({ ...call, provider: "GEMINI", model: "gemini/flash", ok: true, switched_from: "groq/llama" }));
   await expect(page.getByText("GROQ hit its rate limit. Switched to gemini/flash.")).toBeVisible();
+  browserSocket!.send(JSON.stringify({ ...call, event_type: "model_wait", seconds: 21 }));
+  await expect(page.getByText(/Continuing in 21 seconds/)).toBeVisible();
   browserSocket!.send(JSON.stringify({ type: "agent_event", event_type: "audit_result", conversation_id: conversation.id, verdict: "changes_needed", summary: "One requirement is missing.", findings: [{ file: "src/example.ts", issue: "Empty input is not handled." }], model: "gemini/flash" }));
   await expect(page.getByText("Audit found problems")).toBeVisible();
   await expect(page.getByText("Empty input is not handled.")).toBeVisible();
@@ -242,6 +255,9 @@ test("shows run stages and model switches, and jumps to usage with Ctrl+K", asyn
   await expect(page).toHaveURL(/\/usage$/);
   await expect(page.getByText("Cooling down")).toBeVisible();
   await expect(page.getByText("14,400").first()).toBeVisible();
+  await expect(page.getByRole("meter", { name: /All free models/ })).toHaveAttribute("aria-valuenow", "38");
+  await expect(page.getByText("Enough for about 4 more tasks like your recent ones.")).toBeVisible();
+  await expect(page.getByText(/Google does not share how many are left/)).toBeVisible();
   if (process.env.SHOTS) {
     await page.screenshot({ path: `${process.env.SHOTS}/usage.png`, fullPage: true });
     await page.setViewportSize({ width: 390, height: 844 });
@@ -258,13 +274,13 @@ test("starts a task from home without sending it, and finds tasks with Ctrl+K", 
   page.on("request", (request) => { if (request.method() === "POST" && request.url().includes("/messages")) sent += 1; });
   await signInAndOpenConversation(page);
 
-  await page.getByRole("link", { name: "Overview" }).first().click();
+  await page.getByRole("link", { name: "Home", exact: true }).first().click();
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/home.png`, fullPage: true });
   await page.getByLabel(/What should we build in/).fill("add a health check");
   await page.getByRole("button", { name: "Continue in Studio" }).click();
   await expect(page.getByLabel("Describe a coding task")).toHaveValue("add a health check");
 
-  await page.getByRole("link", { name: "Overview" }).first().click();
+  await page.getByRole("link", { name: "Home", exact: true }).first().click();
   await expect(page.getByLabel(/What should we build in/)).toBeVisible();
   await page.keyboard.press("Control+k");
   await page.getByLabel("Search pages and actions").fill("acceptance task");
@@ -274,7 +290,7 @@ test("starts a task from home without sending it, and finds tasks with Ctrl+K", 
   await expect(page.getByRole("tab", { name: conversation.title })).toHaveAttribute("aria-selected", "true");
   expect(sent).toBe(0);
 
-  await page.getByRole("link", { name: "Overview" }).first().click();
+  await page.getByRole("link", { name: "Home", exact: true }).first().click();
   await page.getByRole("button", { name: "Audit my uncommitted changes" }).click();
   await expect(page.getByLabel("Describe a coding task")).toHaveValue(/^Audit my uncommitted changes/);
   await expect(page.getByRole("button", { name: "Plan only" })).toHaveAttribute("aria-pressed", "true");
@@ -340,7 +356,7 @@ test("a newcomer adds a free model first and can chat before anything else", asy
   await expect(page.getByLabel("Use free models only")).toBeChecked();
   await expect(page.getByRole("heading", { name: "Start free" })).toHaveCount(0);
 
-  await page.getByRole("link", { name: "Overview" }).first().click();
+  await page.getByRole("link", { name: "Home", exact: true }).first().click();
   await page.getByLabel("Ask Forge anything").fill("What is an API?");
   await shot("new-home-chat");
   await page.getByRole("button", { name: "Continue in Studio" }).click();
@@ -402,4 +418,53 @@ test("previews a project page, sealed off from Forge", async ({ page }) => {
   await page.getByRole("button", { name: "Ask the agent to fix it" }).click();
   await expect(page.getByLabel("Describe a coding task")).toHaveValue(/missingFunction/);
   expect(asked.every((path) => !path.includes(".."))).toBe(true);
+
+  // Point at something: it is named in the message box, not pressed, and nothing is sent.
+  await page.getByRole("button", { name: "Point and change" }).click();
+  await frame.getByRole("link", { name: "About" }).click();
+  await expect(page.getByLabel("Describe a coding task")).toHaveValue(/In index\.html, change the link "About"/);
+  await expect(frame.getByRole("heading", { name: "My page" })).toBeVisible();
+
+  const saved = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download this page" }).click();
+  const file = await readFile(await (await saved).path(), "utf8");
+  expect(file).toContain("rgb(1, 2, 3)");
+  expect(file).not.toContain("forgePreview");
+});
+
+test("a visitor can try the approval step before signing up, and switch theme", async ({ page }) => {
+  await mockApi(page);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Click", exact: true })).toBeVisible();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/landing.png`, fullPage: true });
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  await page.getByRole("button", { name: "Order for pickup" }).click();
+  await expect(page.getByRole("button", { name: "Ordered: 1" })).toBeVisible();
+  await page.getByRole("button", { name: "Undo the change" }).click();
+  await page.getByRole("button", { name: "Reject", exact: true }).click();
+  await expect(page.getByText("Rejected. Nothing was touched.")).toBeVisible();
+
+  await page.getByRole("button", { name: "Use dark theme" }).click();
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(page.getByRole("button", { name: "Use light theme" })).toBeVisible();
+  if (process.env.SHOTS) {
+    await page.screenshot({ path: `${process.env.SHOTS}/landing-dark.png` });
+    await signInAndOpenConversation(page);
+    await page.screenshot({ path: `${process.env.SHOTS}/studio-dark.png` });
+    await page.goto("/");
+    await expect(page.getByLabel(/What should we build in/)).toBeVisible();
+    await page.screenshot({ path: `${process.env.SHOTS}/home-dark.png`, fullPage: true });
+    await page.getByRole("button", { name: "Use light theme" }).click();
+    for (const path of ["projects", "projects/e2e-project", "models", "skills", "settings"]) {
+      await page.goto(`/${path}`);
+      await page.waitForTimeout(1200);
+      await page.screenshot({ path: `${process.env.SHOTS}/page-${path.replace("/", "-")}.png` });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+    await page.waitForTimeout(1200);
+    await page.screenshot({ path: `${process.env.SHOTS}/home-mobile.png`, fullPage: true });
+  }
 });

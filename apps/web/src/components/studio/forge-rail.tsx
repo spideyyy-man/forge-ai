@@ -43,7 +43,7 @@ export function ForgeRail({ tab }: { tab: StudioTab }) {
         <span aria-hidden className="absolute left-[7.14%] right-[7.14%] top-[18px] h-0.5 rounded bg-border" />
         <motion.span
           aria-hidden
-          className="absolute left-[7.14%] top-[18px] h-0.5 rounded bg-ember"
+          className="absolute left-[7.14%] top-[18px] h-0.5 rounded bg-primary"
           initial={false}
           animate={{ width: `${(Math.max(activeIndex, 0) / (STAGES.length - 1)) * 85.72}%` }}
           transition={reduced ? { duration: 0 } : { type: "spring", stiffness: 90, damping: 18 }}
@@ -64,8 +64,8 @@ export function ForgeRail({ tab }: { tab: StudioTab }) {
                 <span
                   className={cn(
                     "relative flex h-9 w-9 items-center justify-center rounded-full border bg-surface transition-colors",
-                    isActive ? "border-ember text-on-ember" : visited ? "border-success text-success" : "border-border-strong text-muted group-hover:text-white",
-                    index < activeIndex && !visited && "border-ember-deep text-ember",
+                    isActive ? "border-ember text-on-ember" : visited ? "border-success text-success" : "border-border-strong text-muted group-hover:text-foreground",
+                    index < activeIndex && !visited && "border-primary text-primary",
                   )}
                 >
                   {isActive && (

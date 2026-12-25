@@ -104,6 +104,13 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
+        env:
+          SHOTS: ${{ github.workspace }}/ui-shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-screenshots
+          path: ui-shots
 
   full-stack-e2e:
     name: Full stack (real API, agent and browser; scripted model)

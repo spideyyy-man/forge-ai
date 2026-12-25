@@ -8,6 +8,9 @@ from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
 
+# A model passed over because its free requests are used up: worth telling the user, but no call was made.
+SKIPPED = "daily_limit"
+
 # Set once at the start of a run; asyncio tasks inherit it, so the router needs no extra arguments.
 _context: ContextVar[Optional[tuple[str, str]]] = ContextVar("forge_usage_context", default=None)
 
@@ -50,6 +53,20 @@ def _cost(model: str, prompt: int, completion: int) -> Optional[float]:
         return None  # unknown price
 
 
+async def announce_wait(seconds: int) -> None:
+    """Tell the user a run is paused on a per-minute limit, not stuck."""
+    context = _context.get()
+    if context is None:
+        return
+    try:
+        from app.websocket.manager import connection_manager
+        await connection_manager.send_to_user(context[0], {
+            "type": "agent_event", "event_type": "model_wait", "conversation_id": context[1], "seconds": seconds,
+        })
+    except Exception as exc:
+        logger.warning("Could not announce a rate-limit wait: %s", type(exc).__name__)
+
+
 async def record(result: dict, messages: list) -> None:
     """Store every attempt in a router result. Never breaks the completion it describes."""
     context = _context.get()
@@ -81,7 +98,7 @@ async def record(result: dict, messages: list) -> None:
             "reason": row.error_category, "switched_from": row.switched_from,
         } for row in rows]
         async with AsyncSessionLocal() as db:
-            db.add_all(rows)
+            db.add_all([row for row in rows if row.error_category != SKIPPED])
             await db.commit()
         for event in events:
             await connection_manager.send_to_user(user_id, event)

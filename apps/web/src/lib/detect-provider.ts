@@ -7,8 +7,6 @@ const PREFIXES: [string, string][] = [
   ["AIza", "GOOGLE"],
   ["nvapi-", "NVIDIA"],
   ["csk-", "CEREBRAS"],
-  ["ghp_", "GITHUB"],
-  ["github_pat_", "GITHUB"],
 ];
 
 /** Returns a ProviderType, or null when the prefix is missing or shared (plain "sk-" is used by several). */

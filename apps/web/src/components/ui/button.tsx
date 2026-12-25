@@ -12,14 +12,14 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       "inline-flex items-center justify-center font-medium rounded-md transition-colors duration-150 disabled:opacity-50 disabled:pointer-events-none cursor-pointer";
 
     const variants = {
-      // Straw fill: the one action waiting on the user.
+      // Ordinary actions are green; yellow tape is kept for approvals.
       primary:
-        "bg-ember text-on-ember font-semibold hover:bg-ember-hot active:bg-ember-deep",
+        "bg-primary text-on-primary font-semibold hover:bg-primary-hover active:translate-y-px",
       secondary:
         "bg-surface-elevated hover:bg-border text-slate-200 border border-border-strong",
       outline:
-        "border border-border-strong hover:bg-surface-elevated text-slate-300 hover:text-white",
-      ghost: "hover:bg-surface-elevated text-slate-300 hover:text-white",
+        "border border-border-strong hover:bg-surface-elevated text-slate-300 hover:text-foreground",
+      ghost: "hover:bg-surface-elevated text-slate-300 hover:text-foreground",
       danger:
         "bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/25",
     };

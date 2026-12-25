@@ -862,6 +862,19 @@ export interface UsageTotals {
   estimated_calls: number;
 }
 
+/** What a provider says is left of today's free requests; model is null when all free models share one count. */
+export interface FreeRequests {
+  model: string | null;
+  limit: number;
+  remaining: number;
+  resets_at: string;
+}
+
+export interface UsageLimits {
+  providers: { id: string; provider: string; name: string; calls_today: number; free_requests: FreeRequests[] }[];
+  requests_per_task: number | null;
+}
+
 export interface UsageSummary {
   days: number;
   total: UsageTotals;

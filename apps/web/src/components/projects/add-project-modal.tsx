@@ -275,7 +275,7 @@ export function AddProjectModal({ open, onClose, onCreated }: AddProjectModalPro
       aria-labelledby="add-project-title"
       onCancel={(e) => e.preventDefault()}
       onClick={(e) => e.target === e.currentTarget && handleClose()}
-      className="m-auto w-[calc(100%-2rem)] max-w-xl rounded-lg border border-border-strong bg-surface p-0 text-foreground shadow-2xl backdrop:bg-black/75"
+      className="m-auto w-[calc(100%-2rem)] max-w-xl rounded-lg border border-border-strong bg-surface p-0 text-foreground shadow-2xl backdrop:bg-[#06281f]/60"
     >
       <div className="flex max-h-[90vh] flex-col overflow-hidden">
         {/* Header */}
@@ -291,13 +291,13 @@ export function AddProjectModal({ open, onClose, onCreated }: AddProjectModalPro
                   setCurrentBrowsePath(null);
                 }}
                 aria-label="Back to project type choice"
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-surface-elevated transition"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-foreground hover:bg-surface-elevated transition"
               >
                 <ArrowLeft className="h-4 w-4" />
               </button>
             )}
             <div>
-              <h2 id="add-project-title" className="text-base font-semibold text-white">
+              <h2 id="add-project-title" className="text-base font-semibold text-foreground">
                 {mode === "choose"
                   ? "Add project"
                   : mode === "existing"
@@ -315,7 +315,7 @@ export function AddProjectModal({ open, onClose, onCreated }: AddProjectModalPro
             type="button"
             onClick={handleClose}
             aria-label="Close add project dialog"
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-surface-elevated transition"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-foreground hover:bg-surface-elevated transition"
           >
             <X className="h-4 w-4" />
           </button>
@@ -355,7 +355,7 @@ export function AddProjectModal({ open, onClose, onCreated }: AddProjectModalPro
               >
                 <FolderOpen className="mt-0.5 h-5 w-5 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <div className="space-y-1">
-                  <p className="text-sm font-semibold text-white">Use an existing folder</p>
+                  <p className="text-sm font-semibold text-foreground">Use an existing folder</p>
                   <p className="text-xs text-slate-400 leading-5">
                     Pick a repository or folder your local agent is allowed to access.
                   </p>
@@ -369,7 +369,7 @@ export function AddProjectModal({ open, onClose, onCreated }: AddProjectModalPro
               >
                 <FolderPlus className="mt-0.5 h-5 w-5 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <div className="space-y-1">
-                  <p className="text-sm font-semibold text-white">Create a new project folder</p>
+                  <p className="text-sm font-semibold text-foreground">Create a new project folder</p>
                   <p className="text-xs text-slate-400 leading-5">
                     Pick an approved parent folder, confirm the exact path, and create it safely.
                   </p>
@@ -396,7 +396,7 @@ export function AddProjectModal({ open, onClose, onCreated }: AddProjectModalPro
                 {showApproveRoot && (
                   <div className="rounded-xl border border-border-strong bg-background/70 p-3.5 space-y-2.5">
                     <p className="text-xs text-slate-300">
-                      Approve one exact folder on <span className="font-medium text-white">{connectedDevice.name}</span>.
+                      Approve one exact folder on <span className="font-medium text-foreground">{connectedDevice.name}</span>.
                       Whole drives are not granted automatically.
                     </p>
                     <input
@@ -405,7 +405,7 @@ export function AddProjectModal({ open, onClose, onCreated }: AddProjectModalPro
                       value={approvePathInput}
                       onChange={(e) => setApprovePathInput(e.target.value)}
                       placeholder="e.g. D:\projects\my-workspace"
-                      className="w-full rounded-lg border border-border bg-black/35 px-3 py-2 text-xs font-mono text-slate-100 placeholder:text-muted focus:border-iris"
+                      className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs font-mono text-slate-100 placeholder:text-muted focus:border-iris"
                     />
                     <label className="flex items-start gap-2 text-xs text-slate-300 cursor-pointer">
                       <input
@@ -504,7 +504,7 @@ export function AddProjectModal({ open, onClose, onCreated }: AddProjectModalPro
                                   void loadFolders(folder.path);
                                 }}
                                 aria-label={`Browse inside ${folder.name}`}
-                                className="p-1 rounded text-slate-400 hover:text-white hover:bg-surface transition cursor-pointer"
+                                className="p-1 rounded text-slate-400 hover:text-foreground hover:bg-surface transition cursor-pointer"
                                 title="Open subfolders"
                               >
                                 <ChevronRight className="h-4 w-4" />
@@ -547,7 +547,7 @@ export function AddProjectModal({ open, onClose, onCreated }: AddProjectModalPro
                     <div className="rounded-xl border border-ember/30 bg-ember/[0.05] p-3.5 space-y-2.5">
                       <div className="space-y-1">
                         <p className="text-xs font-medium text-ember-hot">Exact path Forge will create</p>
-                        <code className="block text-xs font-mono text-white break-all">{resolvedNewPath}</code>
+                        <code className="block text-xs font-mono text-foreground break-all">{resolvedNewPath}</code>
                         {isFullStack && (
                           <div className="text-[11px] font-mono text-slate-400 pt-1 space-y-0.5">
                             <div>• {resolveChildPath(resolvedNewPath, frontendRel || "frontend")}</div>
@@ -595,7 +595,7 @@ export function AddProjectModal({ open, onClose, onCreated }: AddProjectModalPro
                     className="mt-0.5 accent-ember"
                   />
                   <div>
-                    <span className="text-sm font-medium text-white flex items-center gap-1.5">
+                    <span className="text-sm font-medium text-foreground flex items-center gap-1.5">
                       <Layers className="h-3.5 w-3.5 text-ember-hot" />
                       Full Stack project
                     </span>
@@ -613,7 +613,7 @@ export function AddProjectModal({ open, onClose, onCreated }: AddProjectModalPro
                         type="text"
                         value={frontendRel}
                         onChange={(e) => setFrontendRel(e.target.value)}
-                        className="w-full rounded-lg border border-border bg-black/35 px-2.5 py-1.5 text-xs font-mono text-slate-100 focus:border-iris"
+                        className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-mono text-slate-100 focus:border-iris"
                       />
                     </label>
                     <label className="block space-y-1">
@@ -622,7 +622,7 @@ export function AddProjectModal({ open, onClose, onCreated }: AddProjectModalPro
                         type="text"
                         value={backendRel}
                         onChange={(e) => setBackendRel(e.target.value)}
-                        className="w-full rounded-lg border border-border bg-black/35 px-2.5 py-1.5 text-xs font-mono text-slate-100 focus:border-iris"
+                        className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-mono text-slate-100 focus:border-iris"
                       />
                     </label>
                     {finalProjectPath && (

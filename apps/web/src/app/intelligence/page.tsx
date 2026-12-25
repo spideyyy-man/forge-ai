@@ -232,7 +232,7 @@ function StatTile({ label, value }: { label: string; value: number }) {
   return (
     <div className="rounded-lg border border-border bg-surface p-4">
       <p className="text-xs text-slate-400">{label}</p>
-      <p className="text-xl font-bold text-white tabular-nums">{value.toLocaleString()}</p>
+      <p className="text-xl font-bold text-foreground tabular-nums">{value.toLocaleString()}</p>
     </div>
   );
 }

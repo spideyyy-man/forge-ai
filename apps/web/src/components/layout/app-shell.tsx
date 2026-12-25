@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { useAuthStore } from "@/stores/auth-store";
 import { useDeviceStore } from "@/stores/device-store";
 import { useSystemStore } from "@/stores/system-store";
+import { useLimitsStore } from "@/stores/limits-store";
 import { useUIStore } from "@/stores/ui-store";
 import { wsClient } from "@/lib/ws";
 import { WifiOff, RotateCw } from "lucide-react";
@@ -58,6 +59,25 @@ export const AppShell = ({ children }: { children: React.ReactNode }) => {
     void useDeviceStore.getState().refreshAll();
   }, [user?.id, isAuthenticated]);
 
+  // Free requests left today: on sign-in, once a minute, and soon after each model call.
+  useEffect(() => {
+    if (!user?.id || !isAuthenticated) return;
+    const refresh = () => void useLimitsStore.getState().refresh();
+    refresh();
+    let soon: ReturnType<typeof setTimeout> | undefined;
+    const timer = setInterval(refresh, 60_000);
+    const stop = wsClient.subscribe((message) => {
+      if ((message as unknown as { event_type?: string }).event_type !== "model_call") return;
+      clearTimeout(soon);
+      soon = setTimeout(refresh, 1500);
+    });
+    return () => {
+      clearInterval(timer);
+      clearTimeout(soon);
+      stop();
+    };
+  }, [user?.id, isAuthenticated]);
+
   // Keep agent connection status live across the whole app, and toast on
   // connect/disconnect transitions so "agent connected" has real feedback.
   useEffect(() => {
@@ -95,27 +115,27 @@ export const AppShell = ({ children }: { children: React.ReactNode }) => {
     };
   }, [user?.id, isAuthenticated, addToast]);
 
-  // Full-bleed routes (Agent Studio) manage their own internal scroll and padding.
+  // Full-bleed routes (Studio) manage their own internal scroll and padding.
   const isFullBleedRoute = pathname === "/agent-studio";
 
   let content: React.ReactNode;
 
   if (!authReady && backendStatus === "offline") {
     content = (
-      <main className="grid min-h-dvh place-items-center bg-background px-4 py-8">
+      <main className="grid min-h-dvh place-items-center mat px-4 py-8">
         <div className="w-full max-w-md space-y-6">
-          <p className="font-display text-lg font-bold text-white">Forge AI</p>
-          <div className="space-y-4 rounded-lg border border-border border-t-2 border-t-danger bg-surface p-5 sm:p-6">
+          <p className="font-display text-xl font-bold">Forge</p>
+          <div className="sheet space-y-4 rounded-lg p-5 sm:p-6">
             <div className="flex items-center gap-2.5">
               <WifiOff className="h-5 w-5 shrink-0 text-danger" aria-hidden="true" />
-              <h1 className="text-xl font-semibold text-white">Backend unavailable</h1>
+              <h1 className="text-xl font-semibold text-foreground">Forge is not running</h1>
             </div>
             <p className="break-words text-sm leading-6 text-slate-200">
-              {lastError ?? "Could not reach the FORGE AI API server."}
+              {lastError ?? "This page could not reach the Forge server."}
             </p>
             <p className="text-sm leading-6 text-muted-foreground">
-              Make sure the FastAPI server in <code className="font-mono text-slate-200">apps/api</code> is running,
-              then retry the connection.
+              Start Docker Desktop if you installed Forge with Docker, or start the server in{" "}
+              <code className="font-mono">apps/api</code>. Then try again.
             </p>
             <Button onClick={() => requestRetry()} size="lg" className="w-full text-sm">
               <RotateCw className="h-4 w-4" aria-hidden="true" />
@@ -143,7 +163,7 @@ export const AppShell = ({ children }: { children: React.ReactNode }) => {
             <div
               aria-hidden="true"
               data-testid="mobile-nav-backdrop"
-              className="fixed inset-0 bg-black/70 backdrop-blur-xs"
+              className="fixed inset-0 bg-[#06281f]/60 backdrop-blur-xs"
               onClick={() => setMobileNavOpen(false)}
             />
             <div className="relative z-10 flex h-full">
@@ -158,7 +178,7 @@ export const AppShell = ({ children }: { children: React.ReactNode }) => {
             className={
               isFullBleedRoute
                 ? "min-h-0 flex-1 overflow-hidden"
-                : "min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6 sm:py-6"
+                : "min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8 sm:py-8"
             }
           >
             {/* A short rise on each page change; CSS only, off with reduced motion. */}
