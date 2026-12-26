@@ -1,5 +1,7 @@
 """Regression tests for the workflow's pre-write checkpoint contract."""
 
+import asyncio
+
 import pytest
 
 from app.agents import engineering_loop, workflow
@@ -80,3 +82,26 @@ async def test_a_folder_without_git_offers_git_init(monkeypatch, agrees):
     assert asked == ["git init"]
     assert result["forge_checkpoint_id"] == ("cp" if agrees else None)
     assert ("git_init" in tools) is agrees
+
+
+@pytest.mark.asyncio
+async def test_stop_interrupts_a_model_that_is_still_answering(monkeypatch):
+    abandoned = []
+
+    async def endless(**kwargs):
+        connection_manager.request_cancel("conv-endless", user_id="user-1")
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            abandoned.append(True)
+            raise
+
+    monkeypatch.setattr(workflow.model_router, "execute_completion", endless)
+    try:
+        result = await asyncio.wait_for(workflow.coding_node({
+            "task_id": "conv-endless", "user_id": "user-1", "device_id": None, "workspace_path": "D:/w",
+            "description": "Build a page", "execution_id": "e"}), timeout=10)
+        await asyncio.sleep(0)
+    finally:
+        connection_manager.clear_cancel("conv-endless")
+    assert result["status"] == "CANCELLED" and abandoned == [True]

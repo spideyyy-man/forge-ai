@@ -502,6 +502,8 @@ async def run_engineering_loop(
             last_provider = res.get("provider")
         total_fallback_attempts += int(res.get("fallback_attempts") or 0)
         if not res.get("success"):
+            if should_cancel and should_cancel():
+                return _cancelled(step)
             return {
                 "text": f"Model fallback exhausted: {res.get('error')}",
                 "modified_files": modified_files,
