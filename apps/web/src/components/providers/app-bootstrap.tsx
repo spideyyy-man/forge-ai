@@ -2,13 +2,14 @@
 
 import React, { useEffect } from "react";
 import { api } from "@/lib/api";
+import { API_BASE_URL } from "@/lib/backend";
 import { useAuthStore } from "@/stores/auth-store";
 import { useSystemStore } from "@/stores/system-store";
 import { Loader2, WifiOff, RotateCw } from "lucide-react";
 
 // The backend origin we actually try to reach, for an accurate offline message
 // (works whether running against localhost or a deployed API URL).
-const API_ORIGIN = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api").replace(/\/api\/?$/, "");
+const API_ORIGIN = API_BASE_URL.replace(/\/api\/?$/, "");
 
 /**
  * Confirms backend availability and validates an existing session.

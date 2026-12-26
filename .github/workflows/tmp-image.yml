@@ -1,0 +1,12 @@
+name: tmp image
+on: { push: { branches: [share-link] } }
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          docker build -t forge-ai-web:ci -f infrastructure/Dockerfile.web --build-arg NEXT_PUBLIC_API_URL=http://localhost:8217/api --build-arg NEXT_PUBLIC_WS_URL=ws://localhost:8217/ws/user --build-arg 'NEXT_PUBLIC_AGENT_SCRIPT=__AGENT_SCRIPT__' apps/web
+          docker save forge-ai-web:ci | gzip > web.tgz
+      - uses: actions/upload-artifact@v4
+        with: { name: web, path: web.tgz, retention-days: 1 }

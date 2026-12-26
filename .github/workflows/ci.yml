@@ -191,6 +191,11 @@ jobs:
           curl -fsS -H 'Content-Type: application/json' -d "$owner" http://localhost:8000/api/auth/login > /dev/null
           code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d "$other" http://localhost:8000/api/auth/register)
           test "$code" = 403
+          # The same API through the web address, as a tunnel visitor reaches it.
+          token=$(curl -fsS -H 'Content-Type: application/json' -d "$owner" http://localhost:3000/api/auth/login | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
+          curl -fsS -H "Authorization: Bearer $token" http://localhost:3000/api/providers/
+          curl -fsS -H "Authorization: Bearer $token" http://localhost:3000/api/auth/me > /dev/null
+          (curl -sSi -m 5 --http1.1 -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' http://localhost:3000/ws/user || true) | head -1 | grep 101
       - name: Smoke test render.yaml's way of starting
         run: |
           docker build -q -t web-render --build-arg API_ORIGIN=https://api.example.com -f infrastructure/Dockerfile.web apps/web

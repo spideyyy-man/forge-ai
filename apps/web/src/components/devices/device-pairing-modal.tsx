@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useDeviceStore } from "@/stores/device-store";
 import { useUIStore } from "@/stores/ui-store";
 import { api } from "@/lib/api";
+import { API_BASE_URL } from "@/lib/backend";
 import { Button } from "@/components/ui/button";
 import { CheckCircle, Copy, AlertCircle, Loader2, Trash2, X } from "lucide-react";
 
@@ -82,7 +83,7 @@ export const DevicePairingModal = () => {
   // Repo-relative agent dir for the manual fallback, derived from the script path.
   const agentDir = agentScript.replace(/[\\/]scripts[\\/]run-agent\.ps1$/i, "\\services\\local-agent");
   // The agent defaults to port 8000, so always tell it where this site's API really is.
-  const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
+  const apiUrl = API_BASE_URL;
   const server = apiUrl.replace(/^http/, "ws").replace(/\/api\/?$/, "/ws/agent");
   const runCommand =
     generatedPairingCode && deviceId
