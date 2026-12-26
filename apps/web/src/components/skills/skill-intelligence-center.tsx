@@ -523,7 +523,7 @@ export function SkillIntelligenceCenter() {
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
-            Skill Intelligence Control Center
+            Skills
           </h1>
           <p className="mt-2 max-w-[65ch] text-sm leading-6 text-slate-400">
             Discover, inspect, version, verify, evaluate, and distribute AI-agent skills across Claude Code, Antigravity, Gemini CLI, Codex, and Forge.

@@ -77,7 +77,7 @@ export function ForgeRail({ tab }: { tab: StudioTab }) {
                   )}
                   <Icon aria-hidden className="relative h-4 w-4" />
                 </span>
-                <span className={cn("truncate text-[10.5px] font-medium tracking-tight sm:text-xs sm:tracking-normal", isActive ? "text-ember-hot" : "text-muted-foreground")}>{stage}</span>
+                <span className={cn("whitespace-nowrap text-[10.5px] font-medium tracking-tight sm:text-xs sm:tracking-normal", isActive ? "text-ember-hot" : "text-muted-foreground")}>{stage}</span>
               </button>
             </li>
           );

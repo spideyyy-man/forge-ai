@@ -135,7 +135,7 @@ export function LivePreview({
   const body = (
     <div className="flex h-full min-w-0 flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b border-border bg-surface px-4 py-2.5">
-        <h2 id="preview-title" className="mr-auto min-w-0 truncate text-base font-bold">
+        <h2 id="preview-title" className="min-w-0 flex-1 basis-20 truncate text-base font-bold">
           Preview{page ? <span className="ml-2 font-sans text-sm font-normal text-muted-foreground">{page.path}</span> : null}
         </h2>
         {ready && (
