@@ -247,6 +247,12 @@ _DEFERRED_NARRATION_RE = re.compile(
 )
 
 
+_ORDER_RE = re.compile(
+    r"\s*(?:please\s+|can you\s+|could you\s+)?(?:build|create|make|write|add|implement|fix|change|update|remove|replace|refactor)\b",
+    re.IGNORECASE,
+)
+
+
 def _looks_like_edit_request(description: str) -> bool:
     return bool(_EDIT_INTENT_RE.search(description or ""))
 
@@ -419,6 +425,7 @@ async def run_engineering_loop(
     seen_read_calls: set[tuple[str, str]] = set()
     duplicate_read_count = 0
     nudged_to_edit = False
+    tried_to_write = False
     is_edit_task = (not read_only_mode) and (fixing or _looks_like_edit_request(description))
 
     async def _ensure_pre_write_checkpoint() -> Optional[str]:
@@ -512,9 +519,10 @@ async def run_engineering_loop(
                 device_connected
                 and is_edit_task
                 and not modified_files
+                and not tried_to_write  # the user may have said no; do not ask again
                 and not nudged_to_edit
                 and step + 1 < max_steps
-                and (fixing or _looks_like_deferred_edit_narration(content_text) or _pastes_code(content_text))
+                and (fixing or _ORDER_RE.match(description) or _looks_like_deferred_edit_narration(content_text) or _pastes_code(content_text))
             ):
                 nudged_to_edit = True
                 restrict_next_to_writes = True
@@ -526,7 +534,7 @@ async def run_engineering_loop(
                         if _pastes_code(content_text) else
                         "You described the change without calling an edit tool. "
                         "Call `apply_edit` or `replace_in_file` now to propose the actual file diff."
-                        + (" If the report is wrong and nothing needs to change, say why instead." if fixing else "")
+                        " If nothing needs to change, say why instead."
                     ),
                 })
                 continue
@@ -594,6 +602,7 @@ async def run_engineering_loop(
                 return _cancelled(step + 1)
             name = tc["function"]["name"]
             args = _parse_args(tc["function"]["arguments"])
+            tried_to_write = tried_to_write or name in WRITE_TOOLS
             call_id = tc.get("id")
             duplicate_read = False
             if name in READ_TOOLS:

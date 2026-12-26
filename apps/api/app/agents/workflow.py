@@ -779,6 +779,11 @@ async def audit_node(state: AgentExecutionState) -> Dict[str, Any]:
 
     rounds = state.get("audit_rounds", 0)
     verdict = verdict or {"verdict": "unavailable", "summary": "The auditor gave no usable verdict.", "findings": []}
+    dead = auditor.never_called(current)
+    if dead:  # a fact, so it counts whatever the model said
+        findings = [*dead, *verdict["findings"]][:8]
+        verdict = {**verdict, "verdict": "changes_needed", "findings": findings,
+                   "summary": "Part of the page is not connected." if verdict["verdict"] != "changes_needed" else verdict["summary"]}
     if verdict["verdict"] == "pass" and unseen:  # never call a partial review a pass
         verdict = {**verdict, "verdict": "unavailable",
                    "summary": f"Partial review: nothing wrong in what was seen. Not reviewed: {', '.join(unseen[:5])}."}

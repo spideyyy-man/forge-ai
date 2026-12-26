@@ -56,6 +56,19 @@ def parse_verdict(content: str) -> Optional[Dict[str, Any]]:
     return {"verdict": data["verdict"], "summary": str(data.get("summary") or "")[:400], "findings": findings}
 
 
+def never_called(current: Dict[str, Optional[str]]) -> List[Dict[str, str]]:
+    """Functions a self-contained page defines and never uses: a missing click handler, usually.
+    Small models write these often, and reviewing models miss them."""
+    found = []
+    for path, content in current.items():
+        if not content or not path.lower().endswith((".html", ".htm")) or re.search(r"<script[^>]*\ssrc=", content, re.I):
+            continue  # another file could be the caller
+        for name in dict.fromkeys(re.findall(r"\bfunction\s+([A-Za-z_$][\w$]*)\s*\(", content)):
+            if len(re.findall(rf"(?<![\w$]){re.escape(name)}(?![\w$])", content)) == 1:
+                found.append({"file": path[:300], "issue": f"{name}() is defined but nothing calls it, so what it does never happens."})
+    return found[:4]
+
+
 async def publish(state: Dict[str, Any], event: Dict[str, Any]) -> None:
     """Record an audit event in the run ledger, then tell the user's browser."""
     from app.agents import run_store

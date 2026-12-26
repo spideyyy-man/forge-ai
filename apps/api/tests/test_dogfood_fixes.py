@@ -109,7 +109,8 @@ async def test_duplicate_read_on_edit_task_recovers_with_write_only_tools():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("description, reply, fixing, nudged", [
     ("Build a quiz", "Here it is:\n```html\n" + "<p>x</p>\n" * 12 + "```", False, True),  # pasted, not written
-    ("Build a quiz", "Run it with:\n```\npython quiz.py\n```", False, False),
+    ("Build a quiz", "1. Create index.html\n2. Add ten questions", False, True),  # only a plan
+    ("How do I add a quiz?", "Run it with:\n```\npython quiz.py\n```", False, False),
     ("The quiz is broken", "The click handler is missing.", True, True),  # a fix pass that only explains
     ("The quiz is broken", "The click handler is missing.", False, False),
 ])
@@ -126,6 +127,25 @@ async def test_code_shown_instead_of_written_gets_one_write_nudge(description, r
     assert len(offered) == (2 if nudged else 1)
     assert not nudged or offered[1] <= WRITE_TOOLS
     assert result["text"] == reply
+
+
+@pytest.mark.asyncio
+async def test_a_rejected_change_is_not_asked_for_again():
+    replies = [_fake_msg(tool_calls=[_tool_call("e1", "apply_edit", path="a.py", content="1")]), _fake_msg("Left as it was.")]
+    asked = []
+
+    async def complete(messages, tools):
+        return {"success": True, "message": replies.pop(0)}
+
+    async def reject(proposal):
+        asked.append(proposal)
+        return False
+
+    result = await run_engineering_loop(
+        description="Create a.py", repo_context="", workspace_path="/ws", complete=complete,
+        exec_tool=AsyncMock(return_value={"success": True, "diff": "+1"}), request_approval=reject,
+        emit=_noop_emit, device_connected=True)
+    assert len(asked) == 1 and result["text"] == "Left as it was." and replies == []
 
 
 @pytest.mark.asyncio
