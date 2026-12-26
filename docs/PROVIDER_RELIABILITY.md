@@ -65,6 +65,6 @@ Every model call made during a run is stored in `model_usage`: provider, model, 
 ## Local models (Ollama)
 
 - An Ollama account counts as a provider without a key. With nothing set up, Forge stops with "No model provider is set up"; it never tries providers you did not add.
-- Requests use a 16K context and wait up to 30 minutes for an answer, because a PC without a graphics card is silent while it writes a whole file.
+- Requests use a 16K context and wait up to 30 minutes for an answer, because a PC without a graphics card is silent while it writes a whole file. One answer is limited to 8,192 tokens, so a model that starts repeating itself ends. Stop interrupts a running answer.
 - Small models often print a tool call or paste a file into the reply. Forge runs the first printed call, reminds the model once, and then proposes a pasted **new** file as a normal change. Approvals, checkpoints and path rules are the same as for any other edit.
 - The manual workflow `Real model builds a quiz` runs Forge with real open models on a CI runner and plays the result. It is not deterministic: small models do not always produce a working page.

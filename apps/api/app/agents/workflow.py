@@ -253,7 +253,7 @@ async def coding_node(state: AgentExecutionState) -> Dict[str, Any]:
 
     async def complete(messages, tools):
         """Call the router with live token streaming and surface the assembled message object."""
-        res = await model_router.execute_completion(
+        call = asyncio.ensure_future(model_router.execute_completion(
             messages=messages,
             tools=tools,
             policy=RouterPolicy.LOCAL_ONLY if local_only else RouterPolicy.QUALITY,
@@ -263,7 +263,17 @@ async def coding_node(state: AgentExecutionState) -> Dict[str, Any]:
             local_only=local_only,
             allowed_providers=allowed_providers,
             preferred_model=state.get("preferred_model"),
-        )
+        ))
+        stop = asyncio.ensure_future(connection_manager.get_cancel_event(conv_id, user_id=user_id).wait())
+        try:
+            # A local model can take many minutes over one answer; Stop must not wait for it.
+            await asyncio.wait({call, stop}, return_when=asyncio.FIRST_COMPLETED)
+            if not call.done():
+                return {"success": False, "error": "Stopped by the user."}
+            res = call.result()
+        finally:
+            stop.cancel()
+            call.cancel()
         if not res.get("success"):
             return {"success": False, "error": res.get("error")}
         try:

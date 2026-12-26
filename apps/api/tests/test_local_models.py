@@ -50,6 +50,7 @@ async def test_ollama_uses_the_chat_route_with_room_for_a_task(monkeypatch):
     monkeypatch.setattr(facade, "load", lambda: SimpleNamespace(acompletion=acompletion))
     await facade.acompletion(model="ollama/qwen3:4b", messages=[])
     assert sent["model"] == "ollama_chat/qwen3:4b" and sent["num_ctx"] == 16_384 and sent["timeout"] == 1800
+    assert sent["max_tokens"] == 8192
     sent.clear()
     await facade.acompletion(model="groq/x", messages=[])
     assert sent == {"model": "groq/x", "messages": []}

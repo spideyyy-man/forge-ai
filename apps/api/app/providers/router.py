@@ -27,8 +27,9 @@ class _LiteLLMFacade:
         if kwargs["model"].startswith("ollama/"):
             # LiteLLM's "ollama/" route has no real tool calls, and Ollama's own default context
             # silently drops the start of an agent's conversation. It also stays silent while it writes a
-            # whole file, which takes a PC without a graphics card longer than LiteLLM's 10 minutes.
-            kwargs = {"num_ctx": 16_384, "timeout": 1800, **kwargs, "model": kwargs["model"].replace("ollama/", "ollama_chat/", 1)}
+            # whole file, which takes a PC without a graphics card longer than LiteLLM's 10 minutes, and has
+            # no length limit of its own: a small model that starts repeating itself would never end.
+            kwargs = {"num_ctx": 16_384, "max_tokens": 8192, "timeout": 1800, **kwargs, "model": kwargs["model"].replace("ollama/", "ollama_chat/", 1)}
         return await module.acompletion(**kwargs)
 
 
