@@ -45,7 +45,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/ollama" "$RUNNER_TEMP/forge" "$OUT"
           curl -fsSL -o "$RUNNER_TEMP/ollama.zip" https://github.com/ollama/ollama/releases/latest/download/ollama-windows-amd64.zip
-          unzip -q "$RUNNER_TEMP/ollama.zip" -d "$RUNNER_TEMP/ollama"
+          7z x -bso0 -bsp0 -o"$RUNNER_TEMP/ollama" "$RUNNER_TEMP/ollama.zip"
           "$RUNNER_TEMP/ollama/ollama.exe" serve > "$OUT/ollama.log" 2>&1 &
           curl -fsS --retry 30 --retry-delay 2 --retry-all-errors http://127.0.0.1:11434/api/version
           "$RUNNER_TEMP/ollama/ollama.exe" pull ${{ matrix.model }} > /dev/null 2>&1
