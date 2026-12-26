@@ -452,15 +452,18 @@ async def coding_node(state: AgentExecutionState) -> Dict[str, Any]:
         skill_instructions=state.get("skill_instructions") or "",
         project_memory=state.get("project_memory") or "",
         read_only_mode=read_only_mode,
+        fixing=bool(repair_context) and not read_only_mode,
         before_first_write=create_pre_write_checkpoint if device_id and not read_only_mode else None,
     )
 
     cancelled = bool(result.get("cancelled"))
     return {
-        "status": "CANCELLED" if cancelled else "VERIFYING",
+        "status": "CANCELLED" if cancelled else "FAILED" if result.get("failed") else "VERIFYING",
+        "error": result["text"] if result.get("failed") else None,
         "current_step_index": 2,
         "messages": [{"role": "assistant", "content": result["text"]}],
         "modified_files": result.get("modified_files", []),
+        "pass_changed_files": bool(result.get("modified_files") or result.get("executed_commands")),
         "executed_commands": result.get("executed_commands", []),
         "undo_buffer": result.get("undo", []),
         "blocked_writes": blocked_writes,
@@ -508,6 +511,16 @@ async def verification_node(state: AgentExecutionState) -> Dict[str, Any]:
             "error": "Task cancelled before verification completed.",
             "current_step_index": 3,
             "messages": [{"role": "system", "content": "Verification skipped (task cancelled)."}],
+        }
+
+    if state.get("status") == "FAILED":  # no model answered, so there is no finished change to check
+        return {
+            "status": "FAILED",
+            "verification_passed": False,
+            "verification_status": "not_run",
+            "error": state.get("error"),
+            "current_step_index": 3,
+            "messages": [{"role": "system", "content": "Verification skipped (no model could finish the task)."}],
         }
 
     if str(state.get("agent_mode") or "").lower() == "plan_only":
@@ -683,7 +696,7 @@ def should_repair(state: AgentExecutionState) -> str:
     """Repair test failures only; interrupted verification remains unverified."""
     if state.get("status") == "CANCELLED":
         return "completed"
-    if state.get("verification_status") == "unverified":
+    if state.get("verification_status") in ("unverified", "not_run"):
         return "completed"
     if state.get("verification_passed"):
         return "completed"
@@ -707,6 +720,13 @@ async def audit_node(state: AgentExecutionState) -> Dict[str, Any]:
     user_id, conv_id = str(state.get("user_id")), str(state.get("task_id"))
     if connection_manager.get_cancel_event(conv_id, user_id=user_id).is_set():
         return {"status": "CANCELLED", "audit_requests_fix": False}
+
+    earlier = state.get("audit") or {}
+    if earlier.get("verdict") == "changes_needed" and state.get("pass_changed_files") is False:
+        # The builder changed nothing, so the findings stand; asking again could only talk them away.
+        await auditor.publish(state, {**{key: earlier.get(key) for key in ("verdict", "summary", "findings", "model")},
+                                      "will_fix": False})
+        return {"repair_context": None, "audit_requests_fix": False}
 
     await auditor.publish(state, {"verdict": "reviewing", "summary": "", "findings": []})
     workspace = state.get("workspace_path", ".")
@@ -759,6 +779,11 @@ async def audit_node(state: AgentExecutionState) -> Dict[str, Any]:
 
     rounds = state.get("audit_rounds", 0)
     verdict = verdict or {"verdict": "unavailable", "summary": "The auditor gave no usable verdict.", "findings": []}
+    dead = auditor.never_called(current)
+    if dead:  # a fact, so it counts whatever the model said
+        findings = [*dead, *verdict["findings"]][:8]
+        verdict = {**verdict, "verdict": "changes_needed", "findings": findings,
+                   "summary": "Part of the page is not connected." if verdict["verdict"] != "changes_needed" else verdict["summary"]}
     if verdict["verdict"] == "pass" and unseen:  # never call a partial review a pass
         verdict = {**verdict, "verdict": "unavailable",
                    "summary": f"Partial review: nothing wrong in what was seen. Not reviewed: {', '.join(unseen[:5])}."}

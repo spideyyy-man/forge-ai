@@ -1,0 +1,62 @@
+name: Real model builds a quiz
+
+# Slow (a real open model on a CPU) and not deterministic, so it is run by hand and gates nothing.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  quiz:
+    name: Quiz game with ${{ matrix.model }}
+    runs-on: windows-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ["qwen3:4b-instruct", "qwen2.5-coder:7b"]
+    defaults:
+      run:
+        shell: bash
+    env:
+      OUT: ${{ github.workspace }}/quiz-out
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Install dependencies
+        run: |
+          python -m venv apps/api/venv
+          apps/api/venv/Scripts/python.exe -m pip install -q -r apps/api/requirements.txt
+          python -m venv services/local-agent/venv
+          services/local-agent/venv/Scripts/python.exe -m pip install -q -r services/local-agent/requirements.txt
+          npm ci --prefix apps/web
+          cd apps/web && npx playwright install chromium
+      - name: Start Ollama with the model
+        run: |
+          mkdir -p "$RUNNER_TEMP/ollama" "$RUNNER_TEMP/forge" "$OUT"
+          curl -fsSL -o "$RUNNER_TEMP/ollama.zip" https://github.com/ollama/ollama/releases/latest/download/ollama-windows-amd64.zip
+          7z x -bso0 -bsp0 -o"$RUNNER_TEMP/ollama" "$RUNNER_TEMP/ollama.zip"
+          "$RUNNER_TEMP/ollama/ollama.exe" serve > "$OUT/ollama.log" 2>&1 &
+          curl -fsS --retry 30 --retry-delay 2 --retry-all-errors http://127.0.0.1:11434/api/version
+          "$RUNNER_TEMP/ollama/ollama.exe" pull ${{ matrix.model }} > /dev/null 2>&1
+      - name: Forge builds the quiz
+        run: |
+          export TEMP="$(cygpath -w "$RUNNER_TEMP/forge")" TMP="$(cygpath -w "$RUNNER_TEMP/forge")"
+          apps/api/venv/Scripts/python.exe scripts/e2e/run.py --keep --real "ollama/${{ matrix.model }}"
+      - name: Play it
+        run: cd apps/web && node e2e/play-quiz.mjs "$RUNNER_TEMP"/forge/forge-e2e-*/workspace/index.html "$OUT/shots"
+      - if: always()
+        run: cp -r "$RUNNER_TEMP"/forge/forge-e2e-*/workspace "$RUNNER_TEMP"/forge/forge-e2e-*/*.log "$OUT/"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quiz-${{ strategy.job-index }}
+          path: quiz-out

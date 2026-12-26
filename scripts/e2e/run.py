@@ -6,6 +6,7 @@ model, so it needs no key and touches nothing of yours. Run from the repository 
     apps/api/venv/Scripts/python.exe scripts/e2e/run.py [--keep] [--ui]
 
 --ui drives the web app in a browser instead of the API checks (needs apps/web installed).
+--real MODEL builds the quiz-game idea with a real model from the Ollama on this machine.
 """
 import asyncio
 import json
@@ -44,7 +45,7 @@ def wait_for(check, what: str, seconds: int = 90):
     raise AssertionError(f"Timed out waiting for {what}")
 
 
-async def drive(client, token, user_id, conversation_id, content, approve=lambda proposal: True, **extra):
+async def drive(client, token, user_id, conversation_id, content, approve=lambda proposal: True, quiet_limit=240, **extra):
     """Send one task and answer approvals until the run ends. Returns every event seen."""
     events = []
     # Like a browser, send no pings: a slow cold start must not make the client hang up.
@@ -54,7 +55,7 @@ async def drive(client, token, user_id, conversation_id, content, approve=lambda
         client.post(f"/api/conversations/{conversation_id}/messages",
                     json={"content": content, "role": "user", **extra}).raise_for_status()
         while True:
-            event = json.loads(await asyncio.wait_for(socket.recv(), timeout=240))
+            event = json.loads(await asyncio.wait_for(socket.recv(), timeout=quiet_limit))
             events.append(event)
             if event.get("type") == "approval_request":
                 decision = approve(event["proposal"])
@@ -67,6 +68,36 @@ async def drive(client, token, user_id, conversation_id, content, approve=lambda
                         "conversation_id": conversation_id, "approved": decision is True, "note": note}))
             if event.get("event_type") in ("completion", "error"):
                 return events
+
+
+QUIZ = ("Build a 10-question quiz game with a score and a play-again button. Plain HTML, CSS and JavaScript in "
+        "index.html, no external libraries. Make it work well on phones.")  # the Home idea, word for word
+
+
+def build_quiz(client, token, user_id, project_id, workspace: Path, model: str) -> int:
+    client.post("/api/providers/", json={"provider_type": "OLLAMA", "display_name": "Ollama"}).raise_for_status()
+    print("models offered:", [m.get("litellm_id") for m in client.get("/api/providers/available-models").json()["models"]])
+    conversation = client.post("/api/conversations/", json={
+        "project_id": project_id, "title": "quiz", "agent_type": "engineer",
+        "execution_mode": "AGENT"}).raise_for_status().json()
+    asked, started = [], time.time()
+
+    def approve(proposal):
+        asked.append(proposal)
+        print(f"[{time.time() - started:.0f}s] asked:", proposal.get("kind"),
+              proposal.get("path") or proposal.get("command") or proposal.get("purpose"), flush=True)
+        return True
+
+    events = asyncio.run(drive(client, token, user_id, conversation["id"], QUIZ, approve=approve,
+                               quiet_limit=1800, agent_mode="review", model_override=model))
+    for event in events:
+        if event.get("type") != "agent_delta":
+            print(json.dumps(event)[:600])
+    final, page = events[-1], workspace / "index.html"
+    print(f"took {time.time() - started:.0f}s, status {final.get('status')}, asked {len(asked)} times")
+    ok = final.get("status") == "COMPLETED" and page.exists()
+    print("PASS" if ok else "FAIL", "the model built index.html", page.stat().st_size if page.exists() else "(missing)")
+    return 0 if ok else 1
 
 
 def main() -> int:
@@ -127,6 +158,8 @@ def main() -> int:
             "device_id": device["id"], "name": "e2e", "root_path": str(workspace)}).raise_for_status().json()
         project = client.post("/api/projects/", json={
             "workspace_id": ws_record["id"], "name": "e2e", "root_path": str(workspace)}).raise_for_status().json()
+        if "--real" in sys.argv:
+            return build_quiz(client, token, user_id, project["id"], workspace, sys.argv[sys.argv.index("--real") + 1])
         client.post("/api/providers/", json={
             "provider_type": "CUSTOM", "display_name": "Mock", "api_key": "mock-key",
             "base_url": f"http://127.0.0.1:{MODEL_PORT}/v1"}).raise_for_status()

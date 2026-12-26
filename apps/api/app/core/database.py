@@ -36,6 +36,7 @@ if database_url.startswith("postgresql"):
     })
 elif database_url.startswith("sqlite"):
     connect_args.setdefault("check_same_thread", False)
+    connect_args.setdefault("timeout", 30)  # the default 5 s is too short on a busy machine
 
 if connect_args:
     engine_kwargs["connect_args"] = connect_args

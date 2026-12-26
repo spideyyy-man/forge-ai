@@ -61,3 +61,10 @@ The unit tests use synthetic provider exceptions and mocked LiteLLM calls. They 
 ## Usage tracking
 
 Every model call made during a run is stored in `model_usage`: provider, model, outcome, token counts, latency and estimated cost. No prompt or answer text is stored. The Usage page (`/usage`, API `GET /api/usage`) shows totals, per-provider status and recent failures. Token counts are estimated when a provider does not report them, cost uses LiteLLM's list prices. Status reflects the most recent call, not a live probe.
+
+## Local models (Ollama)
+
+- An Ollama account counts as a provider without a key. With nothing set up, Forge stops with "No model provider is set up"; it never tries providers you did not add.
+- Requests use a 16K context and wait up to 30 minutes for an answer, because a PC without a graphics card is silent while it writes a whole file.
+- Small models often print a tool call or paste a file into the reply. Forge runs the first printed call, reminds the model once, and then proposes a pasted **new** file as a normal change. Approvals, checkpoints and path rules are the same as for any other edit.
+- The manual workflow `Real model builds a quiz` runs Forge with real open models on a CI runner and plays the result. It is not deterministic: small models do not always produce a working page.

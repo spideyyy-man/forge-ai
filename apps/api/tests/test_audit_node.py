@@ -84,3 +84,33 @@ async def test_stop_during_the_audit_cancels_instead_of_fixing(calls, monkeypatc
     result = await workflow.audit_node(_state())
     assert result["status"] == "CANCELLED"
     assert not result["audit_requests_fix"]
+
+
+@pytest.mark.asyncio
+async def test_findings_stand_when_the_fix_changed_nothing(calls):
+    found = {"verdict": "changes_needed", "summary": "s", "findings": [{"file": "a.py", "issue": "bug"}]}
+    result = await workflow.audit_node(_state(audit=found, audit_rounds=1, pass_changed_files=False))
+    assert calls == [] and "audit" not in result and not result["audit_requests_fix"]
+    await workflow.audit_node(_state(audit=found, audit_rounds=1, pass_changed_files=True))
+    assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_page_function_nothing_calls_is_a_finding_even_if_the_model_passes_it(calls, monkeypatch):
+    page = "<button onclick='start()'>Go</button><script>function start() {}\nfunction checkAnswer() {}</script>"
+    assert [f["issue"].split("(")[0] for f in auditor.never_called({"index.html": page})] == ["checkAnswer"]
+    assert auditor.never_called({"index.html": '<script src="a.js"></script>' + page, "a.js": page, "b.html": None}) == []
+
+    async def read(*args, **kwargs):
+        return {"success": True, "content": page}
+
+    async def approve(**kwargs):
+        message = SimpleNamespace(content='{"verdict":"pass","summary":"ok","findings":[]}')
+        return {"success": True, "model_used": "GROQ",
+                "response": SimpleNamespace(choices=[SimpleNamespace(message=message)])}
+
+    monkeypatch.setattr(workflow, "execute_remote_tool", read)
+    monkeypatch.setattr(workflow.model_router, "execute_completion", approve)
+    result = await workflow.audit_node(_state(undo_buffer=[{"path": "index.html", "was_created": True}]))
+    assert result["audit"]["verdict"] == "changes_needed" and result["audit_requests_fix"]
+    assert "checkAnswer" in result["repair_context"]

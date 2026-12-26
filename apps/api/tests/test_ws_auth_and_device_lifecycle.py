@@ -841,3 +841,26 @@ def test_transport_reconciliation_abandon_is_audit_only_and_owner_scoped(isolate
             assert row.resolved_at is not None
 
     asyncio.run(_assert_persisted())
+
+
+def test_a_server_error_closes_the_socket_so_the_other_side_reconnects(isolated_db, monkeypatch):
+    alice = _create_user(isolated_db, "broken@test.local", "broken")
+    token = create_access_token(subject=str(alice.id))
+    client = TestClient(main_mod.app)
+    device = client.post("/api/devices/register", json={"name": "Broken", "device_type": "WINDOWS"},
+                         headers={"Authorization": f"Bearer {token}"}).json()
+    paired = client.post("/api/devices/pair",
+                         json={"device_id": device["id"], "pairing_code": device["pairing_code"]}).json()
+
+    async def database_is_locked(*args, **kwargs):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(main_mod, "handle_websocket_message", database_is_locked)
+    for path, auth in (("/ws/user", {"token": token}),
+                       ("/ws/agent", {"device_id": device["id"], "auth_token": paired["auth_token"]})):
+        with client.websocket_connect(path) as ws:
+            ws.send_json({"type": "auth", **auth})
+            assert ws.receive_json()["type"] == "auth_success"
+            ws.send_json({"type": "heartbeat"})
+            assert ws.receive()["code"] == 1011
+    assert not connection_manager.is_device_connected(device["id"])

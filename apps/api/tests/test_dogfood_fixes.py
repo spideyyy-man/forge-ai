@@ -107,6 +107,75 @@ async def test_duplicate_read_on_edit_task_recovers_with_write_only_tools():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("description, reply, fixing, nudged", [
+    ("Build a quiz", "Here it is:\n```html\n" + "<p>x</p>\n" * 12 + "```", False, True),  # pasted, not written
+    ("Build a quiz", "1. Create index.html\n2. Add ten questions", False, True),  # only a plan
+    ("How do I add a quiz?", "Run it with:\n```\npython quiz.py\n```", False, False),
+    ("The quiz is broken", "The click handler is missing.", True, True),  # a fix pass that only explains
+    ("The quiz is broken", "The click handler is missing.", False, False),
+])
+async def test_code_shown_instead_of_written_gets_one_write_nudge(description, reply, fixing, nudged):
+    offered = []
+
+    async def complete(messages, tools):
+        offered.append({t["function"]["name"] for t in tools})
+        return {"success": True, "message": _fake_msg(content=reply)}
+
+    result = await run_engineering_loop(
+        description=description, repo_context="", workspace_path="/ws", complete=complete,
+        exec_tool=AsyncMock(), request_approval=AsyncMock(), emit=_noop_emit, device_connected=True, fixing=fixing)
+    assert len(offered) == (2 if nudged else 1)
+    assert not nudged or offered[1] <= WRITE_TOOLS
+    assert result["text"] == reply
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exists, approved", [(False, True), (False, False), (True, True)])
+async def test_a_file_pasted_twice_is_proposed_only_when_it_is_new(exists, approved):
+    page = "<p>x</p>\n" * 12
+    replies = [f"Let's create `index.html`:\n```html\n{page}```"] * 2 + ["Done."] * 2
+    asked, written = [], []
+
+    async def complete(messages, tools):
+        return {"success": True, "message": _fake_msg(replies.pop(0))}
+
+    async def exec_tool(name, args):
+        if not args.get("dry_run"):
+            written.append(args)
+        return {"success": True, "created": not exists, "diff": "+x"}
+
+    async def decide(proposal):
+        asked.append(proposal["path"])
+        return approved
+
+    result = await run_engineering_loop(
+        description="Build a page", repo_context="", workspace_path="/ws", complete=complete, exec_tool=exec_tool,
+        request_approval=decide, emit=_noop_emit, device_connected=True)
+    assert asked == ([] if exists else ["index.html"])
+    assert result["modified_files"] == (["index.html"] if approved and not exists else [])
+    assert [w["content"] for w in written] == ([page] if approved and not exists else [])
+
+
+@pytest.mark.asyncio
+async def test_a_rejected_change_is_not_asked_for_again():
+    replies = [_fake_msg(tool_calls=[_tool_call("e1", "apply_edit", path="a.py", content="1")]), _fake_msg("Left as it was.")]
+    asked = []
+
+    async def complete(messages, tools):
+        return {"success": True, "message": replies.pop(0)}
+
+    async def reject(proposal):
+        asked.append(proposal)
+        return False
+
+    result = await run_engineering_loop(
+        description="Create a.py", repo_context="", workspace_path="/ws", complete=complete,
+        exec_tool=AsyncMock(return_value={"success": True, "diff": "+1"}), request_approval=reject,
+        emit=_noop_emit, device_connected=True)
+    assert len(asked) == 1 and result["text"] == "Left as it was." and replies == []
+
+
+@pytest.mark.asyncio
 async def test_deferred_narration_on_edit_task_gets_one_write_nudge():
     """If the model narrates 'I will now generate server.py' without calling apply_edit,
     the loop nudges it once with write-only tools so it creates the file."""

@@ -1,5 +1,6 @@
 """FORGE AI - FastAPI Application"""
 import asyncio
+import contextlib
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
@@ -276,6 +277,9 @@ async def _run_user_websocket(websocket: WebSocket, expected_user_id: Optional[s
     except Exception as e:
         logger.error(f"WebSocket error for user {authenticated_user_id}: {e}")
         connection_manager.disconnect_user(authenticated_user_id, websocket=websocket)
+        # Returning alone leaves the socket open, so the browser would wait forever instead of reconnecting.
+        with contextlib.suppress(Exception):
+            await websocket.close(code=1011)
 
 
 @app.websocket("/ws/user")
@@ -395,3 +399,6 @@ async def websocket_agent(websocket: WebSocket):
         logger.error(f"WebSocket error for agent: {e}")
         if authenticated and device_id:
             await connection_manager.mark_device_disconnected(device_id, websocket=websocket)
+        # Returning alone leaves the socket open, so the agent would wait forever instead of reconnecting.
+        with contextlib.suppress(Exception):
+            await websocket.close(code=1011)

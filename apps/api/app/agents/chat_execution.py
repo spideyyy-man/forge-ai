@@ -91,6 +91,7 @@ async def run_chat_completion(
                 db_type = str(getattr(account.provider_type, "value", account.provider_type)).upper()
                 reg_name = db_to_registry.get(db_type, db_type)
                 if db_type == "OLLAMA":
+                    configured_keys.setdefault(reg_name, [])  # set up, though it has no key
                     key = ""
                 else:
                     if not account.encrypted_api_key:

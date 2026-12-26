@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import uuid
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
@@ -246,12 +247,34 @@ _DEFERRED_NARRATION_RE = re.compile(
 )
 
 
+_ORDER_RE = re.compile(
+    r"\s*(?:please\s+|can you\s+|could you\s+)?(?:build|create|make|write|add|implement|fix|change|update|remove|replace|refactor)\b",
+    re.IGNORECASE,
+)
+
+
 def _looks_like_edit_request(description: str) -> bool:
     return bool(_EDIT_INTENT_RE.search(description or ""))
 
 
 def _looks_like_deferred_edit_narration(text: str) -> bool:
     return bool(_DEFERRED_NARRATION_RE.search(text or ""))
+
+
+def _pastes_code(text: str) -> bool:
+    """A long code block in the reply: weaker models show the file instead of writing it."""
+    return any(block.count("\n") > 10 for block in re.findall(r"```.*?(?:```|\Z)", text or "", re.DOTALL))
+
+
+
+def _pasted_file(text: str) -> Optional[Dict[str, str]]:
+    """The file a reply shows in full: exactly one long code block, and one file name before it."""
+    blocks = [m for m in re.finditer(r"```[^\n]*\n(.*?)\n```", text or "", re.DOTALL) if m.group(1).count("\n") > 10]
+    if len(blocks) != 1:
+        return None
+    names = set(re.findall(r"`([\w./-]+\.\w{1,5})`", text[:blocks[0].start()]))
+    return {"path": names.pop(), "content": blocks[0].group(1) + "\n"} if len(names) == 1 else None
+
 
 # Type aliases for the injected collaborators.
 CompleteFn = Callable[[List[Dict[str, Any]], Optional[List[Dict[str, Any]]]], Awaitable[Dict[str, Any]]]
@@ -292,6 +315,22 @@ def message_to_dict(msg: Any) -> Dict[str, Any]:
     return d
 
 
+def _printed_tool_call(text: str, tools: Optional[List[Dict[str, Any]]]) -> Optional[List[Dict[str, Any]]]:
+    """Small local models often print a tool call, bare or in a code block, instead of making it. Take only
+    the first, so the model sees its result before the next; it gets the same approvals as any other call."""
+    text = (text or "").strip()
+    offered = {tool["function"]["name"] for tool in tools or []}
+    for body in [text, *re.findall(r"(?:```\w*|<tool_call>)\s*(\{.*?\})\s*(?:```|</tool_call>)", text, re.DOTALL)]:
+        try:
+            call = json.loads(body)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(call, dict) and call.get("name") in offered and isinstance(call.get("arguments"), dict):
+            return [{"id": f"printed_{uuid.uuid4().hex[:12]}", "type": "function",
+                     "function": {"name": call["name"], "arguments": json.dumps(call["arguments"])}}]
+    return None
+
+
 def _parse_args(raw: Any) -> Dict[str, Any]:
     if isinstance(raw, dict):
         return raw
@@ -319,6 +358,7 @@ async def run_engineering_loop(
     skill_instructions: str = "",
     project_memory: str = "",
     read_only_mode: bool = False,
+    fixing: bool = False,
     before_first_write: Optional[Callable[[], Awaitable[Optional[str]]]] = None,
 ) -> Dict[str, Any]:
     """Run the bounded tool-calling loop. Returns a result summary dict.
@@ -395,7 +435,8 @@ async def run_engineering_loop(
     seen_read_calls: set[tuple[str, str]] = set()
     duplicate_read_count = 0
     nudged_to_edit = False
-    is_edit_task = (not read_only_mode) and _looks_like_edit_request(description)
+    tried_to_write = False
+    is_edit_task = (not read_only_mode) and (fixing or _looks_like_edit_request(description))
 
     async def _ensure_pre_write_checkpoint() -> Optional[str]:
         if checkpoint_state["attempted"] or before_first_write is None:
@@ -468,32 +509,53 @@ async def run_engineering_loop(
                 "undo": undo,
                 "checkpoint_id": checkpoint_state["id"],
                 "steps": step,
+                "failed": True,
                 "model_used": last_model_used,
                 "provider": last_provider,
                 "fallback_attempts": total_fallback_attempts,
             }
 
         msg_dict = message_to_dict(res["message"])
+        if not msg_dict.get("tool_calls"):
+            printed = _printed_tool_call(msg_dict["content"], step_tools)
+            if printed:
+                msg_dict = {"role": "assistant", "content": "", "tool_calls": printed}
         messages.append(msg_dict)
         tool_calls = msg_dict.get("tool_calls")
 
         if not tool_calls:
             content_text = msg_dict.get("content") or ""
+            pasted = _pasted_file(content_text) if (
+                nudged_to_edit and is_edit_task and device_connected and not modified_files and not tried_to_write
+            ) else None
+            # Told once and still pasting: propose the file for it. New files only, since a pasted part
+            # of an existing file would wipe the rest.
+            if pasted and (await exec_tool("apply_edit", {**pasted, "dry_run": True})).get("created"):
+                tool_calls = [{"id": f"pasted_{uuid.uuid4().hex[:12]}", "type": "function",
+                               "function": {"name": "apply_edit", "arguments": json.dumps(pasted)}}]
+                messages[-1] = {"role": "assistant", "content": "", "tool_calls": tool_calls}
+
+        if not tool_calls:
             if (
                 device_connected
                 and is_edit_task
                 and not modified_files
+                and not tried_to_write  # the user may have said no; do not ask again
                 and not nudged_to_edit
                 and step + 1 < max_steps
-                and _looks_like_deferred_edit_narration(content_text)
+                and (fixing or _ORDER_RE.match(description) or _looks_like_deferred_edit_narration(content_text) or _pastes_code(content_text))
             ):
                 nudged_to_edit = True
                 restrict_next_to_writes = True
                 messages.append({
                     "role": "user",
                     "content": (
+                        "Nothing has been saved: code in a reply never reaches the project. Call `apply_edit` now "
+                        "with the file's path and its complete content."
+                        if _pastes_code(content_text) else
                         "You described the change without calling an edit tool. "
                         "Call `apply_edit` or `replace_in_file` now to propose the actual file diff."
+                        " If nothing needs to change, say why instead."
                     ),
                 })
                 continue
@@ -561,6 +623,7 @@ async def run_engineering_loop(
                 return _cancelled(step + 1)
             name = tc["function"]["name"]
             args = _parse_args(tc["function"]["arguments"])
+            tried_to_write = tried_to_write or name in WRITE_TOOLS
             call_id = tc.get("id")
             duplicate_read = False
             if name in READ_TOOLS:
