@@ -266,6 +266,16 @@ def _pastes_code(text: str) -> bool:
     return any(block.count("\n") > 10 for block in re.findall(r"```.*?(?:```|\Z)", text or "", re.DOTALL))
 
 
+
+def _pasted_file(text: str) -> Optional[Dict[str, str]]:
+    """The file a reply shows in full: exactly one long code block, and one file name before it."""
+    blocks = [m for m in re.finditer(r"```[^\n]*\n(.*?)\n```", text or "", re.DOTALL) if m.group(1).count("\n") > 10]
+    if len(blocks) != 1:
+        return None
+    names = set(re.findall(r"`([\w./-]+\.\w{1,5})`", text[:blocks[0].start()]))
+    return {"path": names.pop(), "content": blocks[0].group(1) + "\n"} if len(names) == 1 else None
+
+
 # Type aliases for the injected collaborators.
 CompleteFn = Callable[[List[Dict[str, Any]], Optional[List[Dict[str, Any]]]], Awaitable[Dict[str, Any]]]
 ExecToolFn = Callable[[str, Dict[str, Any]], Awaitable[Dict[str, Any]]]
@@ -515,6 +525,17 @@ async def run_engineering_loop(
 
         if not tool_calls:
             content_text = msg_dict.get("content") or ""
+            pasted = _pasted_file(content_text) if (
+                nudged_to_edit and is_edit_task and device_connected and not modified_files and not tried_to_write
+            ) else None
+            # Told once and still pasting: propose the file for it. New files only, since a pasted part
+            # of an existing file would wipe the rest.
+            if pasted and (await exec_tool("apply_edit", {**pasted, "dry_run": True})).get("created"):
+                tool_calls = [{"id": f"pasted_{uuid.uuid4().hex[:12]}", "type": "function",
+                               "function": {"name": "apply_edit", "arguments": json.dumps(pasted)}}]
+                messages[-1] = {"role": "assistant", "content": "", "tool_calls": tool_calls}
+
+        if not tool_calls:
             if (
                 device_connected
                 and is_edit_task

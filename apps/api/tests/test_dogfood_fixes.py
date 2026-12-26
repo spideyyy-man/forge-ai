@@ -130,6 +130,33 @@ async def test_code_shown_instead_of_written_gets_one_write_nudge(description, r
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("exists, approved", [(False, True), (False, False), (True, True)])
+async def test_a_file_pasted_twice_is_proposed_only_when_it_is_new(exists, approved):
+    page = "<p>x</p>\n" * 12
+    replies = [f"Let's create `index.html`:\n```html\n{page}```"] * 2 + ["Done."] * 2
+    asked, written = [], []
+
+    async def complete(messages, tools):
+        return {"success": True, "message": _fake_msg(replies.pop(0))}
+
+    async def exec_tool(name, args):
+        if not args.get("dry_run"):
+            written.append(args)
+        return {"success": True, "created": not exists, "diff": "+x"}
+
+    async def decide(proposal):
+        asked.append(proposal["path"])
+        return approved
+
+    result = await run_engineering_loop(
+        description="Build a page", repo_context="", workspace_path="/ws", complete=complete, exec_tool=exec_tool,
+        request_approval=decide, emit=_noop_emit, device_connected=True)
+    assert asked == ([] if exists else ["index.html"])
+    assert result["modified_files"] == (["index.html"] if approved and not exists else [])
+    assert [w["content"] for w in written] == ([page] if approved and not exists else [])
+
+
+@pytest.mark.asyncio
 async def test_a_rejected_change_is_not_asked_for_again():
     replies = [_fake_msg(tool_calls=[_tool_call("e1", "apply_edit", path="a.py", content="1")]), _fake_msg("Left as it was.")]
     asked = []
