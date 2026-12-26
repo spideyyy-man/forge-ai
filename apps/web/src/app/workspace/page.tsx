@@ -796,7 +796,7 @@ export default function WorkspacePage() {
             Projects
           </Link>
           <Link href="/agent-studio" className="font-semibold text-ember-hot hover:underline">
-            Open Studio →
+            Open Studio
           </Link>
         </div>
       </div>
@@ -1014,7 +1014,7 @@ export default function WorkspacePage() {
               <h2 className="text-sm font-semibold text-slate-200">Connect your machine first</h2>
               <p className="text-xs text-muted-foreground max-w-md">
                 File browsing, diff-reviewed editing, and terminal execution run locally on your machine through the
-                paired FORGE local agent.
+                paired local agent.
               </p>
             </div>
             <Button size="sm" onClick={() => setIsPairingDialogOpen(true)}>

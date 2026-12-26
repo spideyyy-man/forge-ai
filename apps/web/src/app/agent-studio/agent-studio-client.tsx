@@ -1348,16 +1348,7 @@ export default function AgentStudioPage() {
   const renderSessionsList = () => (
     <div className="flex h-full flex-col">
       <div className="p-3 border-b border-border/80 flex items-center justify-between gap-2">
-        <Button
-          type="button"
-          variant="secondary"
-          size="sm"
-          onClick={handleNewTab}
-          className="flex-1 justify-start"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          New task
-        </Button>
+        <h2 className="px-1 text-sm font-bold">Your tasks</h2>
         {mobileSessionsOpen && (
           <button
             type="button"
@@ -1389,7 +1380,7 @@ export default function AgentStudioPage() {
           </div>
         ) : conversations.length === 0 ? (
           <p className="px-2.5 py-6 text-xs text-slate-500 text-center">
-            No previous tasks yet. Start a task to build your history.
+            No tasks yet. What you start appears here.
           </p>
         ) : (
           conversations.map((c) => {
@@ -1558,7 +1549,7 @@ export default function AgentStudioPage() {
                 {tabProject && (
                   <Link
                     href={`/projects/${tabProject.id}`}
-                    className="hidden sm:inline-flex items-center h-8 rounded-lg border border-border px-2 text-xs text-slate-400 hover:text-foreground hover:border-border-strong transition"
+                    className="hidden xl:inline-flex items-center h-8 rounded-lg border border-border px-2 text-xs text-slate-400 hover:text-foreground hover:border-border-strong transition"
                     title="Open project details, repository map, memory, and Full Stack settings"
                   >
                     Details
@@ -1633,7 +1624,7 @@ export default function AgentStudioPage() {
                 aria-label="Toggle files, Git, and terminal panel"
                 className={`inline-flex items-center gap-1.5 h-8 rounded-lg border px-2.5 text-xs font-medium transition cursor-pointer  ${
                   toolsOpen
-                    ? "border-ember/40 bg-ember/15 text-ember-hot"
+                    ? "border-primary bg-primary text-on-primary"
                     : "border-border bg-surface-elevated text-slate-200 hover:border-border-strong"
                 }`}
               >
@@ -1644,10 +1635,14 @@ export default function AgentStudioPage() {
               {activeTab.executionMode === "AGENT" && agentConnected && tabWorkspaceId && (
                 <button
                   type="button"
-                  onClick={openPreview}
-                  className="inline-flex items-center gap-1.5 h-8 rounded-lg border border-border bg-surface-elevated px-2.5 text-xs font-medium text-slate-200 hover:border-border-strong transition cursor-pointer "
+                  onClick={() => (previewOpen ? setPreviewOpen(false) : openPreview())}
+                  aria-pressed={previewOpen}
+                  aria-label="Preview"
+                  className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition ${
+                    previewOpen ? "border-primary bg-primary text-on-primary" : "border-border bg-surface-elevated text-slate-200 hover:border-border-strong"
+                  }`}
                 >
-                  <Eye aria-hidden className="h-3.5 w-3.5" /> Preview
+                  <Eye aria-hidden className="h-3.5 w-3.5" /> <span className="hidden sm:inline">Preview</span>
                 </button>
               )}
             </div>

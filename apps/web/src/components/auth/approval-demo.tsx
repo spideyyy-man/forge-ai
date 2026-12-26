@@ -5,7 +5,7 @@ import { Check, Undo2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 const CHANGES = [
-  ["<h1>Welcom to my bakery</h1>", "<h1>Fresh bread by 7 every morning</h1>"],
+  ["<h1>Welcom to my bakery</h1>", "<h1>Fresh bread from 7 am</h1>"],
   ["<button>Click</button>", "<button>Order for pickup</button>"],
 ] as const;
 
@@ -55,7 +55,7 @@ export function ApprovalDemo() {
               <path d="M6 34V22C6 10 18 5 32 5s26 5 26 17v12z" fill="#d99441" stroke="#3b2410" strokeWidth="2.5" />
               <path d="m20 12 6 12M31 9l6 14M42 11l6 12" stroke="#3b2410" strokeWidth="2.5" strokeLinecap="round" />
             </svg>
-            <p className="font-display text-xl font-bold leading-tight">{approved ? "Fresh bread by 7 every morning" : "Welcom to my bakery"}</p>
+            <p className="font-display text-xl font-bold leading-tight">{approved ? "Fresh bread from 7 am" : "Welcom to my bakery"}</p>
             <button type="button" onClick={() => setTaps((n) => n + 1)} className="cursor-pointer rounded-md bg-[#3b2410] px-4 py-2 text-sm font-semibold text-[#fdf3dc]">
               {!approved ? "Click" : taps ? `Ordered: ${taps}` : "Order for pickup"}
             </button>

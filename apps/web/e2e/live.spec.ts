@@ -56,5 +56,12 @@ test("a task from home to an audited change, through the real stack", async ({ p
   await page.goto("/usage");
   await expect(page.getByText("CUSTOM").first()).toBeVisible({ timeout: 60_000 });
   await shot("usage");
+  for (const [path, heading] of [["skills", /skill/i], ["projects", /projects/i], ["models", /models/i]] as const) {
+    await page.goto(`/${path}`);
+    await expect(page.getByRole("heading", { name: heading }).first()).toBeVisible({ timeout: 90_000 });
+    await page.waitForLoadState("networkidle").catch(() => {});
+    await shot(path);
+  }
+  await expect(page.getByText("This page hit an error")).toHaveCount(0);
   expect(problems).toEqual([]);
 });

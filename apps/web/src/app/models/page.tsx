@@ -267,7 +267,7 @@ export default function ModelsPage() {
               </Badge>
               {enabledCount > 0 && (
                 <Link href={hasProjectSelected ? "/agent-studio" : "/"} className={primaryLink}>
-                  {hasProjectSelected ? "Start building →" : "Next: chat or finish setup →"}
+                  {hasProjectSelected ? "Start building" : "Next: chat or finish setup"}
                 </Link>
               )}
             </>
@@ -318,7 +318,7 @@ export default function ModelsPage() {
       >
         <label htmlFor="quick-key" className="block text-sm font-semibold text-foreground">Paste any API key</label>
         <p className="mt-1 max-w-prose text-xs text-muted-foreground">
-          FORGE recognises the provider, encrypts the key on your server and checks it works. The browser never gets it back.
+          Forge recognises the provider, encrypts the key on your server and checks it works. The browser never gets it back.
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
           <input
@@ -508,7 +508,7 @@ export default function ModelsPage() {
               {configuring.local
                 ? "Ollama runs locally — no API key required. Install it and pull a model to use private inference."
                 : configuring.custom
-                ? "Connect any OpenAI-compatible endpoint (freellmapi, LM Studio, vLLM, a proxy). FORGE routes through it and auto-discovers its models. Base URL + key are encrypted at rest."
+                ? "Connect any OpenAI-compatible endpoint (freellmapi, LM Studio, vLLM, a proxy). Forge routes through it and auto-discovers its models. Base URL + key are encrypted at rest."
                 : "Two steps: get a key from the provider, then paste it here. Keys are encrypted at rest."}
             </CardDescription>
             {configuring.free ? (
@@ -542,7 +542,7 @@ export default function ModelsPage() {
                   />
                   <p className="text-xs text-muted-foreground mt-1">
                     Point this at your freellmapi router, LM Studio, vLLM, or any OpenAI-compatible server. Include the
-                    <span className="font-mono"> /v1</span> path. FORGE auto-discovers the models it serves.
+                    <span className="font-mono"> /v1</span> path. Forge auto-discovers the models it serves.
                   </p>
                 </div>
                 <div>

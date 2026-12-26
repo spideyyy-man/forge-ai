@@ -52,6 +52,12 @@ The unit tests use synthetic provider exceptions and mocked LiteLLM calls. They 
 - A rate-limited key rotates to the next key without retrying. A key rejected with 401 is skipped for the rest of the request.
 - Tool-using tasks skip models marked as not supporting tools.
 
+## Free limits
+
+- `GET /api/usage/limits` returns the free requests left per provider, from `app/providers/limits.py`. OpenRouter is asked for its count; Groq reports a daily count per model in its reply headers. Google does not expose what is left, so only the requests Forge sent today are shown.
+- Readings live in memory, keyed by a hash of the key, and are empty after a restart until the next call.
+- A key with no free requests left is skipped until its reset time. A limit that clears within 60 seconds is waited out, at most twice for one call, and the chat says so.
+
 ## Usage tracking
 
-Every model call made during a run is stored in `model_usage`: provider, model, outcome, token counts, latency and estimated cost. No prompt or answer text is stored. The Usage page (`/usage`, API `GET /api/usage`) shows totals, per-provider status and recent failures. Token counts are estimated when a provider does not report them, cost uses LiteLLM's list prices, and remaining quota is not tracked. Status reflects the most recent call, not a live probe.
+Every model call made during a run is stored in `model_usage`: provider, model, outcome, token counts, latency and estimated cost. No prompt or answer text is stored. The Usage page (`/usage`, API `GET /api/usage`) shows totals, per-provider status and recent failures. Token counts are estimated when a provider does not report them, cost uses LiteLLM's list prices. Status reflects the most recent call, not a live probe.

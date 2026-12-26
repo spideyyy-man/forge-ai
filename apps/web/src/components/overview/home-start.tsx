@@ -123,7 +123,7 @@ export function HomeStart({ projectName }: { projectName: string | null }) {
             ))}
           </ul>
         )}
-        <FreeLeft className="mt-5 text-sm text-on-mat" />
+        <FreeLeft className="mt-5 text-sm text-on-mat lg:hidden" />
       </div>
     </section>
   );

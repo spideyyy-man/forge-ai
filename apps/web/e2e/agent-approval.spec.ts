@@ -275,6 +275,7 @@ test("starts a task from home without sending it, and finds tasks with Ctrl+K", 
   await signInAndOpenConversation(page);
 
   await page.getByRole("link", { name: "Home", exact: true }).first().click();
+  await expect(page.getByLabel(/What should we build in/)).toBeVisible();
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/home.png`, fullPage: true });
   await page.getByLabel(/What should we build in/).fill("add a health check");
   await page.getByRole("button", { name: "Continue in Studio" }).click();
@@ -457,7 +458,7 @@ test("a visitor can try the approval step before signing up, and switch theme", 
     await expect(page.getByLabel(/What should we build in/)).toBeVisible();
     await page.screenshot({ path: `${process.env.SHOTS}/home-dark.png`, fullPage: true });
     await page.getByRole("button", { name: "Use light theme" }).click();
-    for (const path of ["projects", "projects/e2e-project", "models", "skills", "settings"]) {
+    for (const path of ["projects", "projects/e2e-project", "models", "settings"]) {
       await page.goto(`/${path}`);
       await page.waitForTimeout(1200);
       await page.screenshot({ path: `${process.env.SHOTS}/page-${path.replace("/", "-")}.png` });

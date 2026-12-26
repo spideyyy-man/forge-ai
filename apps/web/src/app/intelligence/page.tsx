@@ -76,7 +76,7 @@ export default function IntelligencePage() {
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-ember/25 bg-ember/5 px-4 py-3 text-xs text-slate-200">
         <span>Repository maps and indexing now live inside each project&apos;s details page.</span>
         <Link href="/projects" className="font-semibold text-ember-hot hover:underline">
-          Go to Projects →
+          Go to Projects
         </Link>
       </div>
       <PageHeader

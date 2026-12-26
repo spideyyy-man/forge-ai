@@ -144,11 +144,11 @@ export function LivePreview({
           </Button>
         )}
         <div role="group" aria-label="Screen size" className="inline-flex rounded-md border border-border p-0.5">
-          <button type="button" aria-pressed={!phone} onClick={() => setPhone(false)} className={toggle(!phone)}>
-            <Monitor aria-hidden className="h-3.5 w-3.5" /> Full
+          <button type="button" title="Full width" aria-pressed={!phone} onClick={() => setPhone(false)} className={toggle(!phone)}>
+            <Monitor aria-hidden className="h-3.5 w-3.5" /> <span className="max-2xl:sr-only">Full</span>
           </button>
-          <button type="button" aria-pressed={phone} onClick={() => setPhone(true)} className={toggle(phone)}>
-            <Smartphone aria-hidden className="h-3.5 w-3.5" /> Phone
+          <button type="button" title="Phone width" aria-pressed={phone} onClick={() => setPhone(true)} className={toggle(phone)}>
+            <Smartphone aria-hidden className="h-3.5 w-3.5" /> <span className="max-2xl:sr-only">Phone</span>
           </button>
         </div>
         <Button type="button" size="sm" variant="ghost" disabled={loading} onClick={() => void load(page?.path ?? startAt)} aria-label="Reload" title="Reload">

@@ -170,7 +170,7 @@ export default function ProjectsPage() {
             const idx = indexingBadge(project, readiness.device.ready);
 
             return (
-              <li key={project.id} className={`flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5 ${isActive ? "bg-ember/[0.07]" : ""}`}>
+              <li key={project.id} className={`flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5 ${isActive ? "bg-primary/[0.06]" : ""}`}>
                 <div className="min-w-0 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="min-w-0 text-base font-semibold" style={{ fontFamily: "var(--font-sans)" }}>
@@ -178,7 +178,7 @@ export default function ProjectsPage() {
                         {project.name}
                       </Link>
                     </h2>
-                    {isActive && <Badge variant="ember">Active</Badge>}
+                    {isActive && <Badge variant="success">Active</Badge>}
                     {isFullStack && <Badge variant="outline">Full Stack</Badge>}
                     <Badge variant={idx.variant}>{idx.label}</Badge>
                   </div>

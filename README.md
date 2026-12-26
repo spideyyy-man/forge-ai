@@ -2,18 +2,19 @@
 
 > Your personal autonomous software engineer.
 
-A self-hostable, BYOK (Bring Your Own Key) autonomous AI coding agent platform with hybrid cloud/local model routing (including strict Local-Only mode via Ollama), Multi-Tab Agent Studio, Full Stack project workstream scoping, real local filesystem access, approval-gated diffs and terminal execution, non-destructive Git checkpoints, and persistent project memory.
+A self-hostable, BYOK (Bring Your Own Key) autonomous AI coding agent platform with hybrid cloud/local model routing (including strict Local-Only mode via Ollama), Multi-Tab Studio, Full Stack project workstream scoping, real local filesystem access, approval-gated diffs and terminal execution, non-destructive Git checkpoints, and persistent project memory.
 
 ## Key Capabilities
 
-- **Multi-Tab Agent Studio:** Run multiple coding sessions concurrently in isolated tabs (per-tab project context, Full Stack work mode, agent mode, preferred model, drafts, streaming output, approvals, and cancellation) with user-scoped persistence and `?c=` deep-link restore.
+- **Multi-Tab Studio:** Run multiple coding sessions concurrently in isolated tabs (per-tab project context, Full Stack work mode, agent mode, preferred model, drafts, streaming output, approvals, and cancellation) with user-scoped persistence and `?c=` deep-link restore.
 - **Full Stack Project Context:** Configure `frontend` and `backend` workstream paths, role instructions, build/test command guidance, and shared project memory; switch between `Full Stack`, `Frontend`, and `Backend` modes per tab.
 - **Approval-Gated Local Execution:** Every file edit, shell command, and Git commit is previewed as a reviewable diff or command card before touching disk.
 - **BYOK & Local-Only Routing:** Use your own cloud provider keys or local Ollama models with strict provider allowlist enforcement (never silently falling back to unconfigured cloud providers).
 
 - **Planner, builder, auditor:** A plan is drafted from your code, the builder makes approval-gated changes, and an auditor reviews the diff and can send it back once. The auditor uses a different model when you have one, has no tools, and can be switched off. Its verdict is advice, not a guarantee.
 - **Free to start:** Models opens with providers that offer free keys, chat works as soon as one is added, and a new OpenRouter key uses free models only until you change it.
-- **Live preview:** See a plain HTML/CSS/JS page the agent built, at desktop or phone width, sealed off from Forge and the internet. Pages that need a build or a dev server are not run.
+- **Knows your free limits:** Shows how many free requests are left today (exact for OpenRouter and Groq; Google does not share its number), waits out short per-minute limits, and moves to another model when a day's quota is gone.
+- **Live preview:** A plain HTML/CSS/JS page appears beside the chat and refreshes as changes are approved. Point at a part of it to ask for a change, view it at phone width, or download it as one file. It is sealed off from Forge and the internet. Pages that need a build or a dev server are not run.
 - **You stay in control:** Plan only (writes blocked), then "Build this plan"; Review mode asks before every change and command (reading follows your approval settings); say why when you reject; Stop at any time; undo a run, and undo that undo.
 - **Audit on demand:** One click reviews your uncommitted changes without modifying them.
 
@@ -124,7 +125,7 @@ Providers supported in the backend (`ProviderType`), Model Control Center (`/mod
 | Mistral AI | BYOK API key | Cloud provider |
 | Anthropic | BYOK API key | Cloud provider |
 | OpenAI | BYOK API key | Cloud provider |
-| GitHub Models | BYOK GitHub token | Cloud provider |
+| GitHub Models | BYOK GitHub token | Retired by GitHub on 30 July 2026; no longer offered on the Models page |
 | SambaNova | BYOK API key | Cloud provider |
 | Custom / OpenAI-compatible | Base URL + optional key | Self-hosted or proxy endpoints |
 
