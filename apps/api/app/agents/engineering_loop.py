@@ -521,9 +521,12 @@ async def run_engineering_loop(
                 messages.append({
                     "role": "user",
                     "content": (
+                        "Nothing has been saved: code in a reply never reaches the project. Call `apply_edit` now "
+                        "with the file's path and its complete content."
+                        if _pastes_code(content_text) else
                         "You described the change without calling an edit tool. "
-                        "Call `apply_edit` or `replace_in_file` now to propose the actual file diff. "
-                        "If no file needs to change, say why instead."
+                        "Call `apply_edit` or `replace_in_file` now to propose the actual file diff."
+                        + (" If the report is wrong and nothing needs to change, say why instead." if fixing else "")
                     ),
                 })
                 continue
