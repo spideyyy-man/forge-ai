@@ -24,6 +24,10 @@ class _LiteLLMFacade:
 
     async def acompletion(self, **kwargs):
         module = await asyncio.to_thread(self.load)
+        if kwargs["model"].startswith("ollama/"):
+            # LiteLLM's "ollama/" route has no real tool calls, and Ollama's own default context
+            # silently drops the start of an agent's conversation.
+            kwargs = {"num_ctx": 16_384, **kwargs, "model": kwargs["model"].replace("ollama/", "ollama_chat/", 1)}
         return await module.acompletion(**kwargs)
 
 
@@ -153,6 +157,7 @@ def assemble_candidates(configured_providers, avail, discovered_ok, all_discover
     Returns a list of {litellm_id, provider, model_id} dicts, best first.
     """
     known = []
+    base_urls = {d["litellm_id"]: d.get("api_base") for d in all_discovered}
     for cap in MODEL_REGISTRY.values():
         if cap.provider not in configured_providers or not _billing_allowed(cap.provider, cap.model_id):
             continue
@@ -160,7 +165,7 @@ def assemble_candidates(configured_providers, avail, discovered_ok, all_discover
             continue  # provider confirmed it doesn't offer this model
         known.append({
             "litellm_id": cap.litellm_id, "provider": cap.provider, "model_id": cap.model_id,
-            "api_base": cap.api_base, "context_window": cap.context_window,
+            "api_base": cap.api_base or base_urls.get(cap.litellm_id), "context_window": cap.context_window,
             "supports_tools": cap.supports_tools, "supports_streaming": cap.supports_streaming,
             "supports_vision": cap.supports_vision,
             "score": cap.coding_score + cap.reasoning_score,
@@ -357,14 +362,15 @@ class ModelRouter:
             else (active_providers if (active_providers and not local_only) else None)
         )
 
+        if candidates is None and not effective_allowlist and not local_only:
+            # Never guess: the built-in list would send the user's code to providers they did not add.
+            return [], "No model provider is set up. Add one in Models."
+
         resolved = list(candidates) if candidates is not None else self.get_candidate_models(
             policy=RouterPolicy.LOCAL_ONLY if local_only else policy,
             requires_tools=requires_tools,
             configured_providers=effective_allowlist,
         )
-        if not resolved and not effective_allowlist and not local_only:
-            resolved = list(MODEL_REGISTRY.values())
-
         billable = resolved
         resolved = [c for c in resolved if _billing_allowed(getattr(c, "provider", ""), getattr(c, "model_id", ""))]
         if billable and not resolved:
@@ -446,6 +452,9 @@ class ModelRouter:
                 idx = getattr(tc, "index", None)
                 if idx is None:
                     idx = len(tool_calls_by_idx)
+                held = tool_calls_by_idx.get(idx)
+                if held and held["id"] and getattr(tc, "id", None) not in (None, "", held["id"]):
+                    idx = max(tool_calls_by_idx) + 1  # Ollama sends several calls that are all numbered 0
                 entry = tool_calls_by_idx.setdefault(
                     idx,
                     {"id": "", "type": "function", "name": "", "arguments": ""},

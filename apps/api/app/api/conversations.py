@@ -272,6 +272,7 @@ async def run_agent_workflow(
                 db_type = str(getattr(p.provider_type, "value", p.provider_type)).upper()
                 reg_name = DB_TO_REGISTRY.get(db_type, db_type)
                 if db_type == "OLLAMA":
+                    configured_keys.setdefault(reg_name, [])  # set up, though it has no key
                     # Local Ollama uses a keyless endpoint; it still needs discovery so
                     # Local-Only tasks can pick a model that is actually installed.
                     key = ""

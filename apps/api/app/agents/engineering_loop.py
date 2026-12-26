@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import uuid
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
@@ -292,6 +293,21 @@ def message_to_dict(msg: Any) -> Dict[str, Any]:
     return d
 
 
+def _printed_tool_call(text: str, tools: Optional[List[Dict[str, Any]]]) -> Optional[List[Dict[str, Any]]]:
+    """Small local models often print a tool call instead of making it. Only a message that is nothing
+    but one call to an offered tool counts; it then goes through the same approvals as any other."""
+    body = re.sub(r"^(?:```\w*|<tool_call>)\s*|\s*(?:```|</tool_call>)$", "", (text or "").strip())
+    try:
+        call = json.loads(body)
+    except json.JSONDecodeError:
+        return None
+    offered = {tool["function"]["name"] for tool in tools or []}
+    if not isinstance(call, dict) or call.get("name") not in offered or not isinstance(call.get("arguments"), dict):
+        return None
+    return [{"id": f"printed_{uuid.uuid4().hex[:12]}", "type": "function",
+             "function": {"name": call["name"], "arguments": json.dumps(call["arguments"])}}]
+
+
 def _parse_args(raw: Any) -> Dict[str, Any]:
     if isinstance(raw, dict):
         return raw
@@ -468,12 +484,17 @@ async def run_engineering_loop(
                 "undo": undo,
                 "checkpoint_id": checkpoint_state["id"],
                 "steps": step,
+                "failed": True,
                 "model_used": last_model_used,
                 "provider": last_provider,
                 "fallback_attempts": total_fallback_attempts,
             }
 
         msg_dict = message_to_dict(res["message"])
+        if not msg_dict.get("tool_calls"):
+            printed = _printed_tool_call(msg_dict["content"], step_tools)
+            if printed:
+                msg_dict = {"role": "assistant", "content": "", "tool_calls": printed}
         messages.append(msg_dict)
         tool_calls = msg_dict.get("tool_calls")
 

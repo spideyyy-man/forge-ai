@@ -457,7 +457,8 @@ async def coding_node(state: AgentExecutionState) -> Dict[str, Any]:
 
     cancelled = bool(result.get("cancelled"))
     return {
-        "status": "CANCELLED" if cancelled else "VERIFYING",
+        "status": "CANCELLED" if cancelled else "FAILED" if result.get("failed") else "VERIFYING",
+        "error": result["text"] if result.get("failed") else None,
         "current_step_index": 2,
         "messages": [{"role": "assistant", "content": result["text"]}],
         "modified_files": result.get("modified_files", []),
@@ -508,6 +509,16 @@ async def verification_node(state: AgentExecutionState) -> Dict[str, Any]:
             "error": "Task cancelled before verification completed.",
             "current_step_index": 3,
             "messages": [{"role": "system", "content": "Verification skipped (task cancelled)."}],
+        }
+
+    if state.get("status") == "FAILED":  # no model answered, so there is no finished change to check
+        return {
+            "status": "FAILED",
+            "verification_passed": False,
+            "verification_status": "not_run",
+            "error": state.get("error"),
+            "current_step_index": 3,
+            "messages": [{"role": "system", "content": "Verification skipped (no model could finish the task)."}],
         }
 
     if str(state.get("agent_mode") or "").lower() == "plan_only":
@@ -683,7 +694,7 @@ def should_repair(state: AgentExecutionState) -> str:
     """Repair test failures only; interrupted verification remains unverified."""
     if state.get("status") == "CANCELLED":
         return "completed"
-    if state.get("verification_status") == "unverified":
+    if state.get("verification_status") in ("unverified", "not_run"):
         return "completed"
     if state.get("verification_passed"):
         return "completed"
