@@ -51,3 +51,4 @@ class AgentExecutionState(TypedDict):
     audit: Optional[Dict[str, Any]]  # latest auditor verdict
     audit_rounds: int
     audit_requests_fix: bool
+    pass_changed_files: Optional[bool]  # did the latest coding pass edit a file or run a command

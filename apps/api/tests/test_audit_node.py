@@ -84,3 +84,12 @@ async def test_stop_during_the_audit_cancels_instead_of_fixing(calls, monkeypatc
     result = await workflow.audit_node(_state())
     assert result["status"] == "CANCELLED"
     assert not result["audit_requests_fix"]
+
+
+@pytest.mark.asyncio
+async def test_findings_stand_when_the_fix_changed_nothing(calls):
+    found = {"verdict": "changes_needed", "summary": "s", "findings": [{"file": "a.py", "issue": "bug"}]}
+    result = await workflow.audit_node(_state(audit=found, audit_rounds=1, pass_changed_files=False))
+    assert calls == [] and "audit" not in result and not result["audit_requests_fix"]
+    await workflow.audit_node(_state(audit=found, audit_rounds=1, pass_changed_files=True))
+    assert len(calls) == 1

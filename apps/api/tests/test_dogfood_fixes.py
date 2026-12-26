@@ -107,6 +107,28 @@ async def test_duplicate_read_on_edit_task_recovers_with_write_only_tools():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("description, reply, fixing, nudged", [
+    ("Build a quiz", "Here it is:\n```html\n" + "<p>x</p>\n" * 12 + "```", False, True),  # pasted, not written
+    ("Build a quiz", "Run it with:\n```\npython quiz.py\n```", False, False),
+    ("The quiz is broken", "The click handler is missing.", True, True),  # a fix pass that only explains
+    ("The quiz is broken", "The click handler is missing.", False, False),
+])
+async def test_code_shown_instead_of_written_gets_one_write_nudge(description, reply, fixing, nudged):
+    offered = []
+
+    async def complete(messages, tools):
+        offered.append({t["function"]["name"] for t in tools})
+        return {"success": True, "message": _fake_msg(content=reply)}
+
+    result = await run_engineering_loop(
+        description=description, repo_context="", workspace_path="/ws", complete=complete,
+        exec_tool=AsyncMock(), request_approval=AsyncMock(), emit=_noop_emit, device_connected=True, fixing=fixing)
+    assert len(offered) == (2 if nudged else 1)
+    assert not nudged or offered[1] <= WRITE_TOOLS
+    assert result["text"] == reply
+
+
+@pytest.mark.asyncio
 async def test_deferred_narration_on_edit_task_gets_one_write_nudge():
     """If the model narrates 'I will now generate server.py' without calling apply_edit,
     the loop nudges it once with write-only tools so it creates the file."""

@@ -254,6 +254,12 @@ def _looks_like_edit_request(description: str) -> bool:
 def _looks_like_deferred_edit_narration(text: str) -> bool:
     return bool(_DEFERRED_NARRATION_RE.search(text or ""))
 
+
+def _pastes_code(text: str) -> bool:
+    """A long code block in the reply: weaker models show the file instead of writing it."""
+    return any(block.count("\n") > 10 for block in re.findall(r"```.*?(?:```|\Z)", text or "", re.DOTALL))
+
+
 # Type aliases for the injected collaborators.
 CompleteFn = Callable[[List[Dict[str, Any]], Optional[List[Dict[str, Any]]]], Awaitable[Dict[str, Any]]]
 ExecToolFn = Callable[[str, Dict[str, Any]], Awaitable[Dict[str, Any]]]
@@ -336,6 +342,7 @@ async def run_engineering_loop(
     skill_instructions: str = "",
     project_memory: str = "",
     read_only_mode: bool = False,
+    fixing: bool = False,
     before_first_write: Optional[Callable[[], Awaitable[Optional[str]]]] = None,
 ) -> Dict[str, Any]:
     """Run the bounded tool-calling loop. Returns a result summary dict.
@@ -412,7 +419,7 @@ async def run_engineering_loop(
     seen_read_calls: set[tuple[str, str]] = set()
     duplicate_read_count = 0
     nudged_to_edit = False
-    is_edit_task = (not read_only_mode) and _looks_like_edit_request(description)
+    is_edit_task = (not read_only_mode) and (fixing or _looks_like_edit_request(description))
 
     async def _ensure_pre_write_checkpoint() -> Optional[str]:
         if checkpoint_state["attempted"] or before_first_write is None:
@@ -507,7 +514,7 @@ async def run_engineering_loop(
                 and not modified_files
                 and not nudged_to_edit
                 and step + 1 < max_steps
-                and _looks_like_deferred_edit_narration(content_text)
+                and (fixing or _looks_like_deferred_edit_narration(content_text) or _pastes_code(content_text))
             ):
                 nudged_to_edit = True
                 restrict_next_to_writes = True
@@ -515,7 +522,8 @@ async def run_engineering_loop(
                     "role": "user",
                     "content": (
                         "You described the change without calling an edit tool. "
-                        "Call `apply_edit` or `replace_in_file` now to propose the actual file diff."
+                        "Call `apply_edit` or `replace_in_file` now to propose the actual file diff. "
+                        "If no file needs to change, say why instead."
                     ),
                 })
                 continue

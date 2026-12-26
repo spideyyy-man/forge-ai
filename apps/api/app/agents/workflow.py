@@ -452,6 +452,7 @@ async def coding_node(state: AgentExecutionState) -> Dict[str, Any]:
         skill_instructions=state.get("skill_instructions") or "",
         project_memory=state.get("project_memory") or "",
         read_only_mode=read_only_mode,
+        fixing=bool(repair_context) and not read_only_mode,
         before_first_write=create_pre_write_checkpoint if device_id and not read_only_mode else None,
     )
 
@@ -462,6 +463,7 @@ async def coding_node(state: AgentExecutionState) -> Dict[str, Any]:
         "current_step_index": 2,
         "messages": [{"role": "assistant", "content": result["text"]}],
         "modified_files": result.get("modified_files", []),
+        "pass_changed_files": bool(result.get("modified_files") or result.get("executed_commands")),
         "executed_commands": result.get("executed_commands", []),
         "undo_buffer": result.get("undo", []),
         "blocked_writes": blocked_writes,
@@ -718,6 +720,13 @@ async def audit_node(state: AgentExecutionState) -> Dict[str, Any]:
     user_id, conv_id = str(state.get("user_id")), str(state.get("task_id"))
     if connection_manager.get_cancel_event(conv_id, user_id=user_id).is_set():
         return {"status": "CANCELLED", "audit_requests_fix": False}
+
+    earlier = state.get("audit") or {}
+    if earlier.get("verdict") == "changes_needed" and state.get("pass_changed_files") is False:
+        # The builder changed nothing, so the findings stand; asking again could only talk them away.
+        await auditor.publish(state, {**{key: earlier.get(key) for key in ("verdict", "summary", "findings", "model")},
+                                      "will_fix": False})
+        return {"repair_context": None, "audit_requests_fix": False}
 
     await auditor.publish(state, {"verdict": "reviewing", "summary": "", "findings": []})
     workspace = state.get("workspace_path", ".")
