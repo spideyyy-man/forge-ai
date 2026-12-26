@@ -20,16 +20,18 @@ const ONWARD = /next|submit|start|finish|continue|check|result/i;
 const again = page.getByRole("button", { name: AGAIN }).filter({ visible: true });
 const text = () => page.locator("body").innerText();
 const screens = new Set();
-let finished = false;
+let finished = false, last = "";
 for (let step = 0; step < 80; step++) {
   const now = await text();
   if (!screens.has(now)) await page.screenshot({ path: `${shots}/${String(screens.size).padStart(2, "0")}.png` });
   screens.add(now);
-  // The button may be on screen from the start; only a page with nothing left to answer is the end.
+  // The button may be on screen from the start, and the last question may stay on screen at the end:
+  // it is over once ten questions have gone by and answering changes nothing any more.
   const answers = page.locator("input[type=radio]:not(:disabled), button:not(:disabled), [onclick], li, .option, .answer")
     .filter({ visible: true }).filter({ hasNotText: AGAIN }).filter({ hasNotText: ONWARD });
   const onward = page.getByRole("button", { name: ONWARD, disabled: false }).filter({ visible: true });
-  if ((await again.count()) && !(await answers.count()) && !(await onward.count())) { finished = true; break; }
+  if ((await again.count()) && !(await onward.count()) && (!(await answers.count()) || (screens.size > 10 && now === last))) { finished = true; break; }
+  last = now;
   if (await answers.count()) await answers.nth(step % (await answers.count())).click().catch(() => {});
   await page.waitForTimeout(300);
   if (await onward.count()) await onward.first().click().catch(() => {});
