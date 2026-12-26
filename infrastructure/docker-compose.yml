@@ -74,6 +74,16 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # Optional public address through Cloudflare, no account needed: scripts/share.ps1.
+  share:
+    image: cloudflare/cloudflared:2026.10.3
+    profiles: ["share"]
+    command: ["tunnel", "--no-autoupdate", "--url", "http://web:3000"]
+    depends_on:
+      web:
+        condition: service_healthy
+    restart: unless-stopped
+
 volumes:
   postgres_data:
   api_state:

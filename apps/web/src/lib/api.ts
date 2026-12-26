@@ -45,9 +45,8 @@ import {
   UsageSummary,
 } from "@/types";
 
+import { API_BASE_URL } from "./backend";
 import { asUtc } from "./utc";
-
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
 
 class ApiClient {
   private getAuthHeader(): Record<string, string> {

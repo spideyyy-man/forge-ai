@@ -7,6 +7,18 @@ One Docker host runs PostgreSQL, a one-shot migration job, the API and the web a
 The local agent (`services/local-agent`) is not part of this: each user runs it on the
 machine that holds their code.
 
+## Share it from this PC
+
+`scripts\share.ps1` gives the running Docker app a public `https://….trycloudflare.com` address. It
+needs no account and no open ports. `scripts\share.ps1 -Stop` takes it down.
+
+- It works only while this PC and Docker are running, and **the address changes whenever the tunnel
+  restarts**. Cloudflare offers these tunnels for testing, without an uptime promise.
+- Anyone with the address can reach the sign-in page. Sign-up stays closed after the first account
+  unless you set `ALLOW_REGISTRATION=true`. Use a strong password: a signed-in person can work in the
+  folders you approved on this PC.
+- Failed logins from all visitors count together, because the API sees the web container.
+
 ## Free hosting on Render
 
 `render.yaml` describes the whole site. CI starts the images the same way, but it has not been

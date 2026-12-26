@@ -1,4 +1,5 @@
 import { WSMessage } from "@/types";
+import { WS_BASE_URL } from "./backend";
 
 type MessageHandler = (message: WSMessage) => void;
 type ConnectionHandler = () => void;
@@ -31,8 +32,7 @@ class WebSocketClient {
       return;
     }
 
-    const host = process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000/ws/user";
-    this.url = `${host}/${userId}`;
+    this.url = `${WS_BASE_URL}/${userId}`;
     this.isExplicitlyClosed = false;
     this.isAuthenticated = false;
 

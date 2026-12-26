@@ -25,6 +25,17 @@ const nextConfig: NextConfig = {
   // Only the Docker build needs it; `npm start` keeps working elsewhere.
   output: process.env.NEXT_OUTPUT === "standalone" ? "standalone" : undefined,
   poweredByHeader: false,
+  // For pages opened through a tunnel or proxy (src/lib/backend.ts). "api" is the compose service.
+  // The API's collection routes end in "/", so the slash has to survive.
+  skipTrailingSlashRedirect: true,
+  experimental: { proxyTimeout: 300_000 },
+  async rewrites() {
+    return [
+      { source: "/api/:path*/", destination: "http://api:8000/api/:path*/" },
+      { source: "/api/:path*", destination: "http://api:8000/api/:path*" },
+      { source: "/ws/:path*", destination: "http://api:8000/ws/:path*" },
+    ];
+  },
   async headers() {
     return [
       {
