@@ -1,5 +1,5 @@
 [server]
-url = "ws://localhost:8000/ws/agent"
+url = "ws://localhost:8217/ws/agent"
 
 [agent]
 device_id = "f8e4d20e-87b8-402a-8371-e87dba404f48"
@@ -15,4 +15,4 @@ protected_patterns = [".env", ".env.*", "*.pem", "*.key", "id_rsa", "id_ed25519"
 audit_log_path = "forge-audit.jsonl"
 
 [workspaces]
-approved = ["C:\\", "D:\\", "G:\\", "C:\\Users\\GOD\\AppData\\Local\\Temp\\forge-ai-qa-todo-codex-20261128-a7b3"]
+approved = ["D:\\forge-test"]
