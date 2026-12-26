@@ -26,8 +26,9 @@ class _LiteLLMFacade:
         module = await asyncio.to_thread(self.load)
         if kwargs["model"].startswith("ollama/"):
             # LiteLLM's "ollama/" route has no real tool calls, and Ollama's own default context
-            # silently drops the start of an agent's conversation.
-            kwargs = {"num_ctx": 16_384, **kwargs, "model": kwargs["model"].replace("ollama/", "ollama_chat/", 1)}
+            # silently drops the start of an agent's conversation. It also stays silent while it writes a
+            # whole file, which takes a PC without a graphics card longer than LiteLLM's 10 minutes.
+            kwargs = {"num_ctx": 16_384, "timeout": 1800, **kwargs, "model": kwargs["model"].replace("ollama/", "ollama_chat/", 1)}
         return await module.acompletion(**kwargs)
 
 
