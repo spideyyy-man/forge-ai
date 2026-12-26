@@ -75,9 +75,10 @@ async def test_two_calls_with_the_same_number_stay_apart():
     assert [c.function.name for c in result.choices[0].message.tool_calls] == ["read_file", "apply_edit"]
 
 
-def test_a_printed_tool_call_is_used_only_when_it_is_the_whole_message():
+def test_a_printed_tool_call_is_made_one_at_a_time():
     call = '{"name": "read_file", "arguments": {"path": "a.py"}}'
-    for text in (call, f"```json\n{call}\n```", f"<tool_call>\n{call}\n</tool_call>"):
+    for text in (call, f"```json\n{call}\n```", f"<tool_call>\n{call}\n</tool_call>",
+                 f"Step 1, look:\n```json\n{call}\n```\nStep 2:\n```json\n{call.replace('a.py', 'b.py')}\n```"):
         [made] = _printed_tool_call(text, TOOLS)
         assert made["function"]["name"] == "read_file"
         assert json.loads(made["function"]["arguments"]) == {"path": "a.py"}

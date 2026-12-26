@@ -294,18 +294,19 @@ def message_to_dict(msg: Any) -> Dict[str, Any]:
 
 
 def _printed_tool_call(text: str, tools: Optional[List[Dict[str, Any]]]) -> Optional[List[Dict[str, Any]]]:
-    """Small local models often print a tool call instead of making it. Only a message that is nothing
-    but one call to an offered tool counts; it then goes through the same approvals as any other."""
-    body = re.sub(r"^(?:```\w*|<tool_call>)\s*|\s*(?:```|</tool_call>)$", "", (text or "").strip())
-    try:
-        call = json.loads(body)
-    except json.JSONDecodeError:
-        return None
+    """Small local models often print a tool call, bare or in a code block, instead of making it. Take only
+    the first, so the model sees its result before the next; it gets the same approvals as any other call."""
+    text = (text or "").strip()
     offered = {tool["function"]["name"] for tool in tools or []}
-    if not isinstance(call, dict) or call.get("name") not in offered or not isinstance(call.get("arguments"), dict):
-        return None
-    return [{"id": f"printed_{uuid.uuid4().hex[:12]}", "type": "function",
-             "function": {"name": call["name"], "arguments": json.dumps(call["arguments"])}}]
+    for body in [text, *re.findall(r"(?:```\w*|<tool_call>)\s*(\{.*?\})\s*(?:```|</tool_call>)", text, re.DOTALL)]:
+        try:
+            call = json.loads(body)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(call, dict) and call.get("name") in offered and isinstance(call.get("arguments"), dict):
+            return [{"id": f"printed_{uuid.uuid4().hex[:12]}", "type": "function",
+                     "function": {"name": call["name"], "arguments": json.dumps(call["arguments"])}}]
+    return None
 
 
 def _parse_args(raw: Any) -> Dict[str, Any]:
