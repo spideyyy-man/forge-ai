@@ -3,8 +3,6 @@ name: Real model builds a quiz
 # Slow (a real open model on a CPU) and not deterministic, so it is run by hand and gates nothing.
 on:
   workflow_dispatch:
-  push:
-    branches: [bound-local-answers]
 
 permissions:
   contents: read
