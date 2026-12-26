@@ -9,9 +9,14 @@ COPY . .
 ARG NEXT_PUBLIC_API_URL
 ARG NEXT_PUBLIC_WS_URL
 ARG NEXT_PUBLIC_AGENT_SCRIPT
+# https://HOST of the API, for hosts that only know the address (render.yaml). Replaces the two URLs above.
+ARG API_ORIGIN
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL NEXT_PUBLIC_WS_URL=$NEXT_PUBLIC_WS_URL NEXT_PUBLIC_AGENT_SCRIPT=$NEXT_PUBLIC_AGENT_SCRIPT NEXT_OUTPUT=standalone
 # public/ may not exist in the repo; the runtime stage copies it either way.
-RUN npm run build && mkdir -p public
+RUN if [ -n "$API_ORIGIN" ]; then \
+      export NEXT_PUBLIC_API_URL="$API_ORIGIN/api" NEXT_PUBLIC_WS_URL="ws${API_ORIGIN#http}/ws/user"; \
+    fi; \
+    npm run build && mkdir -p public
 
 FROM node:22-alpine
 WORKDIR /app

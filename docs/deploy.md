@@ -7,6 +7,31 @@ One Docker host runs PostgreSQL, a one-shot migration job, the API and the web a
 The local agent (`services/local-agent`) is not part of this: each user runs it on the
 machine that holds their code.
 
+## Free hosting on Render
+
+`render.yaml` describes the whole site. CI starts the images the same way, but it has not been
+run on Render itself yet.
+
+1. Open <https://render.com/deploy?repo=https://github.com/spideyyy-man/forge-ai>, sign in and
+   press **Deploy Blueprint**. The first build takes several minutes.
+2. Open the `forge-ai-web` address and **create your account straight away**: the first account
+   owns the server, and sign-up then closes.
+3. Add your provider keys, then pair your PC from the site. Your code stays on your PC.
+
+To let other people sign up, set `ALLOW_REGISTRATION` to `true` on `forge-ai-api`. Read the known
+gaps in [security.md](security.md) first.
+
+Limits of Render's free plan (checked 2026-12-26):
+
+- **The database expires after 30 days** and is deleted 14 days later unless you upgrade it. To
+  avoid that, set `DATABASE_URL` on `forge-ai-api` to a PostgreSQL address from another host.
+- The site sleeps after 15 idle minutes and takes about a minute to wake. A paired PC keeps the
+  API awake, and both services share 750 free hours a month.
+- Skills imported on the server are lost on restart. Ollama on your PC is not reachable from it.
+- Failed logins from different visitors can count together, because the API sees Render's proxy.
+
+New commits on `main` go live after CI passes.
+
 ## Requirements
 
 Docker Engine or Docker Desktop with Compose v2.

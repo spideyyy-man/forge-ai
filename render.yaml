@@ -1,0 +1,56 @@
+# Hosts the web app, API and database on Render's free plan. Steps and limits: docs/deploy.md.
+services:
+  - type: web
+    name: forge-ai-api
+    runtime: docker
+    plan: free
+    dockerContext: .
+    dockerfilePath: ./infrastructure/Dockerfile.api
+    # The free plan has no pre-deploy step, so migrations run at start. One worker only (docs/deploy.md).
+    dockerCommand: sh start.sh
+    healthCheckPath: /api/health/db
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: PORT
+        value: "8000"
+      - key: ENVIRONMENT
+        value: production
+      - key: DEBUG
+        value: "false"
+      # Signs logins and encrypts saved provider keys. Changing it makes saved keys unreadable.
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: forge-ai-db
+          property: connectionString
+      - key: CORS_ORIGINS
+        fromService:
+          type: web
+          name: forge-ai-web
+          envVarKey: RENDER_EXTERNAL_URL
+      # Only the first account can sign up. "true" opens the site to everyone.
+      - key: ALLOW_REGISTRATION
+        value: "false"
+
+  - type: web
+    name: forge-ai-web
+    runtime: docker
+    plan: free
+    dockerContext: ./apps/web
+    dockerfilePath: ./infrastructure/Dockerfile.web
+    healthCheckPath: /
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: API_ORIGIN
+        fromService:
+          type: web
+          name: forge-ai-api
+          envVarKey: RENDER_EXTERNAL_URL
+
+databases:
+  - name: forge-ai-db
+    plan: free
+    postgresMajorVersion: "16"
+    # Only services in this Render account can connect.
+    ipAllowList: []

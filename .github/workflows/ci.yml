@@ -191,5 +191,18 @@ jobs:
           curl -fsS -H 'Content-Type: application/json' -d "$owner" http://localhost:8000/api/auth/login > /dev/null
           code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d "$other" http://localhost:8000/api/auth/register)
           test "$code" = 403
+      - name: Smoke test render.yaml's way of starting
+        run: |
+          docker build -q -t web-render --build-arg API_ORIGIN=https://api.example.com -f infrastructure/Dockerfile.web apps/web
+          docker run -d --name web-render -e PORT=10000 -p 10000:10000 web-render
+          curl -fsSI --retry 10 --retry-all-errors http://localhost:10000/ | grep -i 'connect-src .*https://api.example.com wss://api.example.com'
+          docker exec forge-ai-postgres-1 createdb -U forge render
+          cmd=$(python3 -c 'import yaml; print(yaml.safe_load(open("render.yaml"))["services"][0]["dockerCommand"])')
+          docker run -d --name api-render --network forge-ai_default -p 8001:8000 -e ENVIRONMENT=production -e DEBUG=false \
+            -e SECRET_KEY=$SECRET_KEY -e DATABASE_URL=postgresql://forge:$POSTGRES_PASSWORD@postgres/render \
+            -e CORS_ORIGINS=https://web.example.com -e ALLOW_REGISTRATION=false forge-ai-api:local $cmd
+          curl -fsS --retry 20 --retry-delay 3 --retry-all-errors http://localhost:8001/api/health/db
+          curl -fsS -H 'Content-Type: application/json' -d '{"email":"owner@example.com","username":"owner","password":"ci-throwaway-pw"}' http://localhost:8001/api/auth/register > /dev/null
+          curl -fsSi -H 'Origin: https://web.example.com' http://localhost:8001/api/health | grep -i 'access-control-allow-origin: https://web.example.com'
       - if: failure()
         run: docker compose -f infrastructure/docker-compose.yml logs

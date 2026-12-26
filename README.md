@@ -68,7 +68,9 @@ Copy-Item forge-agent.example.toml forge-agent.toml
 python run.py --config forge-agent.toml
 ```
 
-See [docs/configuration.md](docs/configuration.md) for development defaults vs. production-safe configuration, and [docs/deploy.md](docs/deploy.md) to self-host with Docker Compose.
+See [docs/configuration.md](docs/configuration.md) for development defaults vs. production-safe configuration, and [docs/deploy.md](docs/deploy.md) to host it on Render or self-host with Docker Compose.
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/spideyyy-man/forge-ai)
 
 ### Development Scripts
 
