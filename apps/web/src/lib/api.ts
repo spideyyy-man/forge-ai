@@ -355,8 +355,12 @@ class ApiClient {
   }
 
   // Skills
-  async getSkills(projectId: string): Promise<SkillCatalogResponse> {
-    return this.request(`/skills/?project_id=${encodeURIComponent(projectId)}`);
+  async getSkills(projectId?: string): Promise<SkillCatalogResponse> {
+    return this.request(projectId ? `/skills/?project_id=${encodeURIComponent(projectId)}` : "/skills/");
+  }
+
+  async importSkillFolder(skills: { skill_id: string; files: Record<string, string> }[]): Promise<{ imported: string[]; skipped: { skill_id: string; reason: string }[] }> {
+    return this.request("/skills/library", { method: "POST", body: JSON.stringify({ skills }) });
   }
 
   async updateProjectSkills(projectId: string, enabledSkillIds: string[]): Promise<{ enabled_skill_ids: string[]; activation_mode: string }> {

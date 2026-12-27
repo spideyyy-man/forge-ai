@@ -39,7 +39,7 @@ Limits of Render's free plan (checked 2026-12-26):
   avoid that, set `DATABASE_URL` on `forge-ai-api` to a PostgreSQL address from another host.
 - The site sleeps after 15 idle minutes and takes about a minute to wake. A paired PC keeps the
   API awake, and both services share 750 free hours a month.
-- Skills imported on the server are lost on restart. Ollama on your PC is not reachable from it.
+- Skills you import on the Skills page are kept in the database. Ollama on your PC is not reachable from it.
 - Failed logins from different visitors can count together, because the API sees Render's proxy.
 
 New commits on `main` go live after CI passes.

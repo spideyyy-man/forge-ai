@@ -1,6 +1,7 @@
 """Authenticated project skill settings API tests without expensive password hashing."""
 import uuid
 import io
+import shutil
 import zipfile
 from pathlib import Path
 
@@ -16,6 +17,12 @@ from app.models.device import Device, DeviceStatus, DeviceType
 from app.models.project import Project
 from app.models.user import User
 from app.models.workspace import Workspace
+from app.skills.library import write_enabled_skills
+from app.skills.runtime import discover_skills, load_project_skills
+
+
+async def _session():
+    return await anext(main_mod.app.dependency_overrides[get_db]())
 
 
 @pytest_asyncio.fixture
@@ -202,6 +209,7 @@ async def test_skill_zip_import_rejects_scripts_and_supports_reviewed_update(ski
     updated = await client.post("/api/skills/imports?replace_existing=true", files={"file": ("community.zip", updated_bytes, "application/zip")})
     assert updated.status_code == 200
     assert updated.json()["updated"] is True
+    await write_enabled_skills(await _session(), user.id, ["community-ux"])
     imported_entry = tmp_path / ".forge" / "skills" / str(user.id) / "community-ux" / "SKILL.md"
     assert "Second version" in imported_entry.read_text(encoding="utf-8")
 
@@ -235,3 +243,44 @@ def test_skill_run_telemetry_keeps_ids_and_provenance_not_instruction_bodies():
     assert event["skill_ids"] == ["ux-heuristics", "refactoring-ui", "hooked-ux", "design-sprint"]
     assert event["sources"] == ["user", "forge", "claude", "gemini"]
     assert "instructions" not in event
+
+
+@pytest.mark.asyncio
+async def test_imported_folder_survives_a_wiped_disk_and_stays_private(skill_client, tmp_path, monkeypatch):
+    client, project, user = skill_client
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    entry = "---\nname: Quiz maker\ndescription: >-\n  Use when building\n  a quiz.\nlicense: MIT\n---\nAsk questions."
+    good = {"SKILL.md": entry, "references/scoring.md": "One point each."}
+    response = await client.post("/api/skills/library", json={"skills": [
+        {"skill_id": "quiz-maker", "files": good},
+        {"skill_id": "escape", "files": {"SKILL.md": entry, "../../evil.md": "x"}},
+        {"skill_id": "absolute", "files": {"SKILL.md": entry, "/etc/evil.md": "x"}},
+        {"skill_id": "script", "files": {"SKILL.md": entry, "scripts/run.py": "x"}},
+        {"skill_id": "../up", "files": {"SKILL.md": entry}},
+        {"skill_id": "no-header", "files": {"SKILL.md": "plain text"}},
+        {"skill_id": "too-long", "files": {"SKILL.md": entry + "x" * 40_000}},
+    ]})
+    assert response.status_code == 200
+    assert response.json()["imported"] == ["quiz-maker"]
+    assert len(response.json()["skipped"]) == 6
+
+    listed = {item["skill_id"]: item for item in (await client.get("/api/skills/")).json()["skills"]}
+    assert listed["quiz-maker"]["description"] == "Use when building a quiz."
+    assert listed["quiz-maker"]["globally_enabled"] is False
+    enabled = await client.put(f"/api/skills/projects/{project.id}", json={"enabled_skill_ids": ["quiz-maker"]})
+    assert enabled.status_code == 200
+
+    # Nothing is on disk until a run needs it, and a run brings it back after a wipe.
+    library = tmp_path / ".forge" / "skills" / str(user.id)
+    assert not library.exists()
+    db = await _session()
+    for _ in range(2):
+        await write_enabled_skills(db, user.id, ["quiz-maker"])
+        assert (library / "quiz-maker" / "references" / "scoring.md").read_text(encoding="utf-8") == "One point each."
+        loaded = load_project_skills({"skill_runtime": {"enabled_skill_ids": ["quiz-maker"]}}, "make a quiz", None, str(user.id))
+        assert loaded["skill_ids"] == ["quiz-maker"]
+        assert next(item["sha256"] for item in discover_skills(None, str(user.id)) if item["skill_id"] == "quiz-maker") == listed["quiz-maker"]["sha256"]
+        shutil.rmtree(library)
+
+    main_mod.app.dependency_overrides[get_current_user] = lambda: User(id=uuid.uuid4(), settings={})
+    assert "quiz-maker" not in {item["skill_id"] for item in (await client.get("/api/skills/")).json()["skills"]}

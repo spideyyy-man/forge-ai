@@ -90,6 +90,13 @@ def _parse_frontmatter(raw: str) -> dict[str, str] | None:
         if not found:
             continue
         value = found.group(1).strip()
+        if value in {">", ">-", ">+", "|", "|-", "|+"}:  # YAML block text: the indented lines below
+            block = []
+            for line in header[found.end():].lstrip("\r\n").splitlines():
+                if line and not line[0].isspace():
+                    break
+                block.append(line.strip())
+            value = " ".join(filter(None, block))[:3000]
         if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
             quote = value[0]
             value = value[1:-1]

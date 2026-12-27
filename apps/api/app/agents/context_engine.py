@@ -70,7 +70,8 @@ async def prepare_agent_context(
     only composes their output and records provenance; it does not grant capabilities.
     """
     from app.core.project_settings import build_project_task_context
-    from app.skills.runtime import load_project_skills
+    from app.skills.library import write_enabled_skills
+    from app.skills.runtime import enabled_skill_ids, load_project_skills
 
     settings = user_settings if isinstance(user_settings, dict) else {}
     preferences = settings.get("skill_preferences")
@@ -105,6 +106,7 @@ async def prepare_agent_context(
             part for part in (project_context["project_memory"], project_memory) if part
         )
         verification_commands = project_context.get("verification_commands") or []
+        await write_enabled_skills(db, user_id, [*enabled_ids, *enabled_skill_ids(project.settings)])
         skill_context = load_project_skills(
             project.settings if isinstance(project.settings, dict) else {},
             prompt,
