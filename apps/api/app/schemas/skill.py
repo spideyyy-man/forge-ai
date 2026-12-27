@@ -2,6 +2,15 @@
 from pydantic import BaseModel, Field, field_validator
 
 
+class SkillPackage(BaseModel):
+    skill_id: str = Field(max_length=200)
+    files: dict[str, str] = Field(max_length=500)
+
+
+class SkillLibraryUpload(BaseModel):
+    skills: list[SkillPackage] = Field(min_length=1, max_length=50)
+
+
 class SkillSettingsUpdate(BaseModel):
     enabled_skill_ids: list[str] = Field(default_factory=list, max_length=30)
 

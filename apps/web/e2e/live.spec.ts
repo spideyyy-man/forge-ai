@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 
 // The real UI against the real API, agent and scripted model. Started by:
@@ -62,6 +65,21 @@ test("a task from home to an audited change, through the real stack", async ({ p
     await page.waitForLoadState("networkidle").catch(() => {});
     await shot(path);
   }
+
+  const folder = mkdtempSync(join(tmpdir(), "forge-skills-"));
+  mkdirSync(join(folder, "quiz-maker", "scripts"), { recursive: true });
+  writeFileSync(join(folder, "quiz-maker", "SKILL.md"), "---\nname: Quiz maker\ndescription: Use when building a quiz.\n---\nAsk questions.");
+  writeFileSync(join(folder, "quiz-maker", "scripts", "run.py"), "print('never uploaded')");
+  await page.goto("/skills");
+  await page.getByLabel("Import folder").setInputFiles(folder);
+  await expect(page.getByText("Imported 1 skill.")).toBeVisible({ timeout: 60_000 });
+  await page.getByLabel("Search skills").fill("quiz");
+  await page.getByRole("checkbox", { name: /Quiz maker/ }).check();
+  await expect(page.getByText(/1 of 100 turned on/)).toBeVisible();
+  await shot("skills-imported");
+  await page.reload();
+  await expect(page.getByRole("checkbox", { name: /Quiz maker/ })).toBeChecked({ timeout: 60_000 });
+
   await expect(page.getByText("This page hit an error")).toHaveCount(0);
   expect(problems).toEqual([]);
 });

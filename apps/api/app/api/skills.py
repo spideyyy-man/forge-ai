@@ -13,8 +13,9 @@ from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.models.project import Project
 from app.models.user import User
-from app.schemas.skill import SkillSettingsUpdate
-from app.skills.runtime import discover_skills, enabled_skill_ids, _parse_frontmatter, _SKILL_ID_RE
+from app.schemas.skill import SkillLibraryUpload, SkillSettingsUpdate
+from app.skills.library import package_problem, save_packages, skill_catalog
+from app.skills.runtime import enabled_skill_ids, _parse_frontmatter, _SKILL_ID_RE
 
 router = APIRouter()
 
@@ -39,7 +40,7 @@ async def list_skills(
     project = await _get_owned_project(project_id, current_user, db) if project_id else None
     settings = project.settings if project and isinstance(project.settings, dict) else {}
     enabled = set(enabled_skill_ids(settings))
-    skills = discover_skills(project.root_path if project else None, str(current_user.id))
+    skills = await skill_catalog(db, project.root_path if project else None, current_user.id)
     user_settings = current_user.settings if isinstance(current_user.settings, dict) else {}
     preferences = user_settings.get("skill_preferences") if isinstance(user_settings.get("skill_preferences"), dict) else {}
     global_enabled = set(preferences.get("enabled_skill_ids", []))
@@ -68,7 +69,7 @@ async def update_project_skills(
 ):
     """Enable selected skills for one owned project; never executes skill scripts."""
     project = await _get_owned_project(project_id, current_user, db)
-    catalog = discover_skills(project.root_path, str(current_user.id))
+    catalog = await skill_catalog(db, project.root_path, current_user.id)
     available = {skill["skill_id"] for skill in catalog}
     unknown = sorted(set(data.enabled_skill_ids) - available)
     if unknown:
@@ -117,7 +118,7 @@ async def review_skill(skill_id: str, data: dict, project_id: UUID | None = None
     if decision not in {"reviewed", "unreviewed", "rejected"}:
         raise HTTPException(status_code=422, detail="decision must be reviewed, unreviewed, or rejected")
     project = await _get_owned_project(project_id, current_user, db) if project_id else None
-    catalog = discover_skills(project.root_path if project else None, str(current_user.id))
+    catalog = await skill_catalog(db, project.root_path if project else None, current_user.id)
     skill = next((item for item in catalog if item["skill_id"] == skill_id), None)
     if skill is None:
         raise HTTPException(status_code=404, detail="Skill not found")
@@ -132,8 +133,27 @@ async def review_skill(skill_id: str, data: dict, project_id: UUID | None = None
     return {"skill_id": skill_id, "decision": decision, "sha256": skill["sha256"]}
 
 
+@router.post("/library")
+async def import_skill_folder(data: SkillLibraryUpload, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """Add or update skills in the user's private library. Text only; nothing is executed or switched on."""
+    packages: dict[str, dict[str, str]] = {}
+    skipped = []
+    for skill in data.skills:
+        problem = package_problem(skill.skill_id, skill.files)
+        if problem:
+            skipped.append({"skill_id": skill.skill_id, "reason": problem})
+        else:
+            packages[skill.skill_id] = skill.files
+    if packages:
+        try:
+            await save_packages(db, current_user.id, packages)
+        except ValueError as exc:
+            raise HTTPException(status_code=413, detail=str(exc)) from exc
+    return {"imported": sorted(packages), "skipped": skipped}
+
+
 @router.post("/imports")
-async def import_skill_archive(file: UploadFile = File(...), replace_existing: bool = False, current_user: User = Depends(get_current_user)):
+async def import_skill_archive(file: UploadFile = File(...), replace_existing: bool = False, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """Install a reviewed ZIP package into the current user's private skill directory. Never execute package content."""
     if not file.filename or not file.filename.lower().endswith(".zip"):
         raise HTTPException(status_code=415, detail="Upload a .zip skill package")
@@ -166,54 +186,30 @@ async def import_skill_archive(file: UploadFile = File(...), replace_existing: b
         total += info.file_size
         if total > 1024 * 1024 or info.file_size > 256 * 1024:
             raise HTTPException(status_code=413, detail="Uncompressed skill content exceeds limits")
-        files[str(path)] = archive.read(info)
-    entry = next((content for name, content in files.items() if name.lower() == "skill.md"), None)
+        files["SKILL.md" if len(path.parts) == 1 else path.as_posix()] = archive.read(info)
+    entry = files.get("SKILL.md")
     if entry is None:
         raise HTTPException(status_code=422, detail="Archive must contain SKILL.md at its root")
     try:
-        raw = entry.decode("utf-8")
+        texts = {name: content.decode("utf-8") for name, content in files.items()}
     except UnicodeDecodeError:
-        raise HTTPException(status_code=422, detail="SKILL.md must be UTF-8")
-    metadata = _parse_frontmatter(raw)
+        raise HTTPException(status_code=422, detail="Skill files must be UTF-8 text")
+    if any("\0" in text for text in texts.values()):
+        raise HTTPException(status_code=422, detail="Skill files must be UTF-8 text")
+    metadata = _parse_frontmatter(texts["SKILL.md"])
     if not metadata:
         raise HTTPException(status_code=422, detail="SKILL.md requires valid name and description frontmatter")
     skill_id = re.sub(r"[^a-z0-9._-]+", "-", metadata["name"].strip().lower()).strip("-.")[:80]
     if not _SKILL_ID_RE.fullmatch(skill_id):
         raise HTTPException(status_code=422, detail="Skill name cannot be converted to a valid skill ID")
-    root = Path.home() / ".forge" / "skills" / str(current_user.id)
-    root.mkdir(parents=True, exist_ok=True)
-    destination = root / skill_id
-    if destination.exists() and not replace_existing:
+    problem = package_problem(skill_id, {name: text for name, text in texts.items() if name == "SKILL.md"})
+    if problem:
+        raise HTTPException(status_code=422, detail=problem)
+    known = {item["skill_id"] for item in await skill_catalog(db, None, current_user.id) if item["source"] == "user_import"}
+    if skill_id in known and not replace_existing:
         raise HTTPException(status_code=409, detail="Skill already exists. Re-upload with replace_existing=true to review and update it.")
-    import shutil
-    import uuid as uuid_module
-    staging = root / f".staging-{uuid_module.uuid4().hex}"
-    backup = root / f".backup-{uuid_module.uuid4().hex}"
-    staging.mkdir(parents=False, exist_ok=False)
     try:
-        for name, content in files.items():
-            relative = Path(name)
-            target = staging / relative
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(content)
-        if destination.exists():
-            if destination.is_symlink() or not destination.is_dir():
-                raise HTTPException(status_code=409, detail="Existing skill path is not a regular directory")
-            destination.rename(backup)
-        try:
-            staging.rename(destination)
-        except Exception:
-            if backup.exists() and not destination.exists():
-                backup.rename(destination)
-            raise
-        if backup.exists():
-            shutil.rmtree(backup)
-    except HTTPException:
-        shutil.rmtree(staging, ignore_errors=True)
-        raise
-    except Exception:
-        shutil.rmtree(staging, ignore_errors=True)
-        if backup.exists() and not destination.exists():
-            backup.rename(destination)
-        raise
+        await save_packages(db, current_user.id, {skill_id: texts})
+    except ValueError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
     return {"skill_id": skill_id, "name": metadata["name"], "sha256": hashlib.sha256(entry).hexdigest(), "source": "user_import", "trust_status": "untrusted", "review_required": True, "updated": bool(replace_existing), "scripts_executed": False}

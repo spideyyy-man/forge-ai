@@ -13,6 +13,7 @@ import {
   shortSha,
   TrustBadge,
 } from "@/components/skills/skill-badges";
+import { MySkills } from "@/components/skills/my-skills";
 import { SkillInspectorDrawer } from "@/components/skills/skill-inspector-drawer";
 import type {
   SkillIntelAgent,
@@ -50,6 +51,7 @@ import {
 } from "lucide-react";
 
 type SectionTab =
+  | "mine"
   | "overview"
   | "discover"
   | "library"
@@ -59,6 +61,7 @@ type SectionTab =
   | "evaluations";
 
 const TABS: Array<{ id: SectionTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+  { id: "mine", label: "My skills", icon: Sparkles },
   { id: "overview", label: "Overview", icon: Activity },
   { id: "discover", label: "Discover", icon: Compass },
   { id: "library", label: "Global Library", icon: Blocks },
@@ -71,7 +74,7 @@ const TABS: Array<{ id: SectionTab; label: string; icon: React.ComponentType<{ c
 export function SkillIntelligenceCenter() {
   const projects = useDeviceStore((s) => s.projects);
 
-  const [tab, setTab] = useState<SectionTab>("overview");
+  const [tab, setTab] = useState<SectionTab>("mine");
   const [inspectSkillId, setInspectSkillId] = useState<string | null>(null);
 
   // Core loaded datasets
@@ -625,7 +628,9 @@ export function SkillIntelligenceCenter() {
       </div>
 
       {/* Global Loading / Error State */}
-      {loading ? (
+      {tab === "mine" ? (
+        <MySkills />
+      ) : loading ? (
         <Card className="border-border bg-surface">
           <CardContent className="py-16 flex items-center justify-center gap-2.5 text-sm text-slate-400">
             <Loader2 className="h-5 w-5 animate-spin text-iris-bright" />

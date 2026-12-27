@@ -10,7 +10,7 @@ from app.agents import context_engine
 @pytest.mark.asyncio
 async def test_context_engine_composes_project_skills_repository_and_history(monkeypatch, tmp_path):
     from app.core import project_settings
-    from app.skills import runtime
+    from app.skills import library, runtime
     from app.agents import context as repo_context
     from app.agents import conversation_compaction
 
@@ -33,6 +33,9 @@ async def test_context_engine_composes_project_skills_repository_and_history(mon
             "verification_commands": [{"command": "pytest -q", "label": "tests"}],
         }
 
+    async def fake_write(_db, _user_id, skill_ids):
+        captured["written"] = skill_ids
+
     def fake_skills(*args, **kwargs):
         captured["skills"] = kwargs
         return {"instructions": "Use the reviewed API testing skill.", "skill_ids": ["api-testing"]}
@@ -50,6 +53,7 @@ async def test_context_engine_composes_project_skills_repository_and_history(mon
         return {"context": "RECENT CONVERSATION\nPrior decision: retain idempotency.", "compacted": False}
 
     monkeypatch.setattr(project_settings, "build_project_task_context", fake_project_context)
+    monkeypatch.setattr(library, "write_enabled_skills", fake_write)
     monkeypatch.setattr(runtime, "load_project_skills", fake_skills)
     monkeypatch.setattr(repo_context, "repository_context_budget", fake_repo_budget)
     monkeypatch.setattr(repo_context, "build_repo_context", fake_repo)
@@ -81,6 +85,7 @@ async def test_context_engine_composes_project_skills_repository_and_history(mon
     assert bundle.project_instructions == "Use typed APIs."
     assert "Decision: preserve refund idempotency." in bundle.project_memory
     assert "Approved shared memory" in bundle.project_memory
+    assert captured["written"] == ["api-testing"]
     assert bundle.active_skills == ["api-testing"]
     assert bundle.repo_context.startswith("src/refunds.py")
     assert "CURRENT USER REQUEST (AUTHORITATIVE)" in bundle.prompt
