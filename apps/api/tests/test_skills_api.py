@@ -3,6 +3,7 @@ import uuid
 import io
 import shutil
 import zipfile
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
@@ -19,10 +20,6 @@ from app.models.user import User
 from app.models.workspace import Workspace
 from app.skills.library import write_enabled_skills
 from app.skills.runtime import discover_skills, load_project_skills
-
-
-async def _session():
-    return await anext(main_mod.app.dependency_overrides[get_db]())
 
 
 @pytest_asyncio.fixture
@@ -81,6 +78,12 @@ async def skill_client(tmp_path):
         main_mod.app.dependency_overrides.pop(get_db, None)
         main_mod.app.dependency_overrides.pop(get_current_user, None)
         await engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def db(skill_client):
+    async with asynccontextmanager(main_mod.app.dependency_overrides[get_db])() as session:
+        yield session
 
 
 @pytest.mark.asyncio
@@ -179,7 +182,7 @@ async def test_global_preferences_and_hash_bound_trust_review(skill_client, tmp_
 
 
 @pytest.mark.asyncio
-async def test_skill_zip_import_rejects_scripts_and_supports_reviewed_update(skill_client, tmp_path, monkeypatch):
+async def test_skill_zip_import_rejects_scripts_and_supports_reviewed_update(skill_client, db, tmp_path, monkeypatch):
     client, _project, user = skill_client
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
 
@@ -209,7 +212,7 @@ async def test_skill_zip_import_rejects_scripts_and_supports_reviewed_update(ski
     updated = await client.post("/api/skills/imports?replace_existing=true", files={"file": ("community.zip", updated_bytes, "application/zip")})
     assert updated.status_code == 200
     assert updated.json()["updated"] is True
-    await write_enabled_skills(await _session(), user.id, ["community-ux"])
+    await write_enabled_skills(db, user.id, ["community-ux"])
     imported_entry = tmp_path / ".forge" / "skills" / str(user.id) / "community-ux" / "SKILL.md"
     assert "Second version" in imported_entry.read_text(encoding="utf-8")
 
@@ -246,7 +249,7 @@ def test_skill_run_telemetry_keeps_ids_and_provenance_not_instruction_bodies():
 
 
 @pytest.mark.asyncio
-async def test_imported_folder_survives_a_wiped_disk_and_stays_private(skill_client, tmp_path, monkeypatch):
+async def test_imported_folder_survives_a_wiped_disk(skill_client, db, tmp_path, monkeypatch):
     client, project, user = skill_client
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
     entry = "---\nname: Quiz maker\ndescription: >-\n  Use when building\n  a quiz.\nlicense: MIT\n---\nAsk questions."
@@ -273,7 +276,6 @@ async def test_imported_folder_survives_a_wiped_disk_and_stays_private(skill_cli
     # Nothing is on disk until a run needs it, and a run brings it back after a wipe.
     library = tmp_path / ".forge" / "skills" / str(user.id)
     assert not library.exists()
-    db = await _session()
     for _ in range(2):
         await write_enabled_skills(db, user.id, ["quiz-maker"])
         assert (library / "quiz-maker" / "references" / "scoring.md").read_text(encoding="utf-8") == "One point each."
@@ -282,5 +284,56 @@ async def test_imported_folder_survives_a_wiped_disk_and_stays_private(skill_cli
         assert next(item["sha256"] for item in discover_skills(None, str(user.id)) if item["skill_id"] == "quiz-maker") == listed["quiz-maker"]["sha256"]
         shutil.rmtree(library)
 
-    main_mod.app.dependency_overrides[get_current_user] = lambda: User(id=uuid.uuid4(), settings={})
-    assert "quiz-maker" not in {item["skill_id"] for item in (await client.get("/api/skills/")).json()["skills"]}
+
+@pytest.mark.asyncio
+async def test_owner_skills_are_built_in_for_everyone_and_member_imports_stay_private(skill_client, db, tmp_path, monkeypatch):
+    client, project, owner = skill_client
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+
+    def upload(skill_id, body):
+        text = f"---\nname: {skill_id}\ndescription: Use for a quiz.\n---\n{body}"
+        return client.post("/api/skills/library", json={"skills": [{"skill_id": skill_id, "files": {"SKILL.md": text}}]})
+
+    async def catalog():
+        body = (await client.get("/api/skills/")).json()
+        return body, {item["skill_id"]: item for item in body["skills"]}
+
+    member = User(id=uuid.uuid4(), email="member@example.com", username="member", hashed_password="unused", settings={})
+    db.add(member)
+    await db.commit()
+
+    assert (await upload("quiz-maker", "Owner text")).status_code == 200
+    await client.put("/api/skills/preferences", json={"enabled_skill_ids": ["quiz-maker"]})
+    await db.merge(owner)
+    await db.commit()
+
+    main_mod.app.dependency_overrides[get_current_user] = lambda: member
+    body, skills = await catalog()
+    assert body["is_site_owner"] is False
+    assert skills["quiz-maker"]["source"] == "built_in"
+    assert skills["quiz-maker"]["globally_enabled"] is True  # on by default, because the owner turned it on
+    await write_enabled_skills(db, member.id, ["quiz-maker"])
+    entry = tmp_path / ".forge" / "skills" / str(member.id) / "quiz-maker" / "SKILL.md"
+    assert "Owner text" in entry.read_text(encoding="utf-8")
+
+    # A member can use their own version without changing anyone else's.
+    assert (await upload("quiz-maker", "Member text")).status_code == 200
+    assert (await upload("member-only", "Mine")).status_code == 200
+    _, skills = await catalog()
+    assert skills["quiz-maker"]["source"] == "user_import"
+    await write_enabled_skills(db, member.id, ["quiz-maker"])
+    assert "Member text" in entry.read_text(encoding="utf-8")
+
+    main_mod.app.dependency_overrides[get_current_user] = lambda: owner
+    body, skills = await catalog()
+    assert body["is_site_owner"] is True
+    assert "member-only" not in skills
+    await write_enabled_skills(db, owner.id, ["quiz-maker", "member-only"])
+    folder = tmp_path / ".forge" / "skills" / str(owner.id)
+    assert "Owner text" in (folder / "quiz-maker" / "SKILL.md").read_text(encoding="utf-8")
+    assert not (folder / "member-only").exists()
+
+    # Turning everything off is a choice too, so the owner's defaults do not come back.
+    from app.skills.library import globally_enabled
+
+    assert await globally_enabled(db, {"skill_preferences": {"enabled_skill_ids": []}}) == []
