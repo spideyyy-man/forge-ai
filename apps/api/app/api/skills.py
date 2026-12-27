@@ -14,7 +14,7 @@ from app.core.deps import get_current_user
 from app.models.project import Project
 from app.models.user import User
 from app.schemas.skill import SkillLibraryUpload, SkillSettingsUpdate
-from app.skills.library import package_problem, save_packages, skill_catalog
+from app.skills.library import globally_enabled, package_problem, save_packages, site_owner, skill_catalog
 from app.skills.runtime import enabled_skill_ids, _parse_frontmatter, _SKILL_ID_RE
 
 router = APIRouter()
@@ -43,7 +43,8 @@ async def list_skills(
     skills = await skill_catalog(db, project.root_path if project else None, current_user.id)
     user_settings = current_user.settings if isinstance(current_user.settings, dict) else {}
     preferences = user_settings.get("skill_preferences") if isinstance(user_settings.get("skill_preferences"), dict) else {}
-    global_enabled = set(preferences.get("enabled_skill_ids", []))
+    global_enabled = set(await globally_enabled(db, user_settings))
+    owner = await site_owner(db)
     reviewed = preferences.get("reviewed", {}) if isinstance(preferences.get("reviewed"), dict) else {}
     decorated = []
     for skill in skills:
@@ -55,6 +56,7 @@ async def list_skills(
         "skills": decorated,
         "enabled_skill_ids": sorted(enabled),
         "global_enabled_skill_ids": sorted(global_enabled),
+        "is_site_owner": owner is not None and owner.id == current_user.id,
         "activation": "explicitly_enabled_then_task_matched",
         "max_active_per_task": 4,
     }
@@ -90,10 +92,10 @@ async def update_project_skills(
 
 
 @router.get("/preferences")
-async def get_skill_preferences(current_user: User = Depends(get_current_user)):
+async def get_skill_preferences(current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     settings = current_user.settings if isinstance(current_user.settings, dict) else {}
     prefs = settings.get("skill_preferences") if isinstance(settings.get("skill_preferences"), dict) else {}
-    return {"enabled_skill_ids": prefs.get("enabled_skill_ids", []), "reviewed": prefs.get("reviewed", {})}
+    return {"enabled_skill_ids": await globally_enabled(db, settings), "reviewed": prefs.get("reviewed", {})}
 
 
 @router.put("/preferences")
@@ -135,7 +137,7 @@ async def review_skill(skill_id: str, data: dict, project_id: UUID | None = None
 
 @router.post("/library")
 async def import_skill_folder(data: SkillLibraryUpload, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    """Add or update skills in the user's private library. Text only; nothing is executed or switched on."""
+    """Add or update skills. The site owner's are offered to every account. Text only; nothing is executed or switched on."""
     packages: dict[str, dict[str, str]] = {}
     skipped = []
     for skill in data.skills:

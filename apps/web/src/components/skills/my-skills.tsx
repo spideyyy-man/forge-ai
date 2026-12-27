@@ -13,6 +13,7 @@ const MAX_ON = 100; // the server's limit for skills used in every project
 export function MySkills() {
   const [skills, setSkills] = useState<SkillCatalogItem[]>([]);
   const [on, setOn] = useState<string[]>([]);
+  const [isOwner, setIsOwner] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
@@ -26,6 +27,7 @@ export function MySkills() {
       const catalog = await api.getSkills();
       setSkills(catalog.skills);
       setOn(catalog.global_enabled_skill_ids ?? []);
+      setIsOwner(Boolean(catalog.is_site_owner));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load your skills.");
     } finally {
@@ -101,10 +103,13 @@ export function MySkills() {
     <div className="space-y-5">
       <div className="flex flex-col gap-4 rounded-lg border border-border bg-surface p-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="max-w-[60ch] text-sm leading-6">
-          <h2 className="font-semibold text-foreground">Import skills from your PC</h2>
+          <h2 className="font-semibold text-foreground">{isOwner ? "Add skills for everyone on this site" : "Import skills from your PC"}</h2>
           <p className="text-muted-foreground">
             Choose your skills folder, such as <code className="font-mono text-xs">C:\Users\you\.claude\skills</code>. Forge
-            uploads only the Markdown text in it and keeps it private to your account. Scripts are never uploaded or run.
+            uploads only the Markdown text in it, never scripts.{" "}
+            {isOwner
+              ? "You own this site, so every account gets these skills, and the ones you turn on are on for them by default."
+              : "Skills you import are private to your account."}
           </p>
         </div>
         <label

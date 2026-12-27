@@ -182,6 +182,7 @@ export interface SkillCatalogResponse {
   skills: SkillCatalogItem[];
   enabled_skill_ids: string[];
   global_enabled_skill_ids?: string[];
+  is_site_owner?: boolean;
   activation: string;
   max_active_per_task: number;
 }
